@@ -76,14 +76,14 @@ rule "implement" {
   stop = "hc kill fabrk-${run.id}"
 }
 
-# The reviewer reviews every new commit once.
+# The reviewer reviews new code once. "Update branch" is not new code.
 rule "review" {
   source   = source.prs
   identity = identity.reviewer
   workdir  = "~/work/my-org"
   run      = "claude -p '/chris:review-pr ${item.url}'"
 
-  when     = item.reviewed_sha != item.head_sha
+  when     = item.unreviewed_commits > 0
   key      = item.head_sha
   settle   = "2m"
   max_runs = 6
@@ -132,7 +132,7 @@ The fields come from the two jq files:
 | `labels` | Names of the issue's labels |
 | `pr` | The PR linked to the issue: `none`, `draft`, `open`, `merged` or `closed` |
 | `head_sha` | Last commit of the PR |
-| `reviewed_sha` | Commit of the reviewer's last review, empty if there is none |
+| `unreviewed_commits` | Commits after the reviewer's last review, without the merge commits that GitHub makes for "Update branch" |
 | `waiting_comments` | Comments and requested changes that the writer has not answered. An approval does not count |
 | `last_comment_id` | The newest of them |
 | `ci` | `PENDING`, `SUCCESS` or `FAILURE` for the last commit |
@@ -154,6 +154,7 @@ What happens to issue #50 and its PR #80:
 | 11 | Somebody merges #80 | `close-issue` closes #50 | #50 |
 
 - **Step 9 is added on purpose.** The CI fix is new code, so the reviewer sees it before anybody merges.
+- **"Update branch" does not start a review.** GitHub makes that merge commit itself, so the jq file can recognise it: two parents, made on the web, committer `noreply@github.com`. One gap: conflicts solved in GitHub's web editor probably look the same (not tested). A merge made by hand or by an agent does start a review, because it can hide changes from solving a conflict. So does "Update with rebase", because it replaces every commit. CI runs again in all cases, and `fix-ci` looks at the new commit.
 - **Red CI earlier.** If CI is already red in step 3 or 4, nothing special happens: the lock allows one run at a time, and `review` and `answer-review` come first in the file.
 - **Step 11 and `Closes #50`.** The PR body says `Closes #50`, because that link is how `item.pr` finds the PR. By default GitHub then closes the issue itself on merge, so the issue leaves the source and `close-issue` has nothing to do. The rule matters when auto-close is turned off in the repo settings.
 - **A reply without a commit** does not start `review` again, because the commit is the same. The person who merges decides then.
