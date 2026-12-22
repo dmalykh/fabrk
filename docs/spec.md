@@ -21,7 +21,9 @@ The work is done in three steps:
 
 The rules of steps 2 and 3 are decided before each step. They live in private repos, not here.
 
-## 2. Example
+## 2. Example: from an issue to a merged PR
+
+The writer builds an issue in an open session, the reviewer reviews the PR, the writer fixes comments and CI, a person merges. The skill names are examples.
 
 ```hcl
 max_parallel = 3
@@ -30,18 +32,19 @@ on_stuck     = "gh issue comment ${item.url} --body 'fabrk gave up on this'"
 variable "writer_token" {
   sensitive = true
 }
+variable "reviewer_token" {
+  sensitive = true
+}
 
 identity "writer" {
   env = {
     GH_TOKEN = var.writer_token
   }
 }
-
-source "prs" {
-  id       = item.url
-  every    = "2m"
-  identity = identity.writer
-  command  = "gh api graphql -F query=@prs.graphql -f q='org:my-org is:pr is:open draft:false' --jq \"$(cat prs.jq)\""
+identity "reviewer" {
+  env = {
+    GH_TOKEN = var.reviewer_token
+  }
 }
 
 source "issues" {
@@ -51,7 +54,42 @@ source "issues" {
   command  = "gh api graphql -F query=@issues.graphql -f q='org:my-org is:issue is:open' --jq \"$(cat issues.jq)\""
 }
 
-# Automatic: the command ends when the work ends.
+source "prs" {
+  id       = item.url
+  every    = "2m"
+  identity = identity.writer
+  command  = "gh api graphql -F query=@prs.graphql -f q='org:my-org is:pr is:open draft:false author:writer-bot' --jq \"$(cat prs.jq)\""
+}
+
+# The writer builds the issue in a terminal you can talk to.
+# The session is closed when the PR is ready for review.
+rule "implement" {
+  source      = source.issues
+  identity    = identity.writer
+  workdir     = "~/work/my-org"
+  interactive = true
+
+  when      = contains(item.labels, "ready")
+  done_when = item.pr == "open" || item.pr == "merged"
+
+  run  = "hc run --name fabrk-${run.id} --timeout 604800 -- claude '/chris:do ${item.url}'"
+  stop = "hc kill fabrk-${run.id}"
+}
+
+# The reviewer reviews every new commit once.
+rule "review" {
+  source   = source.prs
+  identity = identity.reviewer
+  workdir  = "~/work/my-org"
+  run      = "claude -p '/chris:review-pr ${item.url}'"
+
+  when     = item.reviewed_sha != item.head_sha
+  key      = item.head_sha
+  settle   = "2m"
+  max_runs = 6
+}
+
+# The writer answers and fixes comments, from anyone.
 rule "answer-review" {
   source   = source.prs
   identity = identity.writer
@@ -61,23 +99,64 @@ rule "answer-review" {
   when     = item.waiting_comments > 0
   key      = item.last_comment_id
   settle   = "2m"
-  max_runs = 4
+  max_runs = 6
 }
 
-# Interactive: the session stays open and may wait for a person.
-rule "discuss-idea" {
-  source      = source.issues
-  identity    = identity.writer
-  workdir     = "~/work/my-org"
-  interactive = true
+# The writer fixes red CI. Comments come first, because this rule is below answer-review.
+rule "fix-ci" {
+  source   = source.prs
+  identity = identity.writer
+  workdir  = "~/work/my-org"
+  run      = "claude -p '/chris:check-pr ${item.url}'"
 
-  when      = contains(item.labels, "idea")
-  done_when = contains(item.labels, "chris:spec-approved")
+  when     = item.ci == "FAILURE"
+  key      = item.head_sha
+  max_runs = 3
+}
 
-  run  = "hc run --name fabrk-${run.id} --timeout 604800 -- claude '/chris:see ${item.url}'"
-  stop = "hc kill fabrk-${run.id}"
+# After somebody merged the PR. No Claude needed.
+rule "close-issue" {
+  source   = source.issues
+  identity = identity.writer
+  workdir  = "~/work/my-org"
+  run      = "gh issue close ${item.url}"
+
+  when = item.pr == "merged"
 }
 ```
+
+The fields come from the two jq files:
+
+| Field | Meaning |
+|---|---|
+| `labels` | Names of the issue's labels |
+| `pr` | The PR linked to the issue: `none`, `draft`, `open`, `merged` or `closed` |
+| `head_sha` | Last commit of the PR |
+| `reviewed_sha` | Commit of the reviewer's last review, empty if there is none |
+| `waiting_comments` | Comments and requested changes that the writer has not answered. An approval does not count |
+| `last_comment_id` | The newest of them |
+| `ci` | `PENDING`, `SUCCESS` or `FAILURE` for the last commit |
+
+What happens to issue #50 and its PR #80:
+
+| # | On GitHub | Rule that starts | `key` |
+|---|---|---|---|
+| 1 | #50 gets the label `ready` | `implement` opens a session. It may ask you questions for as long as needed | #50 |
+| 2 | The writer opens #80 as a draft, then marks it ready | none for #50: `done_when` is true, so the session is closed | |
+| 3 | #80 has commit A and no review | `review`: leaves comments | A |
+| 4 | 2 comments wait | `answer-review`: fixes, replies, pushes commit B | comment 2 |
+| 5 | B is not reviewed | `review`: leaves a comment again | B |
+| 6 | 1 comment waits | `answer-review`: fixes, replies, pushes commit C | comment 3 |
+| 7 | C is not reviewed | `review`: approves | C |
+| 8 | CI is red on C | `fix-ci`: pushes commit D | C |
+| 9 | D is not reviewed | `review`: approves again | D |
+| 10 | CI is green, nothing waits | none: the PR waits for a person | |
+| 11 | Somebody merges #80 | `close-issue` closes #50 | #50 |
+
+- **Step 9 is added on purpose.** The CI fix is new code, so the reviewer sees it before anybody merges.
+- **Red CI earlier.** If CI is already red in step 3 or 4, nothing special happens: the lock allows one run at a time, and `review` and `answer-review` come first in the file.
+- **Step 11 and `Closes #50`.** The PR body says `Closes #50`, because that link is how `item.pr` finds the PR. By default GitHub then closes the issue itself on merge, so the issue leaves the source and `close-issue` has nothing to do. The rule matters when auto-close is turned off in the repo settings.
+- **A reply without a commit** does not start `review` again, because the commit is the same. The person who merges decides then.
 
 ## 3. Configuration
 
@@ -252,6 +331,7 @@ Out of scope: epics, stacked PRs and merging. Rules and skills do that.
 
 ## 10. Conventions for skills
 
+- A PR says `Closes #<issue>` and targets the default branch. Otherwise GitHub does not link the two, and a `done_when` that waits for the PR never becomes true.
 - A skill that opens a PR opens it as a draft, marks it ready as its last action, and ends. Sources leave drafts out, so no other agent starts on the PR too early. The lock cannot do this, because an issue and its PR are two items.
 - A skill leaves its result on the item (a label, a comment), because `when` and `done_when` can only see the item.
 
