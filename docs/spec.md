@@ -1,0 +1,285 @@
+# fabrk: spec
+
+Status: draft for review, 2026-12-22. Nothing is built yet. It replaces `docs/fabrk-spec.md` in the chris repo.
+Details marked **[detail]** were filled in while writing and were not discussed.
+
+## 1. What it is
+
+fabrk is a small Go command-line program. It polls a source of items, checks a condition for each item, and runs a command. Everything is configured in HCL.
+
+```
+source (a command that prints items) -> when (condition) -> run (a command)
+```
+
+fabrk only runs commands. It has no knowledge of GitHub, Linear, Claude, Herdr, epics or merging: those names appear only in HCL and in the commands it calls. The one exception is a safety check on `gh` commands (section 8).
+
+The work is done in three steps:
+
+1. fabrk itself, with an example that works with plain `claude -p` and `gh`.
+2. The my-org config. It replaces `watch.py` for my-org.
+3. The other-org config.
+
+The rules of steps 2 and 3 are decided before each step. They live in private repos, not here.
+
+## 2. Example
+
+```hcl
+max_parallel = 3
+on_stuck     = "gh issue comment ${item.url} --body 'fabrk gave up on this'"
+
+variable "writer_token" {
+  sensitive = true
+}
+
+identity "writer" {
+  env = {
+    GH_TOKEN = var.writer_token
+  }
+}
+
+source "prs" {
+  id       = item.url
+  every    = "2m"
+  identity = identity.writer
+  command  = "gh api graphql -F query=@prs.graphql -f q='org:my-org is:pr is:open draft:false' --jq \"$(cat prs.jq)\""
+}
+
+source "issues" {
+  id       = item.url
+  every    = "5m"
+  identity = identity.writer
+  command  = "gh api graphql -F query=@issues.graphql -f q='org:my-org is:issue is:open' --jq \"$(cat issues.jq)\""
+}
+
+# Automatic: the command ends when the work ends.
+rule "answer-review" {
+  source   = source.prs
+  identity = identity.writer
+  workdir  = "~/work/my-org"
+  run      = "claude -p '/chris:check-pr ${item.url}'"
+
+  when     = item.waiting_comments > 0
+  key      = item.last_comment_id
+  settle   = "2m"
+  max_runs = 4
+}
+
+# Interactive: the session stays open and may wait for a person.
+rule "discuss-idea" {
+  source      = source.issues
+  identity    = identity.writer
+  workdir     = "~/work/my-org"
+  interactive = true
+
+  when      = contains(item.labels, "idea")
+  done_when = contains(item.labels, "chris:spec-approved")
+
+  run  = "hc run --name fabrk-${run.id} --timeout 604800 -- claude '/chris:see ${item.url}'"
+  stop = "hc kill fabrk-${run.id}"
+}
+```
+
+## 3. Configuration
+
+A project is a directory. All `*.hcl` files directly in it are read together as one configuration. References are written without quotes (`source.prs`, `identity.writer`), so `fabrk check` can report a wrong name with file and line.
+
+### 3.1 Top level
+
+| Attribute | Default | Meaning |
+|---|---|---|
+| `max_parallel` | 3 | Runs at once in this config. Interactive rules are not counted |
+| `on_stuck` | none | Command to run once when an item gets stuck (4.4). It runs with the identity and workdir of the rule **[detail]** |
+
+### 3.2 `source`
+
+| Attribute | Required | Meaning |
+|---|---|---|
+| `id` | yes | What identifies an item. The lock is named after it |
+| `identity` | yes | Environment for the command |
+| `every` | yes | Time between polls, for example `"2m"` |
+| `command` | yes | Runs in the config directory and prints the items as JSON: one array, or one object per line |
+
+- Several rules can use one source. It is polled once for all of them. This matters: a GraphQL query for 50 PRs with CI, reviews and threads cost 27 of the 5,000 points an account has per hour.
+- The fields of `item` are whatever the command prints.
+- A failed poll means "unknown", never "no items". Nothing starts from that source until a poll works again.
+- The source must print all matching items, and must keep printing an item until its work is done.
+
+### 3.3 `rule`
+
+| Attribute | Required | Default | Meaning |
+|---|---|---|---|
+| `source` | yes | | Where items come from |
+| `identity` | yes | | Environment for the session |
+| `workdir` | yes | | Directory of the command. It must exist; fabrk never creates or clones anything |
+| `run` | yes | | The command, started with `bash -c` |
+| `when` | | `true` | Condition on the item |
+| `key` | | the item's `id` | Which version of the item this is (4.2) |
+| `settle` | | `"0s"` | Start only when the `key` has not changed for this long |
+| `timeout` | | `"1h"`, none if interactive | A longer run is stopped and counts as failed |
+| `retries` | | 3 | New starts after a run that did not end normally (4.4) |
+| `max_runs` | | no limit | Finished runs per item for this rule, against endless review loops (4.4) |
+| `max_parallel` | | 1 | Runs of this rule at once |
+| `done_when` | | none | Condition on the item that says the work is finished (4.3) |
+| `stop` | | none | Command that ends the session, when stopping the `run` process is not enough |
+| `interactive` | | `false` | Not counted in the total `max_parallel`, and no default timeout |
+
+`when`, `key`, `done_when`, `run`, `stop` and `workdir` can use `item`, `run.id` (where a run exists), `var` and the common HCL functions such as `contains`, `lookup` and `length`. `run.id` is 12 characters, lowercase letters and digits, so it fits in terminal names **[detail]**.
+
+### 3.4 `identity`
+
+An identity is a named set of environment variables. Everything in it reaches the session.
+
+Every rule and source names one, so it is always visible whose account is used. A person who wants their own login writes `identity "me" {}`.
+
+### 3.5 `variable` and secrets
+
+- A value comes from `secret.vars` in the project directory (`name = "value"` lines) or from the environment as `FABRK_VAR_<name>`. `secret.vars` wins **[detail]**.
+- A variable without a value or a `default` is an error at start. So is a name in `secret.vars` that is not declared.
+- fabrk refuses to start when group or others can read `secret.vars`.
+- A `sensitive` variable is masked in all output, and is refused inside any command, because command lines are visible to other programs.
+- A run gets fabrk's own environment, without any `FABRK_VAR_*`, plus the variables of its own identity.
+
+## 4. How a run works
+
+### 4.1 The lock: one run per item
+
+Before a command starts, fabrk takes a lock file named after the item's `id` (hashed) in `~/.fabrk/locks`. Any rule that wants the same `id` skips the item while it is taken. This holds for all rules, and for all configs on the same computer. When several rules match one item, the first rule in file order wins **[detail]**.
+
+A small wrapper process holds the lock while the command runs. When the command exits, the wrapper writes the exit code and releases the lock. If the wrapper is killed, the operating system releases it. fabrk then finds no exit code, stops what is left of the run, and treats it as not ended normally.
+
+The lock cannot protect two people on two computers. Their queries should differ, for example by author or assignee.
+
+### 4.2 The key: do not repeat finished work
+
+`id` says which item it is. `key` says which version of it a rule has handled.
+
+- After a run ends normally, its `key` is done for this rule and item.
+- fabrk decides about an item again only from a poll that started after its last run ended.
+- fabrk forgets what is done when `when` is false or the item is no longer in the source. So removing a label and adding it back after the next poll runs the work again.
+
+| What happens | Result |
+|---|---|
+| Three comments arrive before a poll | One item with one `key`: one run handles all three |
+| A comment arrives during a run | Nothing starts. After the run, a new `key` starts one more run |
+| The agent already answered that comment | `when` is false, nothing starts |
+
+The source should leave out comments written by the agent itself, or the agent will answer itself.
+
+### 4.3 When a run ends
+
+| Rule | The run is finished when |
+|---|---|
+| Without `done_when` | The command exits with code 0 |
+| With `done_when` | `done_when` is true for the item. fabrk waits 3 minutes so that the session can finish writing, runs `stop`, and stops the process if it is still there |
+
+With `done_when`, a command that exits while the condition is still false did not finish, whatever its exit code was. This covers a session that was closed by accident. A rule whose `done_when` is already true does not start.
+
+The command must live as long as the work. `claude -p` does. A command that opens a terminal and returns at once does not.
+
+### 4.4 Failures and stuck items
+
+A run that did not end normally (non-zero exit, killed, timeout, or `done_when` still false) is started again after 1, 5 and 15 minutes. After `retries` new starts the item is stuck for this rule: `ps` shows it, `on_stuck` runs once, and nothing starts. It is free again when the `key` changes or `when` turns false.
+
+Reaching `max_runs` also makes the item stuck. That count starts again only when the item leaves the source and comes back, for example a PR that is made a draft and then ready again **[detail]**. A normal `when` change must not reset it, or a review loop would never be stopped.
+
+### 4.5 Restart, sleep, lost connection
+
+- Ctrl+C or a crash of fabrk does not touch running commands. The next `fabrk run` finds them by their run folders and locks, and does not start them twice.
+- After sleep the loop goes on, and polls that are due run at once. Times use the wall clock.
+- Without a connection polls fail, so nothing new starts. A run that dies because of it is started again as in 4.4.
+- A changed config needs a restart of fabrk. A run that is already going keeps the `timeout` and `stop` it started with.
+
+## 5. Output of a run
+
+Every run keeps its output, so that a person, a dashboard or a later step can read it.
+
+- `stdout` and `stderr` are saved in separate files. With `claude -p --output-format json`, `stdout` is JSON.
+- An interactive session has no useful `stdout`. Any command can instead write its result to the file named in `FABRK_OUTPUT`.
+- `fabrk output <run-id>` prints the result: the `FABRK_OUTPUT` file if it was written, otherwise `stdout`.
+
+In version 1 no rule can use the output of another run. Section 9 says how this grows.
+
+## 6. Environment of a run
+
+| Variable | Content |
+|---|---|
+| `FABRK_ITEM` | The whole item as JSON. The safe way to read titles and other free text |
+| `FABRK_RUN_ID` | `run.id` |
+| `FABRK_RULE` | Name of the rule |
+| `FABRK_OUTPUT` | File for the result (section 5) |
+
+## 7. Commands and files
+
+| Command | What it does |
+|---|---|
+| `fabrk run [dir...]` | Runs the loop in the terminal, for one or several directories. Default: the current one. An error in any config stops the start. A directory that is already running is refused |
+| `fabrk check [dir...]` | Reads the config, the variables and the references. Starts nothing |
+| `fabrk dry [dir...]` | Polls once and prints what would start and why. Starts nothing |
+| `fabrk ps [dir...]` | Running, waiting for a retry, and stuck items |
+| `fabrk output <run-id>` | Prints the result of a run |
+
+```
+<project>/
+  *.hcl
+  secret.vars          # mode 0600, not in git
+  .fabrk/              # not in git
+    state.json         # done keys, retries, counts
+    events.jsonl       # one line per start, end, stuck
+    runs/<run-id>/
+      run.json         # rule, item, id, key, command, start time
+      stdout  stderr  output  exit
+~/.fabrk/locks/        # shared by all configs on this computer
+```
+
+Files in `.fabrk/` are readable only by their owner. Folders of finished runs are deleted after 30 days **[detail]**. If `.fabrk/` is deleted, items whose `when` is still true run again.
+
+## 8. Safety
+
+- **Values in commands.** An item value put into `run`, `stop`, `on_stuck` or `workdir` may contain only letters, digits and `. _ : / # @ -`. Otherwise the run is refused and shown in `ps`. A PR title can therefore never become a shell command.
+- **`gh` without a scope.** fabrk refuses to start when a source command calls `gh` and its text names no `org:`, `repo:` or `user:` (or the same as a flag or path: `--repo`, `-R`, `--owner`, `repos/`, `orgs/` **[detail]**). Without a scope, a search covers all of GitHub. fabrk cannot see inside scripts or query files.
+- **Text reaches the agent.** Anyone who can comment on an item can talk to the agent that reads it. In public repos the source or `when` should filter by author.
+
+## 9. Later, not now
+
+The design leaves room for these. None is built in version 1.
+
+- **Steps in a rule:** poll, `when`, a script, `when`, a Claude call with JSON output, fan-out and fan-in, a final run. A rule with `run` is then a rule with one step. A step reads the output of an earlier one from its run folder (section 5).
+- **A daemon.** All state is in files and the loop does not depend on the terminal, so a daemon is the same loop started in the background.
+- **A dashboard** that reads the `.fabrk/` folders.
+- **Push sources** such as webhooks.
+
+Out of scope: epics, stacked PRs and merging. Rules and skills do that.
+
+## 10. Conventions for skills
+
+- A skill that opens a PR opens it as a draft, marks it ready as its last action, and ends. Sources leave drafts out, so no other agent starts on the PR too early. The lock cannot do this, because an issue and its PR are two items.
+- A skill leaves its result on the item (a label, a comment), because `when` and `done_when` can only see the item.
+
+## 11. Code
+
+```
+cmd/fabrk/            # entry point
+internal/config/      # HCL, variables, checks
+internal/source/      # runs a source command, reads the items
+internal/engine/      # decides: when, key, settle, limits, retries
+internal/runs/        # wrapper, locks, run folders, stop, timeout
+internal/state/       # state.json, events.jsonl
+examples/             # a config with plain `claude -p` and `gh`
+```
+
+The engine is one function without side effects: config, items, state and time in, actions out. The loop around it does the work, so a daemon can reuse it.
+
+The repo is private until step 1 works. It then becomes public under the MIT licence.
+
+## 12. Step 1 is finished when
+
+All tests use a fake `claude`, never the real one, and run with `go test -race`.
+
+1. `run`, `check`, `dry`, `ps` and `output` work.
+2. fabrk is killed during a run and started again: no second run, and the exit code is not lost.
+3. A comment during a run gives exactly one more run. Three comments before a poll give one run.
+4. Two rules, and two configs, that match the same item never run at the same time.
+5. A killed run starts again by itself, and is stuck after its retries.
+6. An interactive run stays open past one hour, ends when `done_when` turns true, and starts again when it was closed too early with exit code 0.
+7. A run sees only the variables of its own identity. A sensitive variable in a command, an unsafe item value, and a `gh` source without a scope are refused.
+8. `fabrk dry` on my-org makes sensible decisions and starts nothing.
