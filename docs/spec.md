@@ -135,7 +135,7 @@ The fields come from the two jq files:
 | `unreviewed_commits` | Commits after the reviewer's last review, without the merge commits that GitHub makes for "Update branch" |
 | `waiting_comments` | Comments and requested changes that the writer has not answered. An approval does not count |
 | `last_comment_id` | The newest of them |
-| `ci` | `PENDING`, `SUCCESS` or `FAILURE` for the last commit |
+| `ci` | `PENDING`, `SUCCESS`, `FAILURE`, or `NONE` when the last commit has no checks |
 
 What happens to issue #50 and its PR #80:
 
@@ -182,6 +182,7 @@ A project is a directory. All `*.hcl` files directly in it are read together as 
 - Several rules can use one source. It is polled once for all of them. This matters: a GraphQL query for 50 PRs with CI, reviews and threads cost 27 of the 5,000 points an account has per hour.
 - The fields of `item` are whatever the command prints.
 - A failed poll means "unknown", never "no items". Nothing starts from that source until a poll works again.
+- A command with a pipe fails when any part of it fails (`pipefail`). Otherwise a lost connection could look like "no items".
 - The source must print all matching items, and must keep printing an item until its work is done.
 
 ### 3.3 `rule`
@@ -316,6 +317,8 @@ Files in `.fabrk/` are readable only by their owner. Folders of finished runs ar
 ## 8. Safety
 
 - **Values in commands.** An item value put into `run`, `stop`, `on_stuck` or `workdir` may contain only letters, digits and `. _ : / # @ -`. Otherwise the run is refused and shown in `ps`. A PR title can therefore never become a shell command.
+- **Large items.** An item over 128 KB does not fit in an environment variable. It is stuck with that reason; the source should print fewer fields.
+- **Damaged state.** If `state.json` cannot be read, fabrk refuses to start. Starting with an empty state would repeat finished work.
 - **`gh` without a scope.** fabrk refuses to start when a source command calls `gh` and its text names no `org:`, `repo:` or `user:` (or the same as a flag or path: `--repo`, `-R`, `--owner`, `repos/`, `orgs/` **[detail]**). Without a scope, a search covers all of GitHub. fabrk cannot see inside scripts or query files.
 - **Text reaches the agent.** Anyone who can comment on an item can talk to the agent that reads it. In public repos the source or `when` should filter by author.
 
