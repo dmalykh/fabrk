@@ -1,0 +1,7 @@
+version: "2"
+linters:
+  exclusions:
+    presets: [std-error-handling] # errors of printing and closing
+issues:
+  max-same-issues: 0
+  max-issues-per-linter: 0
