@@ -32,6 +32,10 @@ func Held(path string) (bool, error) {
 		return false, fmt.Errorf("open the lock: %w", err)
 	}
 	free, err := lock(file, syscall.LOCK_SH)
+	if free {
+		// Closing is not enough: a process that starts right now has a copy of the file for a moment.
+		err = syscall.Flock(int(file.Fd()), syscall.LOCK_UN)
+	}
 	return !free && err == nil, errors.Join(err, file.Close())
 }
 
