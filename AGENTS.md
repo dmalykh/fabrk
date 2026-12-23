@@ -1,0 +1,39 @@
+# fabrk
+
+A small Go command-line program: it polls sources, checks conditions and runs commands, all configured in HCL. `docs/spec.md` says what it must do.
+
+## Structure
+
+```
+cmd/fabrk/                 # the commands
+internal/app/              # wiring: creates the services and connects them
+internal/core/             # all interfaces and shared errors
+internal/core/model/       # the data
+internal/services/         # the implementations, one package each
+pkg/                       # reusable parts without knowledge of fabrk
+testing/mock/              # fakes of the core interfaces
+testing/integration/       # tests of the built program with a fake claude
+examples/
+```
+
+- **Dependencies point inward:** `cmd` → `internal/app` → `internal/services/*` → `internal/core` → `internal/core/model`. A service never imports another service. `TestDependencyRule` checks this.
+- Every implementation has `var _ core.X = (*T)(nil)` and a constructor `New(logger *slog.Logger, <services>, cfg Config) *T`. Services are constructor arguments; settings are in the type's own `Config` in the same file.
+- Interfaces are small. A method that only one caller needs goes into that caller's package.
+- The Go code knows nothing about GitHub, Claude or Herdr. The one exception is the scope check of `gh` commands in `internal/services/config/hcl`.
+
+## Style
+
+- Shared errors live in `internal/core/errors.go`. Wrap with `fmt.Errorf("context: %w", err)`, match with `errors.Is` or `errors.AsType`, return early.
+- `log/slog` with the `*Context` methods only. The logger gets its `service` attribute in the constructor. No secrets in logs.
+- No fields, methods or environment variables that exist only for tests.
+- Files under `.fabrk/` have mode 0600, folders 0700. JSON files are written to a temp file and renamed.
+
+## Tests
+
+- testify `assert` and `require`, in the same package. Write the failing test first.
+- **No test may start a real `claude`, `agy`, `gh` or `hc`.** Tests that run commands set `PATH` to a folder of fakes plus `/usr/bin:/bin`, and `HOME` to a temp folder.
+
+```bash
+go build ./...
+go vet ./... && golangci-lint run && go test -race ./...
+```

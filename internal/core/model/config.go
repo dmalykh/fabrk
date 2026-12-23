@@ -1,0 +1,97 @@
+// Package model has the data of fabrk.
+package model
+
+import (
+	"slices"
+	"strings"
+	"time"
+)
+
+// VariablePrefix marks environment variables that hold values of HCL variables.
+const VariablePrefix = "FABRK_VAR_"
+
+// Condition is a true or false expression about an item.
+type Condition interface {
+	Match(item Item) (bool, error)
+	// Explain returns the parts between && at the top level.
+	Explain(item Item) []Part
+}
+
+// Part is one part of a condition, as written, with the current values of the item.
+type Part struct {
+	OK   bool
+	Text string
+}
+
+// Template is a text with values of an item and a run.
+type Template interface {
+	Render(item Item, runID string) (string, error)
+}
+
+// Config is the configuration of one project directory.
+type Config struct {
+	Dir         string // absolute, symlinks resolved
+	MaxParallel int
+	RetryPauses []time.Duration // the last one repeats
+	CloseAfter  time.Duration
+	OnStuck     Template // nil when not set
+	Sources     []Source
+	Rules       []Rule // file name order, then order in the file
+	Secrets     []string
+}
+
+// Identity is a named set of environment variables.
+type Identity struct {
+	Name string
+	Env  map[string]string
+}
+
+// Environ returns base without the values of HCL variables, plus the variables of the identity.
+func (i Identity) Environ(base []string) []string {
+	environ := slices.DeleteFunc(slices.Clone(base), func(entry string) bool {
+		name, _, _ := strings.Cut(entry, "=")
+		_, replaced := i.Env[name]
+		return replaced || strings.HasPrefix(name, VariablePrefix)
+	})
+	for name, value := range i.Env {
+		environ = append(environ, name+"="+value)
+	}
+	return environ
+}
+
+// Source is a command that prints items.
+type Source struct {
+	Name     string
+	Command  string
+	Dir      string
+	Identity Identity
+	ID       Template
+	Every    time.Duration
+}
+
+// Rule says which command runs for which items.
+type Rule struct {
+	Name         string
+	Source       string // name of the source
+	Identity     Identity
+	Run          Template
+	Workdir      Template
+	Stop         Template  // nil when not set
+	When         Condition // nil when not set
+	DoneWhen     Condition // nil when not set
+	WhenText     string    // as written in the HCL, for people
+	DoneWhenText string
+	Key          Template // nil when not set: the item's id
+	Settle       time.Duration
+	Timeout      time.Duration // 0 = none
+	Retries      int
+	MaxRuns      int // 0 = no limit
+	MaxParallel  int
+	Interactive  bool
+}
+
+// Reload is a changed configuration, or the reason why it cannot be used.
+type Reload struct {
+	Config Config
+	Err    error
+}

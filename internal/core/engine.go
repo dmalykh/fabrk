@@ -1,0 +1,12 @@
+package core
+
+import "github.com/dmalykh/fabrk/internal/core/model"
+
+// Engine decides what to do. It has no side effects and never changes its arguments.
+type Engine interface {
+	Decide(in model.Snapshot) model.Decision
+	// Finish counts the end of a run.
+	Finish(in model.Snapshot, run model.Run, status model.RunStatus) model.Decision
+	// StartFailed counts a run that could not start. With final it is not tried again.
+	StartFailed(in model.Snapshot, start model.Action, reason string, final bool) model.Decision
+}

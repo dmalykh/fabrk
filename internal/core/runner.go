@@ -1,0 +1,21 @@
+package core
+
+import (
+	"context"
+	"time"
+
+	"github.com/dmalykh/fabrk/internal/core/model"
+)
+
+// Runner starts commands that go on when fabrk ends. It holds one lock per item.
+type Runner interface {
+	// Start returns ErrLocked when another run has the item, and ErrItemTooLarge.
+	Start(ctx context.Context, run model.Run, identity model.Identity) error
+	Stop(ctx context.Context, run model.Run, identity model.Identity) error
+	Status(ctx context.Context, run model.Run) (model.RunStatus, error)
+	List(ctx context.Context) ([]model.Run, error)
+	// Output returns ErrRunNotFound for an unknown run.
+	Output(ctx context.Context, runID string) ([]byte, error)
+	// Prune removes runs that ended before the given time and returns their ids.
+	Prune(ctx context.Context, before time.Time) ([]string, error)
+}
