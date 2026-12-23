@@ -1,0 +1,128 @@
+package loop
+
+import (
+	"context"
+	"reflect"
+	"slices"
+	"time"
+
+	"github.com/samber/lo"
+
+	"github.com/dmalykh/fabrk/internal/core/model"
+)
+
+// history writes what happened, and the report of what is going on.
+type history struct {
+	*Loop
+	started      time.Time
+	configLoaded time.Time
+	configError  string
+	known        map[string][]string        // source name, item ids of the last good poll
+	reasons      map[pair]string            // the last written reason
+	verdicts     map[string][]model.Verdict // rule name; from the last report until the first poll
+	last         model.Report
+}
+
+type pair struct{ rule, item string }
+
+func newHistory(loop *Loop, last model.Report) *history {
+	h := &history{Loop: loop, started: now(), known: map[string][]string{}, reasons: map[pair]string{}, verdicts: map[string][]model.Verdict{}}
+	for _, source := range last.Sources {
+		h.known[source.Name] = source.ItemIDs
+	}
+	for _, verdict := range last.Verdicts {
+		h.verdicts[verdict.Rule] = append(h.verdicts[verdict.Rule], verdict)
+		if hasReason(verdict) {
+			h.reasons[pair{verdict.Rule, verdict.ItemID}] = reasonText(verdict)
+		}
+	}
+	return h
+}
+
+func (h *history) add(ctx context.Context, event model.Event) {
+	event.Time = now()
+	var attrs []any
+	for _, attr := range [][2]string{{"item", event.Item}, {"rule", event.Rule}, {"reason", event.Reason}} {
+		if attr[1] != "" {
+			attrs = append(attrs, attr[0], attr[1])
+		}
+	}
+	h.logger.InfoContext(ctx, string(event.Type), attrs...)
+	if err := h.state.Append(ctx, event); err != nil {
+		h.logger.ErrorContext(ctx, "the history cannot be written", "error", err)
+	}
+}
+
+// items notices what appeared in a source and what left it.
+func (h *history) items(ctx context.Context, source string, items []model.Item) {
+	ids := lo.Uniq(lo.Map(items, func(item model.Item, _ int) string { return item.ID }))
+	gone, seen := lo.Difference(h.known[source], ids)
+	for _, id := range seen {
+		h.add(ctx, model.Event{Type: model.EventSeen, Item: id})
+	}
+	for _, id := range gone {
+		h.add(ctx, model.Event{Type: model.EventGone, Item: id})
+		for known := range h.reasons {
+			if known.item == id {
+				delete(h.reasons, known)
+			}
+		}
+	}
+	h.known[source] = ids
+}
+
+// hasReason: the other states change all the time, have their own event, or are about items that no rule wants.
+func hasReason(verdict model.Verdict) bool {
+	return slices.Contains([]model.VerdictState{
+		model.VerdictWaits, model.VerdictSettling, model.VerdictRetry, model.VerdictError,
+	}, verdict.State)
+}
+
+func reasonText(verdict model.Verdict) string { return string(verdict.State) + ": " + verdict.Why }
+
+func (h *history) reasonsChanged(ctx context.Context, verdicts []model.Verdict) {
+	for _, verdict := range verdicts {
+		key := pair{verdict.Rule, verdict.ItemID}
+		switch {
+		case hasReason(verdict):
+			if text := reasonText(verdict); h.reasons[key] != text {
+				h.reasons[key] = text
+				h.add(ctx, model.Event{Type: model.EventReason, Rule: verdict.Rule, Item: verdict.ItemID, Key: verdict.Key, Reason: text})
+			}
+		case verdict.State != model.VerdictPoll && verdict.State != model.VerdictLimit:
+			delete(h.reasons, key)
+		}
+	}
+}
+
+// report saves the current picture when it changed, and from time to time to show that the loop is alive.
+func (h *history) report(ctx context.Context, cfg model.Config, sources map[string]*sourceState, active []model.Run, verdicts []model.Verdict) {
+	h.reasonsChanged(ctx, verdicts)
+	current := model.Report{
+		Started: h.started, ConfigLoaded: h.configLoaded, ConfigError: h.configError, MaxParallel: cfg.MaxParallel, Active: slices.Clone(active),
+	}
+	byRule := lo.GroupBy(verdicts, func(verdict model.Verdict) string { return verdict.Rule })
+	for _, rule := range cfg.Rules {
+		if sources[rule.Source].polled {
+			h.verdicts[rule.Name] = byRule[rule.Name]
+		}
+		current.Verdicts = append(current.Verdicts, h.verdicts[rule.Name]...)
+	}
+	for _, source := range cfg.Sources {
+		status := sources[source.Name]
+		current.Sources = append(current.Sources, model.SourceReport{
+			Name: source.Name, Error: status.err, Polled: status.poll.Started, Next: status.next, ItemIDs: h.known[source.Name],
+			Rules: lo.FilterMap(cfg.Rules, func(rule model.Rule, _ int) (string, bool) { return rule.Name, rule.Source == source.Name }),
+		})
+	}
+	current.Time = h.last.Time
+	if reflect.DeepEqual(current, h.last) && now().Before(h.last.Time.Add(reportEvery)) {
+		return
+	}
+	current.Time = now()
+	if err := h.state.SaveReport(ctx, current); err != nil {
+		h.logger.ErrorContext(ctx, "the report cannot be saved", "error", err)
+		return
+	}
+	h.last = current
+}

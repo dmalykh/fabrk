@@ -1,0 +1,386 @@
+package loop
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os/exec"
+	"reflect"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/samber/lo"
+
+	"github.com/dmalykh/fabrk/internal/core"
+	"github.com/dmalykh/fabrk/internal/core/model"
+)
+
+// session is one Run of the loop. Only its own goroutine touches it, except for results.
+type session struct {
+	*Loop
+	cfg        model.Config
+	state      model.State
+	active     []model.Run
+	identities map[string]model.Identity // rule name; a removed rule keeps its last one
+	stops      map[string]time.Time      // run id, last stop
+	locks      map[string]string         // item id, who has it in another configuration
+	history    *history
+	pruned     time.Time
+
+	sources     map[string]*sourceState
+	generation  int
+	pollContext context.Context
+	cancelPolls context.CancelFunc
+	results     chan pollResult
+	background  sync.WaitGroup
+}
+
+type sourceState struct {
+	poll    model.Poll // the last good items, OK says if the last poll worked
+	polled  bool
+	polling bool
+	next    time.Time
+	err     string
+}
+
+func (l *Loop) newSession(ctx context.Context, cfg model.Config) (*session, error) {
+	state, err := l.state.Load(ctx)
+	if err != nil {
+		return nil, newSessionError(err)
+	}
+	active, err := l.unhandledRuns(ctx, state)
+	if err != nil {
+		return nil, newSessionError(err)
+	}
+	last, err := l.state.LoadReport(ctx)
+	if err != nil {
+		l.logger.WarnContext(ctx, "the last report cannot be read, the history may repeat itself", "error", err)
+	}
+	s := &session{
+		Loop: l, state: state, active: active, cancelPolls: func() {},
+		identities: map[string]model.Identity{}, stops: map[string]time.Time{}, locks: map[string]string{},
+		results: make(chan pollResult), history: newHistory(l, last),
+	}
+	s.use(ctx, cfg)
+	return s, nil
+}
+
+// use takes a configuration and polls everything again. Polls of the old one are dropped.
+func (s *session) use(ctx context.Context, cfg model.Config) {
+	s.cancelPolls()
+	s.pollContext, s.cancelPolls = context.WithCancel(ctx)
+	s.cfg = cfg
+	s.generation++
+	s.sources = lo.SliceToMap(cfg.Sources, func(source model.Source) (string, *sourceState) { return source.Name, &sourceState{} })
+	for _, rule := range cfg.Rules {
+		s.identities[rule.Name] = rule.Identity
+	}
+	s.history.configLoaded = now()
+}
+
+func (s *session) reload(ctx context.Context, reload model.Reload) {
+	if reload.Err != nil {
+		s.history.configError = reload.Err.Error()
+		s.logger.ErrorContext(ctx, "the changed configuration has a mistake, the last correct one stays in use", "error", reload.Err)
+		return
+	}
+	s.history.configError = ""
+	s.use(ctx, reload.Config)
+	s.history.add(ctx, model.Event{Type: model.EventReload})
+}
+
+// tick looks at everything once.
+func (s *session) tick(ctx context.Context) {
+	s.takeResults(ctx)
+	ended := s.endedRuns(ctx)
+	s.startPolls()
+
+	in := s.snapshot()
+	var actions []model.Action
+	var events []model.Event
+	for _, end := range ended {
+		events = append(events, endEvent(in.State.Entries[end.run.Rule][end.run.ItemID], end))
+		in.Active = lo.Reject(in.Active, func(run model.Run, _ int) bool { return run.ID == end.run.ID })
+		decision := s.engine.Finish(in, end.run, end.status)
+		in.State = decision.State
+		actions = append(actions, decision.Actions...)
+		s.pollSoon(end.run.Rule)
+	}
+	decision := s.engine.Decide(in)
+	in.State = decision.State
+	actions = append(actions, decision.Actions...)
+
+	// Saved first: after a crash in between, the next start decides the same again.
+	if err := s.save(ctx, in.State); err != nil {
+		s.logger.ErrorContext(ctx, "the state cannot be saved, nothing is started", "error", err)
+		return
+	}
+	s.active = in.Active
+	for _, event := range events {
+		s.history.add(ctx, event)
+	}
+	for _, action := range actions {
+		s.carryOut(ctx, action)
+	}
+	s.prune(ctx)
+	s.history.report(ctx, s.cfg, s.sources, s.active, s.explainLocks(decision.Verdicts))
+}
+
+func (s *session) snapshot() model.Snapshot {
+	polls := map[string]model.Poll{}
+	for name, source := range s.sources {
+		if source.polled {
+			polls[name] = source.poll
+		}
+	}
+	return model.Snapshot{Config: s.cfg, Polls: polls, Active: s.active, State: s.state, Now: now()}
+}
+
+func (s *session) save(ctx context.Context, state model.State) error {
+	if reflect.DeepEqual(state, s.state) {
+		return nil
+	}
+	if err := s.Loop.state.Save(ctx, state); err != nil {
+		return err
+	}
+	s.state = state
+	return nil
+}
+
+func (s *session) startPolls() {
+	for _, source := range s.cfg.Sources {
+		current := s.sources[source.Name]
+		if current.polling || now().Before(current.next) {
+			continue
+		}
+		current.polling = true
+		current.next = now().Add(source.Every)
+		ctx, generation := s.pollContext, s.generation
+		s.background.Go(func() {
+			result := s.poll(ctx, source)
+			result.generation = generation
+			select {
+			case s.results <- result:
+			case <-ctx.Done():
+			}
+		})
+	}
+}
+
+func (s *session) takeResults(ctx context.Context) {
+	for {
+		select {
+		case result := <-s.results:
+			if result.generation == s.generation {
+				s.takeResult(ctx, result)
+			}
+		default:
+			return
+		}
+	}
+}
+
+func (s *session) takeResult(ctx context.Context, result pollResult) {
+	current := s.sources[result.source]
+	current.polling = false
+	if result.err != nil {
+		if current.err != result.err.Error() {
+			s.logger.ErrorContext(ctx, "a poll failed", "source", result.source, "error", result.err)
+		}
+		current.err = result.err.Error()
+		current.poll.OK = false
+		return
+	}
+	if current.err != "" {
+		s.logger.InfoContext(ctx, "polls work again", "source", result.source)
+	}
+	current.err = ""
+	current.polled = true
+	current.poll = model.Poll{Started: result.started, OK: true, Items: result.items}
+	s.history.items(ctx, result.source, result.items)
+}
+
+// pollSoon: what a run changed is only visible in a new poll.
+func (s *session) pollSoon(ruleName string) {
+	rule, found := lo.Find(s.cfg.Rules, func(rule model.Rule) bool { return rule.Name == ruleName })
+	if source := s.sources[rule.Source]; found && source != nil {
+		source.next = time.Time{}
+	}
+}
+
+type ending struct {
+	run    model.Run
+	status model.RunStatus
+}
+
+func (s *session) endedRuns(ctx context.Context) []ending {
+	var ended []ending
+	for _, run := range s.active {
+		status, err := s.runner.Status(ctx, run)
+		if err != nil {
+			s.logger.ErrorContext(ctx, "the status of a run cannot be read", "run", run.ID, "error", err)
+			continue
+		}
+		if status.State != model.RunRunning {
+			ended = append(ended, ending{run: run, status: status})
+		}
+	}
+	return ended
+}
+
+func endEvent(entry model.Entry, end ending) model.Event {
+	reason := fmt.Sprintf("exit %d", end.status.Code)
+	switch {
+	case !entry.DoneAt.IsZero():
+		reason = "done_when is true"
+	case entry.TimedOut:
+		reason = "timeout"
+	case end.status.State == model.RunLost:
+		reason = "killed"
+	}
+	run := end.run
+	return model.Event{Type: model.EventEnd, Rule: run.Rule, Identity: run.Identity, Item: run.ItemID, Key: run.Key, RunID: run.ID, Reason: reason}
+}
+
+func (s *session) carryOut(ctx context.Context, action model.Action) {
+	switch action.Kind {
+	case model.ActionStart:
+		s.start(ctx, action)
+	case model.ActionStop:
+		s.stop(ctx, action)
+	case model.ActionStuck:
+		s.stuck(ctx, action)
+	}
+}
+
+func (s *session) start(ctx context.Context, action model.Action) {
+	delete(s.locks, action.Item.ID)
+	run, err := newRun(action)
+	if err == nil {
+		err = s.runner.Start(ctx, run, action.Rule.Identity)
+	}
+	if err == nil {
+		s.active = append(s.active, run)
+		s.history.add(ctx, model.Event{
+			Type: model.EventStart, Rule: run.Rule, Identity: run.Identity, Item: run.ItemID, Key: run.Key, RunID: run.ID,
+			Reason: "run " + run.ID + " as " + run.Identity,
+		})
+		return
+	}
+	if errors.Is(err, core.ErrLocked) {
+		s.locks[action.Item.ID] = err.Error()
+		state := s.state.Clone()
+		state.LastEnd[action.Item.ID] = now() // look again after the next poll
+		s.keep(ctx, state)
+		return
+	}
+	final := errors.Is(err, core.ErrUnsafeValue) || errors.Is(err, core.ErrItemTooLarge)
+	decision := s.engine.StartFailed(s.snapshot(), action, err.Error(), final)
+	s.logger.WarnContext(ctx, "a run could not start", "rule", action.Rule.Name, "item", action.Item.ID, "error", err)
+	s.keep(ctx, decision.State)
+	for _, next := range decision.Actions {
+		s.carryOut(ctx, next)
+	}
+}
+
+// keep uses the state even when it cannot be saved, so a failed start is not tried again at once.
+func (s *session) keep(ctx context.Context, state model.State) {
+	if err := s.save(ctx, state); err != nil {
+		s.logger.ErrorContext(ctx, "the state cannot be saved", "error", err)
+		s.state = state
+	}
+}
+
+func newRun(action model.Action) (model.Run, error) {
+	rule := action.Rule
+	run := model.Run{
+		ID: model.NewRunID(), Rule: rule.Name, Identity: rule.Identity.Name, ItemID: action.Item.ID, Key: action.Key,
+		Interactive: rule.Interactive, Timeout: rule.Timeout, Started: now(), Item: action.Item.Raw,
+	}
+	for _, text := range []struct {
+		name     string
+		template model.Template
+		target   *string
+	}{{"run", rule.Run, &run.Command}, {"workdir", rule.Workdir, &run.Workdir}, {"stop", rule.Stop, &run.Stop}} {
+		if text.template == nil {
+			continue
+		}
+		var err error
+		if *text.target, err = text.template.Render(action.Item, run.ID); err != nil {
+			return model.Run{}, fmt.Errorf("%s: %w", text.name, err)
+		}
+	}
+	return run, nil
+}
+
+func (s *session) stop(ctx context.Context, action model.Action) {
+	run, found := lo.Find(s.active, func(run model.Run) bool { return run.ID == action.RunID })
+	if !found || now().Before(s.stops[run.ID].Add(stopAgainAfter)) {
+		return
+	}
+	s.stops[run.ID] = now()
+	identity := s.identities[run.Rule]
+	s.background.Go(func() {
+		if err := s.runner.Stop(ctx, run, identity); err != nil && ctx.Err() == nil {
+			s.logger.ErrorContext(ctx, "a run could not be stopped", "run", run.ID, "error", err)
+		}
+	})
+}
+
+func (s *session) stuck(ctx context.Context, action model.Action) {
+	s.history.add(ctx, model.Event{
+		Type: model.EventStuck, Rule: action.Rule.Name, Identity: action.Rule.Identity.Name, Item: action.Item.ID, Key: action.Key, Reason: action.Reason,
+	})
+	if s.cfg.OnStuck == nil {
+		return
+	}
+	command, err := s.cfg.OnStuck.Render(action.Item, "")
+	workdir, workdirErr := action.Rule.Workdir.Render(action.Item, "")
+	if err := errors.Join(err, workdirErr); err != nil {
+		s.logger.ErrorContext(ctx, "on_stuck could not start", "item", action.Item.ID, "error", err)
+		return
+	}
+	s.background.Go(func() {
+		ctx, cancel := context.WithTimeout(ctx, onStuckTimeout)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "bash", "-c", command)
+		cmd.Dir = workdir
+		cmd.Env = action.Rule.Identity.Environ(s.Loop.cfg.Environ)
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+		if err := cmd.Run(); err != nil {
+			s.logger.ErrorContext(ctx, "on_stuck failed", "item", action.Item.ID, "error", err)
+		}
+	})
+}
+
+// explainLocks names who has an item that another configuration works on.
+func (s *session) explainLocks(verdicts []model.Verdict) []model.Verdict {
+	return lo.Map(verdicts, func(verdict model.Verdict, _ int) model.Verdict {
+		holder, locked := s.locks[verdict.ItemID]
+		if locked && (verdict.State == model.VerdictPoll || verdict.State == model.VerdictStart) {
+			verdict.State, verdict.Why = model.VerdictWaits, holder
+		}
+		return verdict
+	})
+}
+
+func (s *session) prune(ctx context.Context) {
+	if now().Before(s.pruned.Add(pruneEvery)) {
+		return
+	}
+	s.pruned = now()
+	removed, err := s.runner.Prune(ctx, now().Add(-s.Loop.cfg.KeepRuns))
+	if err != nil {
+		s.logger.ErrorContext(ctx, "old runs cannot be removed", "error", err)
+	}
+	if len(removed) == 0 {
+		return
+	}
+	state := s.state.Clone()
+	for _, id := range removed {
+		delete(state.Handled, id)
+	}
+	s.keep(ctx, state)
+}

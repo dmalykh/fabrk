@@ -1,0 +1,454 @@
+package loop
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/samber/lo"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/dmalykh/fabrk/internal/core"
+	"github.com/dmalykh/fabrk/internal/core/model"
+	"github.com/dmalykh/fabrk/internal/services/engine"
+	"github.com/dmalykh/fabrk/testing/mock"
+)
+
+const (
+	soon  = 5 * time.Second
+	quiet = 150 * time.Millisecond // long enough for many ticks
+)
+
+// answers is what the source prints now.
+type answers struct {
+	mu    sync.Mutex
+	items []model.Item
+	err   error
+	polls int
+}
+
+func (a *answers) set(err error, items ...model.Item) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.items, a.err = items, err
+}
+
+func (a *answers) poll(context.Context, model.Source) ([]model.Item, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.polls++
+	return slices.Clone(a.items), a.err
+}
+
+func (a *answers) count() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.polls
+}
+
+type fixture struct {
+	answers *answers
+	source  *mock.Source
+	runner  *mock.Runner
+	store   *mock.StateStore
+	calls   *mock.Calls
+	reloads chan model.Reload
+	cfg     model.Config
+}
+
+func newFixture(t *testing.T, items ...model.Item) *fixture {
+	t.Helper()
+	calls := &mock.Calls{}
+	f := &fixture{
+		answers: &answers{items: items}, calls: calls,
+		runner: &mock.Runner{Calls: calls}, store: &mock.StateStore{Calls: calls},
+		reloads: make(chan model.Reload),
+	}
+	f.source = &mock.Source{PollFunc: f.answers.poll}
+	f.cfg = model.Config{
+		Dir: "/project", MaxParallel: 3, RetryPauses: []time.Duration{20 * time.Millisecond},
+		Sources: []model.Source{{Name: "prs", Every: 10 * time.Millisecond}},
+		Rules:   []model.Rule{rule(t, "review")},
+	}
+	return f
+}
+
+func rule(t *testing.T, name string) model.Rule {
+	t.Helper()
+	return model.Rule{
+		Name: name, Source: "prs", MaxParallel: 5, Retries: 3, Timeout: time.Hour,
+		Identity: model.Identity{Name: "writer", Env: map[string]string{"WHO": "me"}},
+		Run:      mock.Text("work"), Workdir: mock.Text(t.TempDir()),
+		Key: mock.Template(func(item model.Item, _ string) (string, error) { return field(item, "key"), nil }),
+	}
+}
+
+func item(id string, pairs ...string) model.Item {
+	values := map[string]string{}
+	for index := 0; index < len(pairs); index += 2 {
+		values[pairs[index]] = pairs[index+1]
+	}
+	raw, err := json.Marshal(values)
+	if err != nil {
+		panic(err)
+	}
+	return model.Item{ID: id, Raw: raw}
+}
+
+func field(item model.Item, name string) string {
+	var values map[string]string
+	if err := json.Unmarshal(item.Raw, &values); err != nil {
+		panic(err)
+	}
+	return values[name]
+}
+
+func (f *fixture) loop() *Loop {
+	return New(slog.New(slog.DiscardHandler), f.source, f.runner, f.store, engine.New(),
+		Config{Environ: []string{"PATH=/usr/bin:/bin"}, Tick: 5 * time.Millisecond})
+}
+
+// run starts the loop and returns a function that ends it.
+func (f *fixture) run(t *testing.T) (stop func()) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	ended := make(chan error, 1)
+	go func() { ended <- f.loop().Run(ctx, f.cfg, f.reloads) }()
+	stop = sync.OnceFunc(func() {
+		cancel()
+		select {
+		case err := <-ended:
+			assert.NoError(t, err)
+		case <-time.After(soon):
+			t.Error("the loop does not end")
+		}
+	})
+	t.Cleanup(stop)
+	return stop
+}
+
+func (f *fixture) events(types ...model.EventType) []string {
+	return lo.FilterMap(f.store.Events(), func(event model.Event, _ int) (string, bool) {
+		return string(event.Type) + " " + event.Item + " " + event.Reason, len(types) == 0 || slices.Contains(types, event.Type)
+	})
+}
+
+func (f *fixture) report(t *testing.T) model.Report {
+	t.Helper()
+	report, err := f.store.LoadReport(t.Context())
+	require.NoError(t, err)
+	return report
+}
+
+func eventually(t *testing.T, condition func() bool, args ...any) {
+	t.Helper()
+	require.Eventually(t, condition, soon, 2*time.Millisecond, args...)
+}
+
+func (f *fixture) waitRuns(t *testing.T, count int) []model.Run {
+	t.Helper()
+	eventually(t, func() bool { return len(f.runner.Runs()) >= count }, "%d runs", count)
+	runs := f.runner.Runs()
+	require.Len(t, runs, count)
+	return runs
+}
+
+func TestStartsAndFinishes(t *testing.T) {
+	f := newFixture(t, item("a", "key", "k1"))
+	f.cfg.Rules[0].Stop = mock.Template(func(_ model.Item, runID string) (string, error) { return "stop " + runID, nil })
+	f.run(t)
+
+	run := f.waitRuns(t, 1)[0]
+	assert.Regexp(t, `^[a-z0-9]{12}$`, run.ID)
+	assert.Equal(t, "stop "+run.ID, run.Stop)
+	assert.Equal(t, []string{"review", "writer", "a", "k1", "work"}, []string{run.Rule, run.Identity, run.ItemID, run.Key, run.Command})
+	assert.Equal(t, time.Hour, run.Timeout)
+
+	f.runner.End(run.ID, 0)
+	eventually(t, func() bool { return slices.Equal(f.store.State().Entries["review"]["a"].Done, []string{"k1"}) })
+	time.Sleep(quiet)
+	assert.Len(t, f.runner.Runs(), 1)
+	assert.Equal(t, []string{"seen a ", "start a run " + run.ID + " as writer", "end a exit 0"}, f.events())
+}
+
+func TestAdoptsRunningRun(t *testing.T) {
+	f := newFixture(t, item("a", "key", "k2"))
+	f.runner.Add(model.Run{ID: "old", Rule: "review", ItemID: "a", Key: "k1"}, model.RunStatus{State: model.RunRunning})
+	f.run(t)
+	time.Sleep(quiet)
+	require.Len(t, f.runner.Runs(), 1)
+	f.runner.End("old", 0)
+	assert.Equal(t, "k2", f.waitRuns(t, 2)[1].Key)
+}
+
+func TestEndedWhileDown(t *testing.T) {
+	f := newFixture(t, item("a", "key", "k1"))
+	f.runner.Add(model.Run{ID: "old", Rule: "review", ItemID: "a", Key: "k1"}, model.RunStatus{State: model.RunExited})
+	for range 2 {
+		stop := f.run(t)
+		eventually(t, func() bool { return f.store.State().Entries["review"]["a"].Finished == 1 })
+		time.Sleep(quiet)
+		stop()
+		assert.Equal(t, 1, f.store.State().Entries["review"]["a"].Finished)
+		assert.Len(t, f.events(model.EventEnd), 1)
+	}
+	assert.Len(t, f.runner.Runs(), 1)
+}
+
+func TestLockedIsNotAFailure(t *testing.T) {
+	f := newFixture(t, item("a", "key", "k1"))
+	var mu sync.Mutex
+	locked := true
+	f.runner.StartErr = func(model.Run) error {
+		mu.Lock()
+		defer mu.Unlock()
+		return lo.Ternary[error](locked, fmt.Errorf("%w: run x in /other", core.ErrLocked), nil)
+	}
+	f.run(t)
+	eventually(t, func() bool {
+		return slices.ContainsFunc(f.report(t).Verdicts, func(verdict model.Verdict) bool {
+			return verdict.State == model.VerdictWaits && strings.Contains(verdict.Why, "/other")
+		})
+	})
+	time.Sleep(quiet)
+	assert.Zero(t, f.store.State().Entries["review"]["a"].Failures)
+	assert.Len(t, f.events(model.EventReason), 1)
+	mu.Lock()
+	locked = false
+	mu.Unlock()
+	f.waitRuns(t, 1)
+}
+
+func TestPollFailureStartsNothing(t *testing.T) {
+	f := newFixture(t, item("a", "key", "k1"))
+	f.run(t)
+	f.runner.End(f.waitRuns(t, 1)[0].ID, 0)
+	eventually(t, func() bool { return f.store.State().Entries["review"]["a"].Finished == 1 })
+
+	f.answers.set(errors.New("no network"))
+	eventually(t, func() bool { return f.report(t).Sources[0].Error == "no network" })
+	assert.Equal(t, []string{"a"}, f.report(t).Sources[0].ItemIDs)
+	f.answers.set(nil, item("a", "key", "k1"))
+	eventually(t, func() bool { return f.report(t).Sources[0].Error == "" })
+	time.Sleep(quiet)
+	assert.Len(t, f.runner.Runs(), 1)
+	assert.Empty(t, f.events(model.EventGone))
+}
+
+func TestUnsafeItemIsStuck(t *testing.T) {
+	f := newFixture(t, item("bad", "key", "k1"), item("good", "key", "k1"))
+	dir := t.TempDir()
+	f.cfg.Rules[0].Workdir = mock.Text(dir)
+	f.cfg.Rules[0].Run = mock.Template(func(item model.Item, _ string) (string, error) {
+		return "work", lo.Ternary[error](item.ID == "bad", fmt.Errorf("item.title: %w", core.ErrUnsafeValue), nil)
+	})
+	f.cfg.OnStuck = mock.Template(func(item model.Item, _ string) (string, error) {
+		return `echo "` + item.ID + ` $WHO" >> stuck`, nil
+	})
+	f.run(t)
+	assert.Equal(t, "good", f.waitRuns(t, 1)[0].ItemID)
+	eventually(t, func() bool { _, err := os.Stat(filepath.Join(dir, "stuck")); return err == nil })
+	time.Sleep(quiet)
+	text, err := os.ReadFile(filepath.Join(dir, "stuck"))
+	require.NoError(t, err)
+	assert.Equal(t, "bad me\n", string(text))
+	require.Len(t, f.events(model.EventStuck), 1)
+	assert.Contains(t, f.events(model.EventStuck)[0], "item.title")
+}
+
+func TestStartErrorIsRetried(t *testing.T) {
+	f := newFixture(t, item("a", "key", "k1"))
+	f.runner.StartErr = func(model.Run) error { return errors.New("the workdir /nope does not exist") }
+	f.run(t)
+	eventually(t, func() bool { return len(f.events(model.EventStuck)) == 1 })
+	assert.Contains(t, f.events(model.EventStuck)[0], "failed 4 times")
+	assert.Contains(t, f.events(model.EventStuck)[0], "/nope")
+}
+
+func TestStateIsSavedBeforeStart(t *testing.T) {
+	f := newFixture(t, item("a", "key", "k1"))
+	f.run(t)
+	f.waitRuns(t, 1)
+	calls := f.calls.List()
+	assert.Equal(t, "save", calls[slices.Index(calls, "start")-1])
+}
+
+func TestStopsADoneRunOnce(t *testing.T) {
+	f := newFixture(t, item("a", "key", "k1"))
+	f.cfg.Rules[0].DoneWhen = mock.Condition(func(item model.Item) (bool, error) { return field(item, "done") == "yes", nil })
+	f.run(t)
+	run := f.waitRuns(t, 1)[0]
+	f.answers.set(nil, item("a", "key", "k1", "done", "yes"))
+	eventually(t, func() bool { return f.store.State().Entries["review"]["a"].Finished == 1 })
+	assert.Equal(t, []string{run.ID}, f.runner.Stopped())
+	assert.Equal(t, []string{"end a done_when is true"}, f.events(model.EventEnd))
+}
+
+func TestReload(t *testing.T) {
+	f := newFixture(t, item("a", "key", "k1"), item("b", "key", "k1", "for", "second"))
+	first := mock.Condition(func(item model.Item) (bool, error) { return field(item, "for") == "", nil })
+	f.cfg.Rules[0].When = first
+	f.run(t)
+	f.waitRuns(t, 1)
+
+	changed := f.cfg
+	changed.Rules = []model.Rule{f.cfg.Rules[0], rule(t, "second")}
+	f.reloads <- model.Reload{Config: changed}
+	runs := f.waitRuns(t, 2)
+	assert.Equal(t, "second", runs[1].Rule)
+	assert.Empty(t, f.runner.Stopped())
+	assert.Len(t, f.events(model.EventReload), 1)
+}
+
+func TestReloadError(t *testing.T) {
+	f := newFixture(t)
+	f.run(t)
+	f.reloads <- model.Reload{Err: errors.New("rules.hcl:3: wen")}
+	eventually(t, func() bool { return f.report(t).ConfigError == "rules.hcl:3: wen" })
+	f.answers.set(nil, item("a", "key", "k1"))
+	f.waitRuns(t, 1)
+	f.reloads <- model.Reload{Config: f.cfg}
+	eventually(t, func() bool { return f.report(t).ConfigError == "" })
+}
+
+func TestReloadDropsOldPoll(t *testing.T) {
+	f := newFixture(t)
+	started := make(chan struct{})
+	f.source.PollFunc = func(ctx context.Context, src model.Source) ([]model.Item, error) {
+		if src.Command != "old" {
+			return []model.Item{item("new", "key", "k")}, nil
+		}
+		close(started)
+		<-ctx.Done()
+		return []model.Item{item("old", "key", "k")}, nil
+	}
+	f.cfg.Sources[0].Command = "old"
+	f.run(t)
+	<-started
+	changed := f.cfg
+	changed.Sources = []model.Source{{Name: "prs", Command: "new", Every: 10 * time.Millisecond}}
+	f.reloads <- model.Reload{Config: changed}
+	assert.Equal(t, "new", f.waitRuns(t, 1)[0].ItemID)
+	time.Sleep(quiet)
+	assert.Len(t, f.runner.Runs(), 1)
+}
+
+func TestSourceIsNotPolledTwiceAtOnce(t *testing.T) {
+	f := newFixture(t)
+	var mu sync.Mutex
+	current, most := 0, 0
+	f.source.PollFunc = func(context.Context, model.Source) ([]model.Item, error) {
+		mu.Lock()
+		current++
+		most = max(most, current)
+		mu.Unlock()
+		time.Sleep(40 * time.Millisecond)
+		mu.Lock()
+		current--
+		mu.Unlock()
+		return nil, nil
+	}
+	f.run(t)
+	time.Sleep(2 * quiet)
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Equal(t, 1, most)
+}
+
+func TestReport(t *testing.T) {
+	f := newFixture(t, item("a", "key", "k1"), item("b", "key", "k1", "skip", "yes"))
+	f.cfg.Rules[0].When = mock.Condition(func(item model.Item) (bool, error) { return field(item, "skip") == "", nil })
+	f.cfg.Sources[0].Every = time.Hour
+	f.run(t)
+	run := f.waitRuns(t, 1)[0]
+	eventually(t, func() bool { return len(f.report(t).Active) == 1 })
+	time.Sleep(quiet)
+
+	report := f.report(t)
+	assert.Equal(t, run.ID, report.Active[0].ID)
+	assert.Equal(t, 3, report.MaxParallel)
+	assert.WithinDuration(t, time.Now(), report.Started, soon)
+	require.Len(t, report.Sources, 1)
+	source := report.Sources[0]
+	assert.Equal(t, []string{"a", "b"}, source.ItemIDs)
+	assert.Equal(t, []string{"review"}, source.Rules)
+	assert.WithinDuration(t, time.Now().Add(time.Hour), source.Next, soon)
+	assert.Equal(t, []model.VerdictState{model.VerdictRunning, model.VerdictNoMatch},
+		lo.Map(report.Verdicts, func(verdict model.Verdict, _ int) model.VerdictState { return verdict.State }))
+}
+
+// blocked is a rule that waits until the item has no blockers.
+func blocked(t *testing.T) model.Rule {
+	waiting := rule(t, "review")
+	waiting.When = mock.Parts(func(item model.Item) []model.Part {
+		blockers := field(item, "blockers")
+		return []model.Part{{OK: true, Text: "ready"}, {OK: blockers == "", Text: "blockers = " + blockers}}
+	})
+	return waiting
+}
+
+func TestHistory(t *testing.T) {
+	f := newFixture(t, item("a", "key", "k", "blockers", "b c"))
+	f.cfg.Rules = []model.Rule{blocked(t)}
+	f.run(t)
+	eventually(t, func() bool { return len(f.events(model.EventReason)) == 1 })
+	time.Sleep(quiet)
+	f.answers.set(nil, item("a", "key", "k", "blockers", "b"))
+	eventually(t, func() bool { return len(f.events(model.EventReason)) == 2 })
+	f.answers.set(nil, item("a", "key", "k"))
+	run := f.waitRuns(t, 1)[0]
+	f.runner.End(run.ID, 0)
+	eventually(t, func() bool { return len(f.events(model.EventEnd)) == 1 })
+	f.answers.set(nil)
+	eventually(t, func() bool { return len(f.events(model.EventGone)) == 1 })
+	assert.Equal(t, []string{
+		"seen a ", "reason a waits: blockers = b c", "reason a waits: blockers = b", "start a run " + run.ID + " as writer", "end a exit 0", "gone a ",
+	}, f.events())
+}
+
+func TestHistoryHasNoUnwantedItems(t *testing.T) {
+	f := newFixture(t, item("a", "key", "k"))
+	f.cfg.Rules[0].When = mock.Condition(func(model.Item) (bool, error) { return false, nil })
+	f.run(t)
+	eventually(t, func() bool { return len(f.report(t).Verdicts) == 1 })
+	time.Sleep(quiet)
+	assert.Equal(t, []string{"seen a "}, f.events())
+}
+
+func TestHistoryAfterRestart(t *testing.T) {
+	f := newFixture(t, item("a", "key", "k", "blockers", "b"))
+	f.cfg.Rules = []model.Rule{blocked(t)}
+	stop := f.run(t)
+	eventually(t, func() bool { return len(f.report(t).Verdicts) == 1 })
+	stop()
+	before := f.events()
+	polls := f.answers.count()
+	f.run(t)
+	eventually(t, func() bool { return f.answers.count() > polls+2 })
+	assert.Equal(t, before, f.events())
+}
+
+func TestDryStartsNothing(t *testing.T) {
+	f := newFixture(t, item("a", "key", "k1"), item("b", "key", "k1", "skip", "yes"))
+	f.cfg.Rules[0].When = mock.Condition(func(item model.Item) (bool, error) { return field(item, "skip") == "", nil })
+	verdicts, err := f.loop().Dry(t.Context(), f.cfg)
+	require.NoError(t, err)
+	assert.Equal(t, []model.VerdictState{model.VerdictStart, model.VerdictNoMatch},
+		lo.Map(verdicts, func(verdict model.Verdict, _ int) model.VerdictState { return verdict.State }))
+	assert.Empty(t, f.calls.List())
+	assert.Empty(t, f.events())
+
+	f.answers.set(errors.New("no network"))
+	_, err = f.loop().Dry(t.Context(), f.cfg)
+	assert.ErrorContains(t, err, "no network")
+}
