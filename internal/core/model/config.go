@@ -2,6 +2,7 @@
 package model
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"time"
@@ -59,13 +60,15 @@ func (i Identity) Environ(base []string) []string {
 	return environ
 }
 
-// Source is a command that prints items.
+// Source is a command that prints items, or a driver that knows how to get them.
 type Source struct {
 	Name     string
-	Command  string
+	Command  string          // empty with a driver
+	Driver   string          // empty with a command
+	Settings json.RawMessage // of the driver, an object
 	Dir      string
 	Identity Identity
-	ID       Template
+	ID       Template // nil when not set: the driver knows it
 	Every    time.Duration
 }
 

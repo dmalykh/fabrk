@@ -1,6 +1,8 @@
 package hcl
 
 import (
+	"encoding/json"
+	"errors"
 	"log/slog"
 	"maps"
 	"os"
@@ -13,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dmalykh/fabrk/internal/core"
 	"github.com/dmalykh/fabrk/internal/core/model"
 )
 
@@ -42,6 +45,16 @@ rule "review" {
 	"secret.vars": `writer_token = "s3cret"`,
 }
 
+// shop is a driver that wants the setting "query".
+type shop struct{ core.Driver }
+
+func (shop) Check(settings json.RawMessage) error {
+	if !strings.Contains(string(settings), `"query"`) {
+		return errors.New("query is missing")
+	}
+	return nil
+}
+
 func writeProject(t *testing.T, files map[string]string) string {
 	t.Helper()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
@@ -54,7 +67,7 @@ func writeProject(t *testing.T, files map[string]string) string {
 
 func load(t *testing.T, dir string, environ ...string) (model.Config, error) {
 	t.Helper()
-	loader := New(slog.New(slog.DiscardHandler), Config{Environ: append(environ, "HOME="+home)})
+	loader := New(slog.New(slog.DiscardHandler), map[string]core.Driver{"shop": shop{}, "github": shop{}}, Config{Environ: append(environ, "HOME="+home)})
 	return loader.Load(t.Context(), dir)
 }
 
@@ -92,7 +105,8 @@ func TestLoadSpecExample(t *testing.T) {
 	assert.Equal(t, "issues", cfg.Sources[0].Name)
 	assert.Equal(t, 5*time.Minute, cfg.Sources[0].Every)
 	assert.Equal(t, dir, cfg.Sources[0].Dir)
-	assert.Contains(t, cfg.Sources[0].Command, `--jq "$(cat issues.jq)"`)
+	assert.Equal(t, "github", cfg.Sources[0].Driver)
+	assert.JSONEq(t, `{"query":"org:my-org is:issue is:open"}`, string(cfg.Sources[0].Settings))
 
 	names := lo.Map(cfg.Rules, func(rule model.Rule, _ int) string { return rule.Name })
 	require.Equal(t, []string{"implement", "review", "answer-review", "fix-ci", "close-issue"}, names)
@@ -111,7 +125,7 @@ func TestLoadSpecExample(t *testing.T) {
 	assert.Equal(t, time.Hour, review.Timeout)
 	assert.Equal(t, 3, review.Retries)
 	assert.Equal(t, 1, review.MaxParallel)
-	assert.Equal(t, "item.unreviewed_commits > 0", review.WhenText)
+	assert.Equal(t, "item.needs_review", review.WhenText)
 	assert.Nil(t, review.DoneWhen)
 	assert.Nil(t, review.Stop)
 
@@ -137,6 +151,11 @@ func TestLoadErrors(t *testing.T) {
 		"source without id":      {"id       = item.url", "", []string{`"id"`}},
 		"source without every":   {`every    = "2m"`, "", []string{`"every"`}},
 		"source without command": {`command  = "cat items.json"`, "", []string{`"command"`}},
+		"setting of a command":   {`command  = "cat items.json"`, "command = \"x\"\nquery = \"a\"", []string{`"query"`, "rules.hcl:"}},
+		"unknown driver":         {`command  = "cat items.json"`, `driver = "shp"`, []string{`"shp"`, "there is: github, shop", "rules.hcl:"}},
+		"driver and command":     {`command  = "cat items.json"`, "driver = \"shop\"\nquery = \"a\"\ncommand = \"x\"", []string{"not both"}},
+		"mistake in a setting":   {`command  = "cat items.json"`, `driver = "shop"`, []string{"source prs: query is missing", "rules.hcl:"}},
+		"secret in a setting":    {`command  = "cat items.json"`, "driver = \"shop\"\nquery = var.writer_token", []string{"sensitive"}},
 		"every is no duration":   {`"2m"`, `"3 minutes"`, []string{"every", "3 minutes"}},
 		"every is zero":          {`"2m"`, `"0s"`, []string{"every"}},
 		"no retry pauses":        {`source "prs"`, "retry_pauses = []\nsource \"prs\"", []string{"retry_pauses"}},
@@ -169,6 +188,44 @@ func TestLoadErrors(t *testing.T) {
 			assert.NotContains(t, err.Error(), "s3cret")
 		})
 	}
+}
+
+func TestLoadDriver(t *testing.T) {
+	const command, id = `command  = "cat items.json"`, "id       = item.url"
+	files := change(t, command, "driver = \"shop\"\nquery = \"a ${lower(\"B\")}\"\nlimit = 6\nreviewers = [\"x\"]")
+	files["rules.hcl"] = strings.Replace(files["rules.hcl"], id, "", 1)
+	cfg, err := load(t, writeProject(t, files))
+	require.NoError(t, err)
+	assert.Equal(t, "shop", cfg.Sources[0].Driver)
+	assert.Empty(t, cfg.Sources[0].Command)
+	assert.Nil(t, cfg.Sources[0].ID)
+	assert.JSONEq(t, `{"query":"a b","limit":6,"reviewers":["x"]}`, string(cfg.Sources[0].Settings))
+}
+
+func TestVariableCommand(t *testing.T) {
+	withCommand := func(command string) string {
+		files := change(t, "sensitive = true", "sensitive = true\n  command = \""+command+"\"")
+		delete(files, "secret.vars")
+		return writeProject(t, files)
+	}
+	path := "PATH=/usr/bin:/bin"
+
+	cfg, err := load(t, withCommand("echo t0ken-$FABRK_VAR_other"), path, "FABRK_VAR_other=x")
+	require.NoError(t, err)
+	assert.Equal(t, "t0ken-", cfg.Rules[0].Identity.Env["GH_TOKEN"], "the command does not see other variables")
+	assert.Equal(t, []string{"t0ken-"}, cfg.Secrets)
+
+	cfg, err = load(t, withCommand("exit 1"), path, "FABRK_VAR_writer_token=mine")
+	require.NoError(t, err, "a value from outside comes first")
+	assert.Equal(t, "mine", cfg.Rules[0].Identity.Env["GH_TOKEN"])
+
+	_, err = load(t, withCommand("echo s3cret; echo s3cret >&2; exit 3"), path)
+	require.ErrorContains(t, err, "exit status 3")
+	require.ErrorContains(t, err, "rules.hcl:")
+	assert.NotContains(t, err.Error(), "s3cret")
+
+	_, err = load(t, withCommand("true"), path)
+	assert.ErrorContains(t, err, "printed nothing")
 }
 
 func TestLoadVariableErrors(t *testing.T) {

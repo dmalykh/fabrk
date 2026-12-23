@@ -11,7 +11,7 @@ To use it:
 
 1. Copy this directory, outside your repositories.
 2. Change the three defaults at the top of `fabrk.hcl`: `owner`, `writer`, `reviewer`.
-3. Create `secret.vars` with mode 0600:
+3. Log in with both accounts (`gh auth login`) and change the names in the two `gh auth token` commands. Without `gh`, remove the commands and put the tokens into `secret.vars` with mode 0600:
 
    ```
    writer_token   = "..."
@@ -24,4 +24,4 @@ To use it:
 
 The PR must say `Closes #<issue>` and target the default branch, because GitHub links the two only then.
 
-`prs.jq` and `issues.jq` make the fields that `when` uses. The table in [the spec](../../docs/spec.md) explains them.
+The fields that `when` uses come from the `github` driver: [all fields](../../docs/github.md).

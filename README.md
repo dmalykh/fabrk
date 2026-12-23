@@ -1,9 +1,9 @@
 # fabrk
 
-fabrk polls a source of items, checks a condition for each item, and runs a command. Everything is configured in HCL. It knows nothing about GitHub or Claude: those names appear only in your configuration.
+fabrk polls a source of items, checks a condition for each item, and runs a command. Everything is configured in HCL. It works with any tool: what it runs is in your configuration, not in fabrk. For GitHub there is a built-in driver, for everything else a command that prints JSON.
 
 ```
-source (a command that prints JSON) -> when (condition) -> run (a command)
+source (a driver, or a command that prints JSON) -> when (condition) -> run (a command)
 ```
 
 ## Install
@@ -33,13 +33,21 @@ For a new version: push a tag, then change `tag` and `revision` in `Formula/fabr
 Create a directory with a file `fabrk.hcl`:
 
 ```hcl
-identity "me" {}
+variable "token" {
+  sensitive = true
+  command   = "gh auth token"
+}
+identity "me" {
+  env = {
+    GH_TOKEN = var.token
+  }
+}
 
 source "issues" {
-  id       = item.url
+  driver   = "github"
+  query    = "org:OWNER is:issue is:open label:ready"
   every    = "5m"
   identity = identity.me
-  command  = "gh search issues --owner OWNER --state open --label ready --limit 200 --json url,updatedAt"
 }
 
 rule "implement" {
@@ -63,6 +71,11 @@ fabrk ps      # in another terminal: what happens with every item, and why
 `fabrk run` notices `fabrk add` and `fabrk remove` while it works. A project with a mistake does not stop the others. To use a directory without adding it, name it: `fabrk check .`
 
 More examples: [simple](examples/simple) and [github-flow](examples/github-flow), a flow from an issue over reviews and red CI to a closed issue.
+
+## Sources
+
+- **`driver = "github"`** gives issues or PRs with the fields a flow needs: `blocked_by`, `pr`, `ci`, `needs_review`, `approved`, `unanswered` and more. [All fields](docs/github.md).
+- **`command = "..."`** runs anything that prints JSON: one array, or one object per line. Its fields are the fields of `item`, and `id` says which of them identifies an item. See [simple](examples/simple).
 
 ## What is going on
 
@@ -89,7 +102,7 @@ Changes in HCL files are used at once, without a restart. A file with a mistake 
 
 ## Secrets
 
-Put them into `secret.vars` next to your HCL files (`name = "value"`, mode 0600) or into the environment as `FABRK_VAR_<name>`. Declare them with `sensitive = true` and give them to an `identity`. Add `secret.vars` and `.fabrk/` to `.gitignore`.
+Put them into `secret.vars` next to your HCL files (`name = "value"`, mode 0600) or into the environment as `FABRK_VAR_<name>`. A variable can also get its value from a program: `command = "gh auth token --user me"`. Declare secrets with `sensitive = true` and give them to an `identity`. Add `secret.vars` and `.fabrk/` to `.gitignore`.
 
 ## Safety
 
@@ -97,7 +110,7 @@ Put them into `secret.vars` next to your HCL files (`name = "value"`, mode 0600)
 - **Who can edit the configuration can run commands with your tokens.** Keep it outside every `workdir`, so that no agent can change it.
 - **Text reaches the agent.** In public repositories anybody can write a comment. Filter by author in the source or in `when`.
 - Item values in commands may contain only letters, digits and `. _ : / # @ -`, and may not start with `#` or `-`. Everything else is in `FABRK_ITEM` as JSON.
-- A source with `gh` must name an `org:`, `repo:` or `user:`, or it would search all of GitHub.
+- A source for GitHub must name an `org:`, `repo:` or `user:`, or it would search all of GitHub.
 
 All details are in the [spec](docs/spec.md).
 

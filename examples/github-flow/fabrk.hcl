@@ -12,11 +12,14 @@ variable "reviewer" {
   default = "REVIEWER"
 }
 
+# From the keyring of gh, after "gh auth login" with both accounts.
 variable "writer_token" {
   sensitive = true
+  command   = "gh auth token --user WRITER"
 }
 variable "reviewer_token" {
   sensitive = true
+  command   = "gh auth token --user REVIEWER"
 }
 
 identity "writer" {
@@ -31,17 +34,18 @@ identity "reviewer" {
 }
 
 source "issues" {
-  id       = item.url
-  every    = "5m"
+  driver   = "github"
+  query    = "org:${var.owner} is:issue is:open"
   identity = identity.writer
-  command  = "gh api graphql --paginate -F query=@issues.graphql -f q='org:${var.owner} is:issue is:open' --jq \"$(cat issues.jq)\""
+  every    = "5m"
 }
 
 source "prs" {
-  id       = item.url
-  every    = "2m"
+  driver   = "github"
+  query    = "org:${var.owner} is:pr is:open draft:false author:${var.writer}"
+  reviewer = var.reviewer
   identity = identity.writer
-  command  = "WRITER=${var.writer} REVIEWER=${var.reviewer} gh api graphql --paginate -F query=@prs.graphql -f q='org:${var.owner} is:pr is:open draft:false author:${var.writer}' --jq \"$(cat prs.jq)\""
+  every    = "2m"
 }
 
 # The writer builds the issue in a terminal you can talk to.
@@ -66,8 +70,8 @@ rule "review" {
   workdir  = "~/work/${var.owner}"
   run      = "claude -p '/chris:review-pr ${item.url}'"
 
-  when     = item.unreviewed_commits > 0
-  key      = item.head_sha
+  when     = item.needs_review
+  key      = "${item.head_sha} ${item.last_reply_at}"
   settle   = "2m"
   max_runs = 6
 }
@@ -79,7 +83,7 @@ rule "answer-review" {
   workdir  = "~/work/${var.owner}"
   run      = "claude -p '/chris:check-pr ${item.url}'"
 
-  when     = item.waiting_comments > 0
+  when     = item.unanswered > 0
   key      = item.last_comment_id
   settle   = "2m"
   max_runs = 6

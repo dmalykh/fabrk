@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dmalykh/fabrk/internal/app"
 	"github.com/dmalykh/fabrk/internal/core"
 	"github.com/dmalykh/fabrk/internal/core/model"
 	"github.com/dmalykh/fabrk/internal/services/config/hcl"
@@ -39,7 +40,8 @@ func specExample(t *testing.T) model.Config {
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "fabrk.hcl"), []byte(example), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "secret.vars"), []byte("writer_token = \"w\"\nreviewer_token = \"r\"\n"), 0o600))
-	cfg, err := hcl.New(slog.New(slog.DiscardHandler), hcl.Config{Environ: []string{"HOME=/home/me"}}).Load(t.Context(), dir)
+	logger := slog.New(slog.DiscardHandler)
+	cfg, err := hcl.New(logger, app.Drivers(logger, nil), hcl.Config{Environ: []string{"HOME=/home/me"}}).Load(t.Context(), dir)
 	require.NoError(t, err)
 	return cfg
 }
@@ -84,35 +86,35 @@ func TestSpecExample(t *testing.T) {
 		t: t, engine: engine.New(), in: model.Snapshot{Config: specExample(t), Now: time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)},
 		issue: fields{"url": issue, "labels": []string{}, "blocked_by": []string{}, "pr": "none"},
 	}
-	reviewed := func() { f.pr["unreviewed_commits"] = 0 }
-	commit := func(sha string, unreviewed int) {
-		f.pr["head_sha"], f.pr["unreviewed_commits"], f.pr["waiting_comments"], f.pr["ci"] = sha, unreviewed, 0, "PENDING"
+	reviewed := func() { f.pr["needs_review"] = false }
+	commit := func(sha string, needsReview bool) {
+		f.pr["head_sha"], f.pr["needs_review"], f.pr["unanswered"], f.pr["ci"] = sha, needsReview, 0, "PENDING"
 	}
 	comment := func(id string) {
 		reviewed()
-		f.pr["waiting_comments"], f.pr["last_comment_id"] = 1, id
+		f.pr["unanswered"], f.pr["last_comment_id"] = 1, id
 	}
 
 	f.step("no label yet", func() {})
 	f.step("1 the label ready", func() { f.issue["labels"] = []string{"ready"} }, "implement/"+issue)
 	f.step("3 commit A", func() {
-		f.pr = fields{"url": pr, "last_comment_id": ""}
-		commit("A", 1)
-	}, "review/A")
+		f.pr = fields{"url": pr, "last_comment_id": "", "last_reply_at": ""}
+		commit("A", true)
+	}, "review/A ")
 	f.step("4 comments", func() { comment("c2") }, "answer-review/c2")
-	f.step("5 commit B", func() { commit("B", 1) }, "review/B")
+	f.step("5 commit B", func() { commit("B", true) }, "review/B ")
 	f.step("6 a comment", func() { comment("c3") }, "answer-review/c3")
-	f.step("7 commit C", func() { commit("C", 1) }, "review/C")
+	f.step("7 commit C", func() { commit("C", true) }, "review/C ")
 	f.step("8 approved, CI is red", func() {
 		reviewed()
 		f.pr["ci"] = "FAILURE"
 	}, "fix-ci/C")
-	f.step("9 commit D", func() { commit("D", 1) }, "review/D")
+	f.step("9 commit D", func() { commit("D", true) }, "review/D ")
 	f.step("10 approved and green", func() {
 		reviewed()
 		f.pr["ci"] = "SUCCESS"
 	})
-	f.step("Update branch", func() { commit("E", 0) })
+	f.step("Update branch", func() { commit("E", false) })
 	f.step("11 merged", func() {
 		f.pr = nil
 		f.issue["pr"] = "merged"
