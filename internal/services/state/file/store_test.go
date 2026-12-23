@@ -1,0 +1,115 @@
+package file
+
+import (
+	"encoding/json"
+	"io/fs"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/dmalykh/fabrk/internal/core"
+	"github.com/dmalykh/fabrk/internal/core/model"
+)
+
+func newStore(t *testing.T) *Store {
+	t.Helper()
+	return New(slog.New(slog.DiscardHandler), Config{Dir: filepath.Join(t.TempDir(), ".fabrk")})
+}
+
+func TestLoadMissing(t *testing.T) {
+	store := newStore(t)
+	state, err := store.Load(t.Context())
+	require.NoError(t, err)
+	assert.NotNil(t, state.Entries)
+	assert.NotNil(t, state.LastEnd)
+	assert.NotNil(t, state.Handled)
+	report, err := store.LoadReport(t.Context())
+	require.NoError(t, err)
+	assert.Zero(t, report)
+	assert.NoDirExists(t, store.cfg.Dir, "reading creates nothing")
+}
+
+func TestLoadDamaged(t *testing.T) {
+	for _, text := range []string{"{", ""} {
+		store := newStore(t)
+		require.NoError(t, os.Mkdir(store.cfg.Dir, 0o700))
+		path := filepath.Join(store.cfg.Dir, "state.json")
+		require.NoError(t, os.WriteFile(path, []byte(text), 0o600))
+		_, err := store.Load(t.Context())
+		require.ErrorIs(t, err, core.ErrStateDamaged)
+		assert.ErrorContains(t, err, path)
+	}
+}
+
+func TestSaveLoad(t *testing.T) {
+	store := newStore(t)
+	at := time.Date(2026, 12, 23, 10, 0, 0, 5, time.UTC)
+	want := model.State{
+		Entries: map[string]map[string]model.Entry{"review": {"a": {
+			Done: []string{"k1", "k2"}, Key: "k3", KeySince: at, Failures: 2, RetryAt: at, Finished: 3,
+			Stuck: "failed", StuckOnMax: true, DoneAt: at, TimedOut: true, Unclear: true,
+		}}},
+		LastEnd: map[string]time.Time{"a": at},
+		Handled: map[string]bool{"r1": true},
+	}
+	require.NoError(t, store.Save(t.Context(), want))
+	got, err := store.Load(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, want, got)
+
+	dir, err := os.Stat(store.cfg.Dir)
+	require.NoError(t, err)
+	assert.Equal(t, fs.FileMode(0o700), dir.Mode().Perm())
+	entries, err := os.ReadDir(store.cfg.Dir)
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	info, err := entries[0].Info()
+	require.NoError(t, err)
+	assert.Equal(t, fs.FileMode(0o600), info.Mode().Perm())
+}
+
+func TestAppend(t *testing.T) {
+	store := newStore(t)
+	require.NoError(t, store.Append(t.Context(), model.Event{Type: model.EventStart, Item: "a", Rule: "review"}))
+	require.NoError(t, store.Append(t.Context(), model.Event{Type: model.EventEnd, Item: "a", Reason: "exit 0"}))
+
+	text, err := os.ReadFile(filepath.Join(store.cfg.Dir, "events.jsonl"))
+	require.NoError(t, err)
+	lines := strings.Split(strings.TrimSuffix(string(text), "\n"), "\n")
+	require.Len(t, lines, 2)
+	var event model.Event
+	require.NoError(t, json.Unmarshal([]byte(lines[1]), &event))
+	assert.Equal(t, "exit 0", event.Reason)
+}
+
+func TestReport(t *testing.T) {
+	store := newStore(t)
+	want := model.Report{
+		Time: time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC), ConfigError: "x", MaxParallel: 3,
+		Sources:  []model.SourceReport{{Name: "prs", ItemIDs: []string{"a"}, Rules: []string{"review"}}},
+		Verdicts: []model.Verdict{{Rule: "review", ItemID: "a", State: model.VerdictWaits, Why: "b < 1 && c"}},
+		Active:   []model.Run{{ID: "r1", Item: json.RawMessage(`{"n":1}`)}},
+	}
+	require.NoError(t, store.SaveReport(t.Context(), want))
+
+	var group sync.WaitGroup
+	group.Go(func() {
+		for range 50 {
+			assert.NoError(t, store.SaveReport(t.Context(), want))
+		}
+	})
+	for range 50 {
+		got, err := store.LoadReport(t.Context())
+		require.NoError(t, err)
+		assert.Equal(t, want.Verdicts, got.Verdicts)
+		assert.JSONEq(t, `{"n":1}`, string(got.Active[0].Item))
+	}
+	group.Wait()
+}
