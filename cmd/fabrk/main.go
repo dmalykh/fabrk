@@ -23,13 +23,14 @@ const usage = `fabrk polls sources, checks conditions and runs commands, all con
 
   fabrk add --dir <dir> [--dir <dir>...]      remember project directories
   fabrk remove --dir <dir> [--dir <dir>...]   forget them, nothing in them is touched
-  fabrk run [dir...]                          work until Ctrl+C; running commands go on
+  fabrk run                                   work on all added directories until Ctrl+C; running commands go on
   fabrk ps [dir...]                           what happens with every item, and why
   fabrk check [dir...]                        read the configuration and show the flow
   fabrk dry [dir...]                          poll once and show what would start
   fabrk output <run-id>                       print the result of a run
 
-Without [dir...] a command works on all added directories, or on the current one when none is added.
+All commands work from anywhere. Without [dir...] they work on all added directories.
+fabrk run notices add and remove while it works. fabrk run <dir>... works on exactly these directories.
 `
 
 const (
@@ -38,8 +39,10 @@ const (
 	codeUsage = 2
 )
 
-// errUsage is a mistake in the arguments.
-var errUsage = errors.New("wrong usage")
+var (
+	errUsage        = errors.New("wrong usage") // a mistake in the arguments
+	errNothingAdded = errors.New("no directories added yet, add one with: fabrk add --dir <dir>")
+)
 
 // program is one call of fabrk.
 type program struct {
@@ -121,16 +124,13 @@ func (p *program) home() string {
 
 func (p *program) logger() *slog.Logger { return slog.New(slog.DiscardHandler) }
 
-// dirs returns the given directories, or else all added ones, or else the current one.
+// dirs returns the given directories, or else all added ones.
 func (p *program) dirs(ctx context.Context, given []string) ([]string, error) {
 	if len(given) == 0 {
 		var err error
 		if given, err = app.NewRegistry(p.logger(), p.home()).List(ctx); err != nil {
 			return nil, err
 		}
-	}
-	if len(given) == 0 {
-		given = []string{"."}
 	}
 	resolved := make([]string, 0, len(given))
 	for _, dir := range given {
@@ -152,6 +152,9 @@ func (p *program) apps(ctx context.Context, name string, args []string) ([]*app.
 	dirs, err := p.dirs(ctx, given)
 	if err != nil {
 		return nil, err
+	}
+	if len(dirs) == 0 {
+		return nil, errNothingAdded
 	}
 	return p.open(dirs)
 }

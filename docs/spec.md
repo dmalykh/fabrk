@@ -312,13 +312,16 @@ In version 1 no rule can use the output of another run. Section 9 says how this 
 |---|---|
 | `fabrk add --dir <dir> [--dir <dir>...]` | Remembers project directories in `~/.fabrk/dirs.json`. A directory without `*.hcl` files is refused; one that is already there is fine |
 | `fabrk remove --dir <dir> [--dir <dir>...]` | Forgets them. Touches nothing in the directory **[detail]** |
-| `fabrk run [dir...]` | Runs the loop and prints what happens (7.1). An error in any config stops the start. A directory that is already running is refused |
+| `fabrk run` | Works on all added directories, from anywhere, and prints what happens (7.1). Only one such `fabrk run` works at a time |
+| `fabrk run <dir>...` | The same for exactly these directories. An error in any config stops the start. A directory that is already running is refused |
 | `fabrk check [dir...]` | Reads the config, the variables and the references, and prints the flow: each source with its rules. Starts nothing |
 | `fabrk dry [dir...]` | Polls once and prints what would start and why. Starts nothing |
 | `fabrk ps [dir...]` | All items: what happens with each one and why (7.1) |
 | `fabrk output <run-id>` | Prints the result of a run, from any added directory or the current one |
 
-Without `[dir...]` a command works on all added directories, from anywhere. When none is added, it works on the current one. A running `fabrk run` does not notice `add` and `remove`; it has to be started again.
+Without `[dir...]` a command works on all added directories, from anywhere. The current directory is never used by itself; `fabrk check .` names it.
+
+A running `fabrk run` notices `add` and `remove` within a second or two. With nothing added it waits. A directory with a problem is shown and tried again every 5 seconds, and the others go on. After `remove`, commands that already run go on.
 
 ```
 <project>/
@@ -333,6 +336,7 @@ Without `[dir...]` a command works on all added directories, from anywhere. When
       stdout  stderr  output  exit
 ~/.fabrk/
   dirs.json            # the added directories
+  service.lock         # only one `fabrk run` for the added directories
   locks/               # shared by all configs on this computer
 ```
 

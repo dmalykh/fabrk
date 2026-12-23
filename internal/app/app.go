@@ -31,6 +31,8 @@ import (
 const (
 	dataDir  = ".fabrk"
 	lockFile = "run.lock"
+
+	serviceLockFile = "service.lock" // another name, because the home folder can be a project too
 )
 
 // Config has the settings of one project.
@@ -118,14 +120,19 @@ func (a *App) Load(ctx context.Context) error {
 }
 
 // Lock makes sure that only one fabrk works on the project.
-func (a *App) Lock() (release func(), err error) {
-	dir := filepath.Join(a.cfg.Dir, dataDir)
+func (a *App) Lock() (release func(), err error) { return lockIn(a.cfg.Dir, lockFile) }
+
+// LockService makes sure that only one fabrk works on the added directories.
+func LockService(home string) (release func(), err error) { return lockIn(home, serviceLockFile) }
+
+func lockIn(parent, name string) (release func(), err error) {
+	dir := filepath.Join(parent, dataDir)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, fmt.Errorf("lock the project: %w", err)
+		return nil, fmt.Errorf("lock %s: %w", dir, err)
 	}
-	lock, ok, err := flock.Try(filepath.Join(dir, lockFile))
+	lock, ok, err := flock.Try(filepath.Join(dir, name))
 	if err != nil {
-		return nil, fmt.Errorf("lock the project: %w", err)
+		return nil, fmt.Errorf("lock %s: %w", dir, err)
 	}
 	if !ok {
 		return nil, core.ErrAlreadyRunning

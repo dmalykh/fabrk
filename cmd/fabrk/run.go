@@ -3,15 +3,27 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"sync"
 
 	"github.com/dmalykh/fabrk/internal/app"
 )
 
-// runLoop starts nothing when one of the directories has a problem.
 func (p *program) runLoop(ctx context.Context, args []string) error {
-	apps, err := p.apps(ctx, "run", args)
+	given, err := parse(flag.NewFlagSet("run", flag.ContinueOnError), args)
+	if err != nil {
+		return err
+	}
+	if len(given) == 0 {
+		return p.serve(ctx)
+	}
+	return p.runDirs(ctx, given)
+}
+
+// runDirs starts nothing when one of the directories has a problem.
+func (p *program) runDirs(ctx context.Context, given []string) error {
+	apps, err := p.apps(ctx, "run", given)
 	if err != nil {
 		return err
 	}
@@ -31,7 +43,7 @@ func (p *program) runLoop(ctx context.Context, args []string) error {
 	var group sync.WaitGroup
 	problems := make([]error, len(apps))
 	for _, project := range apps {
-		fmt.Fprintf(project.Out(p.out), "%s: %s, %s\n", project.Dir(), count(len(project.Project().Sources), "source", "sources"), count(len(project.Project().Rules), "rule", "rules"))
+		p.printStart(project)
 	}
 	for index, project := range apps {
 		group.Go(func() {
@@ -42,6 +54,11 @@ func (p *program) runLoop(ctx context.Context, args []string) error {
 	group.Wait()
 	p.printGoingOn(context.WithoutCancel(ctx), apps)
 	return errors.Join(problems...)
+}
+
+func (p *program) printStart(project *app.App) {
+	cfg := project.Project()
+	fmt.Fprintf(project.Out(p.out), "%s: %s, %s\n", project.Dir(), count(len(cfg.Sources), "source", "sources"), count(len(cfg.Rules), "rule", "rules"))
 }
 
 func (p *program) printGoingOn(ctx context.Context, apps []*app.App) {

@@ -50,16 +50,17 @@ rule "implement" {
 }
 ```
 
-Then, in this directory:
+Add the directory once. After that all commands work from anywhere, for all added directories:
 
 ```bash
+fabrk add --dir ~/fabrk/my-flow
 fabrk check   # is the configuration correct?
 fabrk dry     # what would start now? Starts nothing
 fabrk run     # work until Ctrl+C
 fabrk ps      # in another terminal: what happens with every item, and why
 ```
 
-`fabrk add --dir <dir> --dir <dir>` remembers directories. After that all commands work from anywhere, for all of them.
+`fabrk run` notices `fabrk add` and `fabrk remove` while it works. A project with a mistake does not stop the others. To use a directory without adding it, name it: `fabrk check .`
 
 More examples: [simple](examples/simple) and [github-flow](examples/github-flow), a flow from an issue over reviews and red CI to a closed issue.
 

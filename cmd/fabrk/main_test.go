@@ -249,10 +249,16 @@ func TestAddThenRunFromElsewhere(t *testing.T) {
 	assert.NotContains(t, out, "two: ok")
 }
 
-func TestCurrentDirWithoutAdded(t *testing.T) {
+func TestNothingAdded(t *testing.T) {
 	c := newTerminal(t)
 	t.Chdir(c.project("one", rules))
-	code, out, _ := c.call("check")
+	for _, command := range []string{"check", "dry", "ps"} {
+		code, _, errOut := c.call(command)
+		assert.Equal(t, 1, code, command)
+		assert.Contains(t, errOut, "no directories added", command)
+		assert.Contains(t, errOut, "fabrk add --dir", command)
+	}
+	code, out, _ := c.call("check", ".")
 	assert.Equal(t, 0, code)
 	assert.Contains(t, out, "one: ok")
 }
