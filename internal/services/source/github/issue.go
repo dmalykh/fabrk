@@ -23,13 +23,23 @@ const issueQuery = `query($query: String!, $after: String) {
       closedByPullRequestsReferences(first: 20, includeClosedPrs: true) { nodes { state isDraft } }
     } }
   }
-}
+}`
+
+const boardFragment = `
 fragment board on Issue {
   projectItems(first: 20) { nodes {
     project { number }
     fieldValueByName(name: "Status") { ... on ProjectV2ItemFieldSingleSelectValue { name } }
   } }
 }`
+
+// askForIssues leaves the board out when no project is set: it needs a token with the scope read:project.
+func askForIssues(project int) string {
+	if project == 0 {
+		return strings.ReplaceAll(issueQuery, "...board", "")
+	}
+	return issueQuery + boardFragment
+}
 
 type list[T any] struct {
 	TotalCount int

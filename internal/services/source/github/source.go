@@ -174,7 +174,7 @@ func (s *Source) ask(ctx context.Context, token string, set settings, after stri
 	if after != "" {
 		variables["after"] = after
 	}
-	body, err := json.Marshal(map[string]any{"query": lo.Ternary(set.isPR(), prQuery, issueQuery), "variables": variables})
+	body, err := json.Marshal(map[string]any{"query": lo.Ternary(set.isPR(), prQuery, askForIssues(set.Project)), "variables": variables})
 	if err != nil {
 		return search{}, fmt.Errorf("write the question: %w", err)
 	}

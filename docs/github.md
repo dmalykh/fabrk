@@ -16,7 +16,7 @@ source "prs" {
 |---|---|---|
 | `query` | yes | A search as on github.com. It must have `is:issue` or `is:pr`, and `org:`, `repo:` or `user:` |
 | `reviewer` | | Only for PRs: the login whose review counts. Without it, the review of everybody except the author counts |
-| `project` | | Only for issues: the number of the board that gives `status`. The token needs the scope `read:project` |
+| `project` | | Only for issues: the number of the board that gives `status`. The token then needs the scope `read:project`. Without a board, leave it out and start work with a label or an assignee |
 
 The token is `GH_TOKEN` or `GITHUB_TOKEN` of the source's `identity`. The `id` of an item is its URL, unless the source has its own `id`.
 
@@ -29,7 +29,7 @@ GitHub returns at most 1,000 items for one search. When there are more, the poll
 | `url`, `number`, `title`, `author` | |
 | `repo` | Name of the repo, without the owner |
 | `labels`, `assignees` | Names |
-| `status` | The field "Status" on the board `project`, or empty |
+| `status` | The field "Status" on the board `project`. Empty without `project`, or when the issue is not on the board |
 | `parent`, `parent_status` | URL and status of the parent issue, or empty |
 | `sub_issues`, `open_sub_issues` | How many |
 | `blocked_by` | URLs of the open issues that block this one |

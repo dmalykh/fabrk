@@ -265,6 +265,17 @@ func TestIssueStatus(t *testing.T) {
 	assert.Empty(t, pollOne(t, `{"query":"org:o is:issue"}`, anIssue(object{"projectItems": nodes(onBoard(6, "Todo"))}))["status"], "no project in the settings")
 }
 
+// The board needs a token with one more scope, so nobody without a board may be asked for it.
+func TestBoardIsAskedOnlyWithAProject(t *testing.T) {
+	for settings, want := range map[string]bool{issueSettings: true, `{"query":"org:o is:issue"}`: false} {
+		src, _, bodies := serve(t, http.StatusOK, page("", anIssue(nil)))
+		_, err := src.Poll(t.Context(), source(settings))
+		require.NoError(t, err)
+		assert.Equal(t, want, strings.Contains((*bodies)[0], "projectItems"), settings)
+		assert.Equal(t, want, strings.Contains((*bodies)[0], "...board"), settings)
+	}
+}
+
 func TestIssueBlockedBy(t *testing.T) {
 	got := pollOne(t, issueSettings, anIssue(object{"blockedBy": nodes(object{"url": "u2", "state": "OPEN"}, object{"url": "u3", "state": "CLOSED"})}))
 	assert.Equal(t, []any{"u2"}, got["blocked_by"])
