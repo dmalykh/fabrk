@@ -1,0 +1,9 @@
+#!/bin/bash
+# A fake claude: it writes down what happened, waits and ends. FAKE_DIR/hold keeps it open.
+echo $$ > "$FAKE_DIR/pid"
+env > "$FAKE_DIR/env.$FABRK_RUN_ID"
+echo "start $FABRK_RUN_ID $1" >> "$FAKE_DIR/log"
+while [ -e "$FAKE_DIR/hold" ]; do sleep 0.05; done
+code=$(cat "$FAKE_DIR/code" 2>/dev/null || echo 0)
+echo "end $FABRK_RUN_ID $1" >> "$FAKE_DIR/log"
+exit "$code"

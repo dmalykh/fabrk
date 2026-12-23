@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os/exec"
 	"reflect"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -355,11 +356,14 @@ func (s *session) stuck(ctx context.Context, action model.Action) {
 	})
 }
 
-// explainLocks names who has an item that another configuration works on.
+// tried are the states of an item whose start was just refused.
+var tried = []model.VerdictState{model.VerdictPoll, model.VerdictStart, model.VerdictRunning}
+
+// explainLocks names who has an item that another configuration works on. A locked item has no run here.
 func (s *session) explainLocks(verdicts []model.Verdict) []model.Verdict {
 	return lo.Map(verdicts, func(verdict model.Verdict, _ int) model.Verdict {
 		holder, locked := s.locks[verdict.ItemID]
-		if locked && (verdict.State == model.VerdictPoll || verdict.State == model.VerdictStart) {
+		if locked && slices.Contains(tried, verdict.State) {
 			verdict.State, verdict.Why = model.VerdictWaits, holder
 		}
 		return verdict
