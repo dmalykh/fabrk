@@ -1,0 +1,262 @@
+package hcl
+
+import (
+	"log/slog"
+	"maps"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/samber/lo"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/dmalykh/fabrk/internal/core/model"
+)
+
+const home = "/home/me"
+
+var minimal = map[string]string{
+	"rules.hcl": `
+variable "writer_token" {
+  sensitive = true
+}
+identity "writer" {
+  env = { GH_TOKEN = var.writer_token }
+}
+source "prs" {
+  id       = item.url
+  identity = identity.writer
+  every    = "2m"
+  command  = "cat items.json"
+}
+rule "review" {
+  source   = source.prs
+  identity = identity.writer
+  workdir  = "~/work"
+  run      = "echo ${item.url}"
+}
+`,
+	"secret.vars": `writer_token = "s3cret"`,
+}
+
+func writeProject(t *testing.T, files map[string]string) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	for name, text := range files {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600))
+	}
+	return dir
+}
+
+func load(t *testing.T, dir string, environ ...string) (model.Config, error) {
+	t.Helper()
+	loader := New(slog.New(slog.DiscardHandler), Config{Environ: append(environ, "HOME="+home)})
+	return loader.Load(t.Context(), dir)
+}
+
+// change returns the minimal configuration with one text replaced in rules.hcl.
+func change(t *testing.T, from, to string) map[string]string {
+	t.Helper()
+	files := maps.Clone(minimal)
+	require.Contains(t, files["rules.hcl"], from)
+	files["rules.hcl"] = strings.Replace(files["rules.hcl"], from, to, 1)
+	return files
+}
+
+func TestLoadSpecExample(t *testing.T) {
+	spec, err := os.ReadFile("../../../../docs/spec.md")
+	require.NoError(t, err)
+	_, rest, found := strings.Cut(string(spec), "```hcl\n")
+	require.True(t, found)
+	example, _, _ := strings.Cut(rest, "```")
+	dir := writeProject(t, map[string]string{
+		"fabrk.hcl":   example,
+		"secret.vars": "writer_token = \"w1\"\nreviewer_token = \"r1\"\n",
+	})
+
+	cfg, err := load(t, dir)
+	require.NoError(t, err)
+
+	assert.Equal(t, dir, cfg.Dir)
+	assert.Equal(t, 3, cfg.MaxParallel)
+	assert.Equal(t, []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute}, cfg.RetryPauses)
+	assert.Equal(t, 3*time.Minute, cfg.CloseAfter)
+	assert.NotNil(t, cfg.OnStuck)
+	assert.ElementsMatch(t, []string{"w1", "r1"}, cfg.Secrets)
+
+	require.Len(t, cfg.Sources, 2)
+	assert.Equal(t, "issues", cfg.Sources[0].Name)
+	assert.Equal(t, 5*time.Minute, cfg.Sources[0].Every)
+	assert.Equal(t, dir, cfg.Sources[0].Dir)
+	assert.Contains(t, cfg.Sources[0].Command, `--jq "$(cat issues.jq)"`)
+
+	names := lo.Map(cfg.Rules, func(rule model.Rule, _ int) string { return rule.Name })
+	require.Equal(t, []string{"implement", "review", "answer-review", "fix-ci", "close-issue"}, names)
+	implement, review, answer := cfg.Rules[0], cfg.Rules[1], cfg.Rules[2]
+
+	assert.True(t, implement.Interactive)
+	assert.Zero(t, implement.Timeout)
+	assert.NotNil(t, implement.DoneWhen)
+	assert.Equal(t, `item.pr == "open" || item.pr == "merged"`, implement.DoneWhenText)
+	assert.NotNil(t, implement.Stop)
+	assert.Nil(t, implement.Key)
+
+	assert.Equal(t, "prs", review.Source)
+	assert.Equal(t, 6, review.MaxRuns)
+	assert.Equal(t, 2*time.Minute, review.Settle)
+	assert.Equal(t, time.Hour, review.Timeout)
+	assert.Equal(t, 3, review.Retries)
+	assert.Equal(t, 1, review.MaxParallel)
+	assert.Equal(t, "item.unreviewed_commits > 0", review.WhenText)
+	assert.Nil(t, review.DoneWhen)
+	assert.Nil(t, review.Stop)
+
+	assert.Equal(t, model.Identity{Name: "writer", Env: map[string]string{"GH_TOKEN": "w1"}}, answer.Identity)
+	assert.Equal(t, "r1", review.Identity.Env["GH_TOKEN"])
+}
+
+func TestLoadErrors(t *testing.T) {
+	const run = `run      = "echo ${item.url}"`
+	secretIn := func(name string) string { return run + "\n" + name + ` = "x ${var.writer_token}"` }
+
+	tests := map[string]struct {
+		from, to string
+		want     []string
+	}{
+		"unknown identity":       {"identity = identity.writer\n  workdir", "identity = identity.writr\n  workdir", []string{"identity.writr", "rules.hcl:16"}},
+		"unknown source":         {"= source.prs", "= source.pr", []string{"source.pr", "rules.hcl:"}},
+		"quoted reference":       {"= source.prs", `= "prs"`, []string{"source", "rules.hcl:"}},
+		"rule without workdir":   {`workdir  = "~/work"`, "", []string{"workdir"}},
+		"rule without source":    {"source   = source.prs", "", []string{`"source"`}},
+		"rule without identity":  {"identity = identity.writer\n  workdir", "workdir", []string{`"identity"`}},
+		"rule without run":       {run, "", []string{`"run"`}},
+		"source without id":      {"id       = item.url", "", []string{`"id"`}},
+		"source without every":   {`every    = "2m"`, "", []string{`"every"`}},
+		"source without command": {`command  = "cat items.json"`, "", []string{`"command"`}},
+		"every is no duration":   {`"2m"`, `"3 minutes"`, []string{"every", "3 minutes"}},
+		"every is zero":          {`"2m"`, `"0s"`, []string{"every"}},
+		"no retry pauses":        {`source "prs"`, "retry_pauses = []\nsource \"prs\"", []string{"retry_pauses"}},
+		"negative close_after":   {`source "prs"`, "close_after = \"-1s\"\nsource \"prs\"", []string{"close_after"}},
+		"max_parallel is zero":   {run, run + "\nmax_parallel = 0", []string{"max_parallel"}},
+		"unknown attribute":      {run, run + "\nwen = true", []string{"wen"}},
+		"unknown block":          {`source "prs"`, "sauce \"x\" {}\nsource \"prs\"", []string{"sauce"}},
+		"unknown variable":       {run, `run = "echo ${var.nope}"`, []string{"var.nope", "rules.hcl:"}},
+		"unknown function":       {run, run + "\nwhen = nope(item.url)", []string{"nope", "rules.hcl:"}},
+		"item in a source":       {`"cat items.json"`, `"cat ${item.url}"`, []string{"item", "rules.hcl:"}},
+		"when is a text":         {run, run + "\nwhen = \"ready\"", []string{"when"}},
+		"bad rule name":          {`rule "review"`, `rule "re view"`, []string{"re view"}},
+		"duplicate rule":         {`rule "review"`, "rule \"review\" {\n source = source.prs\n identity = identity.writer\n workdir = \"/\"\n run = \"x\"\n}\nrule \"review\"", []string{"duplicate", "review"}},
+		"secret in run":          {run, `run = "x ${var.writer_token}"`, []string{"sensitive", "writer_token"}},
+		"secret in stop":         {run, secretIn("stop"), []string{"sensitive"}},
+		"secret in workdir":      {`"~/work"`, `"~/${var.writer_token}"`, []string{"sensitive"}},
+		"secret in a function":   {run, `run = join("", values(var))`, []string{"var"}},
+		"secret in a command":    {`"cat items.json"`, `"cat ${var.writer_token}"`, []string{"sensitive"}},
+		"secret in on_stuck":     {`source "prs"`, "on_stuck = \"x ${var.writer_token}\"\nsource \"prs\"", []string{"sensitive"}},
+		"gh without a scope":     {"cat items.json", "gh search prs is:open", []string{"org:, repo: or user:"}},
+		"gh in a pipe":           {"cat items.json", "cat x |gh api graphql", []string{"org:, repo: or user:"}},
+	}
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			_, err := load(t, writeProject(t, change(t, test.from, test.to)))
+			require.Error(t, err)
+			for _, want := range test.want {
+				assert.ErrorContains(t, err, want)
+			}
+			assert.NotContains(t, err.Error(), "s3cret")
+		})
+	}
+}
+
+func TestLoadVariableErrors(t *testing.T) {
+	t.Run("no value", func(t *testing.T) {
+		files := maps.Clone(minimal)
+		delete(files, "secret.vars")
+		_, err := load(t, writeProject(t, files))
+		assert.ErrorContains(t, err, "FABRK_VAR_writer_token")
+	})
+	t.Run("undeclared name", func(t *testing.T) {
+		files := maps.Clone(minimal)
+		files["secret.vars"] += "\nother = \"x\"\n"
+		_, err := load(t, writeProject(t, files))
+		assert.ErrorContains(t, err, "other")
+	})
+	t.Run("readable by others", func(t *testing.T) {
+		dir := writeProject(t, minimal)
+		require.NoError(t, os.Chmod(filepath.Join(dir, "secret.vars"), 0o644))
+		_, err := load(t, dir)
+		assert.ErrorContains(t, err, "secret.vars")
+		assert.ErrorContains(t, err, "0600")
+	})
+	t.Run("broken secret.vars does not print the secret", func(t *testing.T) {
+		files := maps.Clone(minimal)
+		files["secret.vars"] = "writer_token = s3cret"
+		_, err := load(t, writeProject(t, files))
+		require.ErrorContains(t, err, "secret.vars")
+		assert.NotContains(t, err.Error(), "s3cret")
+	})
+	t.Run("no hcl files", func(t *testing.T) {
+		_, err := load(t, writeProject(t, map[string]string{"a.txt": ""}))
+		assert.ErrorContains(t, err, "no .hcl files")
+	})
+}
+
+func TestLoadReportsAllErrors(t *testing.T) {
+	files := change(t, "identity.writer\n  workdir", "identity.writr\n  workdir")
+	files["more.hcl"] = `rule "x" { wen = true }`
+	_, err := load(t, writeProject(t, files))
+	assert.ErrorContains(t, err, "identity.writr")
+	assert.ErrorContains(t, err, "wen")
+}
+
+func TestGhScopeAccepted(t *testing.T) {
+	for _, command := range []string{
+		"gh search prs org:a", "gh search prs repo:a/b", "gh search prs user:a", "gh pr list --repo a/b", "gh pr list -R a/b",
+		"gh search issues --owner a", "gh api repos/a/b/pulls", "gh api orgs/a/x", "./github-items.sh", "cat high.json",
+	} {
+		_, err := load(t, writeProject(t, change(t, "cat items.json", command)))
+		assert.NoError(t, err, command)
+	}
+}
+
+func TestSecretVarsWinsOverEnvironment(t *testing.T) {
+	cfg, err := load(t, writeProject(t, minimal), "FABRK_VAR_writer_token=other")
+	require.NoError(t, err)
+	assert.Equal(t, "s3cret", cfg.Rules[0].Identity.Env["GH_TOKEN"])
+
+	files := maps.Clone(minimal)
+	delete(files, "secret.vars")
+	cfg, err = load(t, writeProject(t, files), "FABRK_VAR_writer_token=other")
+	require.NoError(t, err)
+	assert.Equal(t, "other", cfg.Rules[0].Identity.Env["GH_TOKEN"])
+}
+
+func TestSecretsAreListed(t *testing.T) {
+	files := change(t, `identity "writer"`, `variable "empty" {
+  sensitive = true
+  default   = ""
+}
+variable "org" {
+  default = "acme"
+}
+identity "me" {}
+identity "writer"`)
+	cfg, err := load(t, writeProject(t, files))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"s3cret"}, cfg.Secrets)
+}
+
+func TestFilesAreReadInNameOrder(t *testing.T) {
+	files := maps.Clone(minimal)
+	rule := func(name string) string {
+		return "rule \"" + name + "\" {\n source = source.prs\n identity = identity.writer\n workdir = \"/\"\n run = \"x\"\n}\n"
+	}
+	files["z.hcl"] = rule("last")
+	files["a.hcl"] = rule("first")
+	cfg, err := load(t, writeProject(t, files))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"first", "review", "last"}, lo.Map(cfg.Rules, func(r model.Rule, _ int) string { return r.Name }))
+}

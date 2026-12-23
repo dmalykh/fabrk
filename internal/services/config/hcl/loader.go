@@ -1,0 +1,408 @@
+// Package hcl reads the configuration from HCL files.
+package hcl
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/hclparse"
+	"github.com/samber/lo"
+	"github.com/zclconf/go-cty/cty"
+	"github.com/zclconf/go-cty/cty/convert"
+	"github.com/zclconf/go-cty/cty/gocty"
+
+	"github.com/dmalykh/fabrk/internal/core"
+	"github.com/dmalykh/fabrk/internal/core/model"
+)
+
+const (
+	defaultMaxParallel     = 3
+	defaultRuleMaxParallel = 1
+	defaultRetries         = 3
+	defaultTimeout         = time.Hour
+	defaultCloseAfter      = 3 * time.Minute
+)
+
+var (
+	_ core.ConfigLoader = (*Loader)(nil)
+
+	namePattern    = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+	ghPattern      = regexp.MustCompile(`(^|[\s|;&(])gh\s`)
+	ghScopePattern = regexp.MustCompile(`\b(org|repo|user):|\s(--repo|--owner)[\s=]|\s-R|\b(repos|orgs)/`)
+
+	rootSchema = &hcl.BodySchema{
+		Attributes: []hcl.AttributeSchema{{Name: "max_parallel"}, {Name: "retry_pauses"}, {Name: "close_after"}, {Name: "on_stuck"}},
+		Blocks: []hcl.BlockHeaderSchema{
+			{Type: "variable", LabelNames: []string{"name"}},
+			{Type: "identity", LabelNames: []string{"name"}},
+			{Type: "source", LabelNames: []string{"name"}},
+			{Type: "rule", LabelNames: []string{"name"}},
+		},
+	}
+	identitySchema = &hcl.BodySchema{Attributes: []hcl.AttributeSchema{{Name: "env"}}}
+	sourceSchema   = &hcl.BodySchema{Attributes: []hcl.AttributeSchema{
+		{Name: "id", Required: true}, {Name: "identity", Required: true}, {Name: "every", Required: true}, {Name: "command", Required: true},
+	}}
+	ruleSchema = &hcl.BodySchema{Attributes: []hcl.AttributeSchema{
+		{Name: "source", Required: true}, {Name: "identity", Required: true}, {Name: "workdir", Required: true}, {Name: "run", Required: true},
+		{Name: "when"}, {Name: "key"}, {Name: "settle"}, {Name: "timeout"}, {Name: "retries"}, {Name: "max_runs"}, {Name: "max_parallel"},
+		{Name: "done_when"}, {Name: "stop"}, {Name: "interactive"},
+	}}
+)
+
+// Config has the settings of the Loader.
+type Config struct {
+	Environ []string // for FABRK_VAR_<name> and HOME
+}
+
+// Loader reads all *.hcl files and secret.vars of a directory.
+type Loader struct {
+	logger *slog.Logger
+	cfg    Config
+}
+
+func New(logger *slog.Logger, cfg Config) *Loader {
+	return &Loader{logger: logger.With("service", "config"), cfg: cfg}
+}
+
+// Load reports all mistakes at once, each with file and line.
+func (l *Loader) Load(ctx context.Context, dir string) (model.Config, error) {
+	paths, err := filepath.Glob(filepath.Join(dir, "*.hcl"))
+	if err != nil {
+		return model.Config{}, fmt.Errorf("find .hcl files: %w", err)
+	}
+	if len(paths) == 0 {
+		return model.Config{}, core.ErrNoProject
+	}
+	slices.Sort(paths)
+
+	project := &project{dir: dir, environ: l.cfg.Environ, sources: map[string][]byte{}}
+	files := make([]*hcl.File, 0, len(paths))
+	parser := hclparse.NewParser()
+	for _, path := range paths {
+		text, err := os.ReadFile(path)
+		if err != nil {
+			return model.Config{}, fmt.Errorf("read the configuration: %w", err)
+		}
+		file, diags := parser.ParseHCL(text, filepath.Base(path))
+		project.report(diags)
+		files = append(files, file)
+	}
+	if err := project.err(); err != nil {
+		return model.Config{}, err
+	}
+
+	cfg := project.decode(hcl.MergeFiles(files), parser.Sources())
+	if err := project.err(); err != nil {
+		return model.Config{}, err
+	}
+	l.logger.DebugContext(ctx, "configuration loaded", "dir", dir, "sources", len(cfg.Sources), "rules", len(cfg.Rules))
+	return cfg, nil
+}
+
+// project collects the mistakes while one directory is read.
+type project struct {
+	dir        string
+	environ    []string
+	sources    map[string][]byte // file name, text
+	diags      hcl.Diagnostics
+	variables  map[string]variable
+	identities map[string]model.Identity
+}
+
+func (p *project) report(diags hcl.Diagnostics) { p.diags = append(p.diags, diags...) }
+
+func (p *project) fail(where hcl.Range, format string, args ...any) {
+	p.report(hcl.Diagnostics{{Severity: hcl.DiagError, Summary: fmt.Sprintf(format, args...), Subject: &where}})
+}
+
+// err never quotes the source text, because it may contain a secret.
+func (p *project) err() error {
+	var problems []error
+	for _, diag := range p.diags {
+		if diag.Severity == hcl.DiagError {
+			problems = append(problems, errors.New(describe(diag)))
+		}
+	}
+	return errors.Join(problems...)
+}
+
+func describe(diag *hcl.Diagnostic) string {
+	text := strings.TrimSuffix(diag.Summary, ".")
+	if diag.Detail != "" {
+		text += ": " + strings.Join(strings.Fields(diag.Detail), " ")
+	}
+	if diag.Subject == nil {
+		return text
+	}
+	return fmt.Sprintf("%s:%d: %s", diag.Subject.Filename, diag.Subject.Start.Line, text)
+}
+
+func (p *project) decode(body hcl.Body, sources map[string][]byte) model.Config {
+	p.sources = sources
+	content, diags := body.Content(rootSchema)
+	p.report(diags)
+
+	blocks := map[string]hcl.Blocks{}
+	names := map[string]bool{}
+	for _, block := range content.Blocks {
+		name := block.Labels[0]
+		if !namePattern.MatchString(name) {
+			p.fail(block.LabelRanges[0], "the name %q may contain only letters, digits, _ and -", name)
+		}
+		if names[block.Type+"."+name] {
+			p.fail(block.LabelRanges[0], "duplicate %s %q", block.Type, name)
+		}
+		names[block.Type+"."+name] = true
+		blocks[block.Type] = append(blocks[block.Type], block)
+	}
+
+	p.variables = p.decodeVariables(blocks["variable"])
+	p.identities = map[string]model.Identity{}
+	for _, block := range blocks["identity"] {
+		p.identities[block.Labels[0]] = p.decodeIdentity(block)
+	}
+
+	cfg := model.Config{
+		Dir:         p.dir,
+		MaxParallel: p.number(content.Attributes["max_parallel"], defaultMaxParallel, 1),
+		RetryPauses: p.pauses(content.Attributes["retry_pauses"]),
+		CloseAfter:  p.duration(content.Attributes["close_after"], defaultCloseAfter, 0),
+		OnStuck:     p.template(content.Attributes["on_stuck"], usage{item: true, command: true}),
+		Secrets:     p.secrets(),
+	}
+	for _, block := range blocks["source"] {
+		cfg.Sources = append(cfg.Sources, p.decodeSource(block))
+	}
+	for _, block := range blocks["rule"] {
+		cfg.Rules = append(cfg.Rules, p.decodeRule(block, names))
+	}
+	return cfg
+}
+
+func (p *project) decodeIdentity(block *hcl.Block) model.Identity {
+	content, diags := block.Body.Content(identitySchema)
+	p.report(diags)
+	identity := model.Identity{Name: block.Labels[0], Env: map[string]string{}}
+	attr := content.Attributes["env"]
+	if attr == nil {
+		return identity
+	}
+	value, ok := p.constant(attr)
+	if !ok {
+		return identity
+	}
+	texts, err := convert.Convert(value, cty.Map(cty.String))
+	if err != nil || texts.IsNull() {
+		p.fail(attr.Range, "env must be a map of texts")
+		return identity
+	}
+	for name, text := range texts.AsValueMap() {
+		if text.IsNull() {
+			p.fail(attr.Range, "env: %s has no value", name)
+			continue
+		}
+		identity.Env[name] = text.AsString()
+	}
+	return identity
+}
+
+func (p *project) decodeSource(block *hcl.Block) model.Source {
+	content, diags := block.Body.Content(sourceSchema)
+	p.report(diags)
+	attrs := content.Attributes
+	source := model.Source{
+		Name:     block.Labels[0],
+		Dir:      p.dir,
+		Identity: p.identity(attrs["identity"]),
+		ID:       p.template(attrs["id"], usage{item: true}),
+		Every:    p.duration(attrs["every"], 0, time.Nanosecond),
+	}
+	if attr := attrs["command"]; attr != nil {
+		p.refuseSecrets(attr)
+		if value, ok := p.constant(attr); ok {
+			source.Command = p.text(attr, value)
+		}
+		if ghPattern.MatchString(source.Command) && !ghScopePattern.MatchString(source.Command) {
+			p.fail(attr.Range, "command calls gh without org:, repo: or user:, so it would search all of GitHub")
+		}
+	}
+	return source
+}
+
+func (p *project) decodeRule(block *hcl.Block, names map[string]bool) model.Rule {
+	content, diags := block.Body.Content(ruleSchema)
+	p.report(diags)
+	attrs := content.Attributes
+	command := usage{item: true, run: true, command: true}
+	rule := model.Rule{
+		Name:         block.Labels[0],
+		Source:       p.reference(attrs["source"], "source"),
+		Identity:     p.identity(attrs["identity"]),
+		Run:          p.template(attrs["run"], command),
+		Workdir:      p.template(attrs["workdir"], usage{item: true, run: true, command: true, path: true}),
+		Stop:         p.template(attrs["stop"], command),
+		When:         p.condition(attrs["when"]),
+		DoneWhen:     p.condition(attrs["done_when"]),
+		WhenText:     p.sourceText(attrs["when"]),
+		DoneWhenText: p.sourceText(attrs["done_when"]),
+		Key:          p.template(attrs["key"], usage{item: true}),
+		Settle:       p.duration(attrs["settle"], 0, 0),
+		Retries:      p.number(attrs["retries"], defaultRetries, 0),
+		MaxRuns:      p.number(attrs["max_runs"], 0, 1),
+		MaxParallel:  p.number(attrs["max_parallel"], defaultRuleMaxParallel, 1),
+		Interactive:  p.flag(attrs["interactive"]),
+	}
+	rule.Timeout = p.duration(attrs["timeout"], lo.Ternary(rule.Interactive, 0, defaultTimeout), time.Nanosecond)
+	if rule.Source != "" && !names["source."+rule.Source] {
+		p.fail(attrs["source"].Expr.Range(), "source.%s is not defined", rule.Source)
+	}
+	return rule
+}
+
+// reference reads kind.name without evaluating it.
+func (p *project) reference(attr *hcl.Attribute, kind string) string {
+	if attr == nil {
+		return ""
+	}
+	traversal, diags := hcl.AbsTraversalForExpr(attr.Expr)
+	if !diags.HasErrors() && len(traversal) == 2 && traversal.RootName() == kind {
+		if name, ok := traversal[1].(hcl.TraverseAttr); ok {
+			return name.Name
+		}
+	}
+	p.fail(attr.Expr.Range(), "%s must be a reference like %s.name, without quotes", attr.Name, kind)
+	return ""
+}
+
+func (p *project) identity(attr *hcl.Attribute) model.Identity {
+	name := p.reference(attr, "identity")
+	if name == "" {
+		return model.Identity{}
+	}
+	identity, ok := p.identities[name]
+	if !ok {
+		p.fail(attr.Expr.Range(), "identity.%s is not defined", name)
+	}
+	return identity
+}
+
+// constant evaluates an expression that may only use var.
+func (p *project) constant(attr *hcl.Attribute) (cty.Value, bool) {
+	if !p.checkNames(attr, usage{}) {
+		return cty.NilVal, false
+	}
+	value, diags := attr.Expr.Value(&hcl.EvalContext{Variables: p.variableValues(), Functions: functions})
+	p.report(diags)
+	if diags.HasErrors() || !value.IsWhollyKnown() { // unknown: a variable without a value, already reported
+		return cty.NilVal, false
+	}
+	if value.IsNull() {
+		p.fail(attr.Range, "%s has no value", attr.Name)
+		return cty.NilVal, false
+	}
+	return value, true
+}
+
+func (p *project) text(attr *hcl.Attribute, value cty.Value) string {
+	text, err := convert.Convert(value, cty.String)
+	if err != nil || text.IsNull() {
+		p.fail(attr.Range, "%s must be a text", attr.Name)
+		return ""
+	}
+	return text.AsString()
+}
+
+func (p *project) duration(attr *hcl.Attribute, fallback, least time.Duration) time.Duration {
+	if attr == nil {
+		return fallback
+	}
+	value, ok := p.constant(attr)
+	if !ok {
+		return fallback
+	}
+	return p.parseDuration(attr, p.text(attr, value), least)
+}
+
+func (p *project) parseDuration(attr *hcl.Attribute, text string, least time.Duration) time.Duration {
+	duration, err := time.ParseDuration(text)
+	switch {
+	case err != nil:
+		p.fail(attr.Range, "%s: %q is not a time like \"90s\", \"5m\" or \"1h\"", attr.Name, text)
+	case duration < least:
+		p.fail(attr.Range, "%s: %q is too short", attr.Name, text)
+	}
+	return duration
+}
+
+func (p *project) pauses(attr *hcl.Attribute) []time.Duration {
+	if attr == nil {
+		return []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute}
+	}
+	value, ok := p.constant(attr)
+	if !ok {
+		return nil
+	}
+	texts, err := convert.Convert(value, cty.List(cty.String))
+	if err != nil || texts.LengthInt() == 0 {
+		p.fail(attr.Range, "retry_pauses must be a list with at least one time")
+		return nil
+	}
+	return lo.Map(texts.AsValueSlice(), func(text cty.Value, _ int) time.Duration {
+		if text.IsNull() {
+			p.fail(attr.Range, "retry_pauses has an empty value")
+			return 0
+		}
+		return p.parseDuration(attr, text.AsString(), 0)
+	})
+}
+
+func (p *project) number(attr *hcl.Attribute, fallback, least int) int {
+	if attr == nil {
+		return fallback
+	}
+	value, ok := p.constant(attr)
+	if !ok {
+		return fallback
+	}
+	number := 0
+	if err := gocty.FromCtyValue(value, &number); err != nil || number < least {
+		p.fail(attr.Range, "%s must be a whole number, at least %d", attr.Name, least)
+	}
+	return number
+}
+
+func (p *project) flag(attr *hcl.Attribute) bool {
+	if attr == nil {
+		return false
+	}
+	value, ok := p.constant(attr)
+	if !ok {
+		return false
+	}
+	flag := false
+	if err := gocty.FromCtyValue(value, &flag); err != nil {
+		p.fail(attr.Range, "%s must be true or false", attr.Name)
+	}
+	return flag
+}
+
+func (p *project) sourceText(attr *hcl.Attribute) string {
+	if attr == nil {
+		return ""
+	}
+	return oneLine(attr.Expr.Range(), p.sources[attr.Expr.Range().Filename])
+}
+
+func oneLine(where hcl.Range, source []byte) string {
+	return strings.Join(strings.Fields(string(where.SliceBytes(source))), " ")
+}
