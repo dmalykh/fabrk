@@ -168,6 +168,8 @@ A project is a directory. All `*.hcl` files directly in it are read together as 
 | Attribute | Default | Meaning |
 |---|---|---|
 | `max_parallel` | 3 | Runs at once in this config. Interactive rules are not counted |
+| `retry_pauses` | `["1m", "5m", "15m"]` | Waits before a failed run is started again; the last one repeats (4.4) |
+| `close_after` | `"3m"` | Time between `done_when` turning true and closing the session (4.3) |
 | `on_stuck` | none | Command to run once when an item gets stuck (4.4). It runs with the identity and workdir of the rule **[detail]** |
 
 ### 3.2 `source`
@@ -251,7 +253,7 @@ The source should leave out comments written by the agent itself, or the agent w
 | Rule | The run is finished when |
 |---|---|
 | Without `done_when` | The command exits with code 0 |
-| With `done_when` | `done_when` is true for the item. fabrk waits 3 minutes so that the session can finish writing, runs `stop`, and stops the process if it is still there |
+| With `done_when` | `done_when` is true for the item. fabrk waits `close_after` so that the session can finish writing, runs `stop`, and stops the process if it is still there |
 
 With `done_when`, a command that exits while the condition is still false did not finish, whatever its exit code was. This covers a session that was closed by accident. A rule whose `done_when` is already true does not start.
 
@@ -259,7 +261,7 @@ The command must live as long as the work. `claude -p` does. A command that open
 
 ### 4.4 Failures and stuck items
 
-A run that did not end normally (non-zero exit, killed, timeout, or `done_when` still false) is started again after 1, 5 and 15 minutes. After `retries` new starts the item is stuck for this rule: `ps` shows it, `on_stuck` runs once, and nothing starts. It is free again when the `key` changes or `when` turns false.
+A run that did not end normally (non-zero exit, killed, timeout, or `done_when` still false) is started again after the `retry_pauses`: 1, 5 and 15 minutes. After `retries` new starts the item is stuck for this rule: `ps` shows it, `on_stuck` runs once, and nothing starts. It is free again when the `key` changes or `when` turns false.
 
 Reaching `max_runs` also makes the item stuck. That count starts again only when the item leaves the source and comes back, for example a PR that is made a draft and then ready again **[detail]**. A normal `when` change must not reset it, or a review loop would never be stopped.
 
@@ -341,17 +343,23 @@ Out of scope: epics, stacked PRs and merging. Rules and skills do that.
 
 ## 11. Code
 
+Contracts first, then implementations, as in the owner's other Go projects:
+
 ```
-cmd/fabrk/            # entry point
-internal/config/      # HCL, variables, checks
-internal/source/      # runs a source command, reads the items
-internal/engine/      # decides: when, key, settle, limits, retries
-internal/runs/        # wrapper, locks, run folders, stop, timeout
-internal/state/       # state.json, events.jsonl
-examples/             # a config with plain `claude -p` and `gh`
+cmd/fabrk/                     # the commands
+internal/app/                  # wiring: creates the services and connects them
+internal/core/                 # all interfaces and errors
+internal/core/model/           # the data
+internal/services/             # the implementations, one package each
+  config/hcl/  source/command/  runner/process/  state/file/  engine/  loop/
+pkg/                           # reusable parts: file lock, hiding secrets
+testing/                       # fakes, and tests of the whole program
+examples/
 ```
 
-The engine is one function without side effects: config, items, state and time in, actions out. The loop around it does the work, so a daemon can reuse it.
+Dependencies point inward only: `cmd`, `app`, `services`, `core`. A service knows `core`, never another service. Something new, such as a webhook source or a daemon, is a new package behind an existing interface.
+
+The engine has no side effects: config, items, state and time in, actions out. The loop around it does the work, so a daemon can reuse it.
 
 The repo is private until step 1 works. It then becomes public under the MIT licence.
 
