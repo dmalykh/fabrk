@@ -273,7 +273,7 @@ The command must live as long as the work. `claude -p` does. A command that open
 
 ### 4.4 Failures and stuck items
 
-A run that did not end normally (non-zero exit, killed, timeout, or `done_when` still false) is started again after the `retry_pauses`: 1, 5 and 15 minutes. After `retries` new starts the item is stuck for this rule: `status` shows it, `on_stuck` runs once, and nothing starts. It is free again when the `key` changes or `when` turns false.
+A run that did not end normally (non-zero exit, killed, timeout, or `done_when` still false) is started again after the `retry_pauses`: 1, 5 and 15 minutes. After `retries` new starts the item is stuck for this rule: `ps` shows it, `on_stuck` runs once, and nothing starts. It is free again when the `key` changes or `when` turns false.
 
 Reaching `max_runs` also makes the item stuck. That count starts again only when the item leaves the source and comes back, for example a PR that is made a draft and then ready again **[detail]**. A normal `when` change must not reset it, or a review loop would never be stopped.
 
@@ -307,12 +307,15 @@ In version 1 no rule can use the output of another run. Section 9 says how this 
 
 | Command | What it does |
 |---|---|
-| `fabrk run [dir...]` | Runs the loop and prints what happens (7.1), for one or several directories. Default: the current one. An error in any config stops the start. A directory that is already running is refused |
+| `fabrk add --dir <dir> [--dir <dir>...]` | Remembers project directories in `~/.fabrk/dirs.json`. A directory without `*.hcl` files is refused; one that is already there is fine |
+| `fabrk remove --dir <dir> [--dir <dir>...]` | Forgets them. Touches nothing in the directory **[detail]** |
+| `fabrk run [dir...]` | Runs the loop and prints what happens (7.1). An error in any config stops the start. A directory that is already running is refused |
 | `fabrk check [dir...]` | Reads the config, the variables and the references, and prints the flow: each source with its rules. Starts nothing |
 | `fabrk dry [dir...]` | Polls once and prints what would start and why. Starts nothing |
-| `fabrk status [dir...]` | All items: what happens with each one and why (7.1) |
-| `fabrk why <item>` | Everything about one item, with its history (7.1) |
-| `fabrk output <run-id>` | Prints the result of a run |
+| `fabrk ps [dir...]` | All items: what happens with each one and why (7.1) |
+| `fabrk output <run-id>` | Prints the result of a run, from any added directory or the current one |
+
+Without `[dir...]` a command works on all added directories, from anywhere. When none is added, it works on the current one. A running `fabrk run` does not notice `add` and `remove`; it has to be started again.
 
 ```
 <project>/
@@ -321,11 +324,13 @@ In version 1 no rule can use the output of another run. Section 9 says how this 
   .fabrk/              # not in git
     state.json         # done keys, retries, counts
     events.jsonl       # history: seen, gone, reason changed, start, end, stuck, reload
-    report.json        # the last picture of the loop, for `status` and `why`
+    report.json        # the last picture of the loop, for `ps`
     runs/<run-id>/
       run.json         # rule, item, id, key, command, start time
       stdout  stderr  output  exit
-~/.fabrk/locks/        # shared by all configs on this computer
+~/.fabrk/
+  dirs.json            # the added directories
+  locks/               # shared by all configs on this computer
 ```
 
 Files in `.fabrk/` are readable only by their owner. Folders of finished runs are deleted after 30 days **[detail]**. If `.fabrk/` is deleted, items whose `when` is still true run again.
@@ -334,7 +339,7 @@ Files in `.fabrk/` are readable only by their owner. Folders of finished runs ar
 
 For every item that a source prints, fabrk can say what happens with it, why, and what it waits for. Items that no rule wants are shown too: they are the ones people wonder about.
 
-**`fabrk status`** shows all items. Example **[detail]**:
+**`fabrk ps`** shows all items. Example **[detail]**:
 
 ```
 my-org   running since 08:02   config loaded 14:02   2 of 3 runs
@@ -354,31 +359,29 @@ source prs   4 items   polled 20s ago   next in 1m40s
 - A running item with `done_when` shows what is still missing in the same way.
 - An item that is locked by another config shows which directory, rule and run hold it.
 - A configuration error or a failed poll is shown at the top until it is solved.
-- The first line says if fabrk is running at all, and when the picture is from. The loop saves it in `.fabrk/report.json`, and `status` only reads that file. So it needs no poll, and works from any terminal and also after fabrk stopped.
+- The first line says if fabrk is running at all, and when the picture is from. The loop saves it in `.fabrk/report.json`, and `ps` only reads that file. So it needs no poll, and works from any terminal and also after fabrk stopped.
 
-**`fabrk why <item>`** shows one item in full: the decision of every rule with its reason, all runs with rule, identity, result and folder, and its history:
+**The history** is in `.fabrk/events.jsonl`, and `fabrk run` prints the same lines while it works:
 
 ```
-08:02  seen       in source issues
-08:02  implement  waits: length(item.blocked_by) == 0   [item.blocked_by = ["product#172", "product#173"]]
-08:31  implement  waits: length(item.blocked_by) == 0   [item.blocked_by = ["product#173"]]
-09:14  implement  start   run k3m9x2p7q4ab as writer
-09:52  implement  end     exit 0
+08:02  seen    product#174
+08:02  reason  product#174  implement  waits: length(item.blocked_by) == 0   [item.blocked_by = ["product#172", "product#173"]]
+08:31  reason  product#174  implement  waits: length(item.blocked_by) == 0   [item.blocked_by = ["product#173"]]
+09:14  start   product#174  implement  run k3m9x2p7q4ab as writer
+09:52  end     product#174  implement  exit 0
 ```
 
-- The history has a line when an item appears or leaves, when a reason changes, and for every start, end and stuck item. `<item>` is the `id` or the end of it, for example `issues/174`.
+- It has a line when an item appears or leaves, when a reason changes, and for every start, end and stuck item.
 - fabrk knows what it saw and what it did itself. When somebody else merges a PR or creates a tag, the history shows that the reason changed, not who did it.
 
-`fabrk run` prints the same history lines while it works.
-
 ## 8. Safety
 ## 8. Safety
 
-- **Values in commands.** An item value put into `run`, `stop`, `on_stuck` or `workdir` may contain only letters, digits and `. _ : / # @ -`. Otherwise the run is refused and shown in `status`. A PR title can therefore never become a shell command.
+- **Values in commands.** An item value put into `run`, `stop`, `on_stuck` or `workdir` may contain only letters, digits and `. _ : / # @ -`. Otherwise the run is refused and shown in `ps`. A PR title can therefore never become a shell command.
 - **Large items.** An item over 128 KB does not fit in an environment variable. It is stuck with that reason; the source should print fewer fields.
 - **Damaged state.** If `state.json` cannot be read, fabrk refuses to start. Starting with an empty state would repeat finished work.
 - **`gh` without a scope.** fabrk refuses to start when a source command calls `gh` and its text names no `org:`, `repo:` or `user:` (or the same as a flag or path: `--repo`, `-R`, `--owner`, `repos/`, `orgs/` **[detail]**). Without a scope, a search covers all of GitHub. fabrk cannot see inside scripts or query files.
-- **Text in the terminal.** Item values in `status`, `why` and the log are shown on one line, cut after 200 characters, and without control characters, so they cannot change the terminal. Sensitive values are masked there too.
+- **Text in the terminal.** Item values in `ps` and the log are shown on one line, cut after 200 characters, and without control characters, so they cannot change the terminal. Sensitive values are masked there too.
 - **Who can edit the configuration.** Changes are used at once, so anyone, or any agent, that can write to the project directory decides which commands run with your tokens. Keep it outside every `workdir`.
 - **Text reaches the agent.** Anyone who can comment on an item can talk to the agent that reads it. In public repos the source or `when` should filter by author.
 
@@ -388,7 +391,7 @@ The design leaves room for these. None is built in version 1.
 
 - **Steps in a rule:** poll, `when`, a script, `when`, a Claude call with JSON output, fan-out and fan-in, a final run. A rule with `run` is then a rule with one step. A step reads the output of an earlier one from its run folder (section 5).
 - **A daemon.** All state is in files and the loop does not depend on the terminal, so a daemon is the same loop started in the background.
-- **A screen in the terminal with Bubble Tea (decided, next after step 1).** It shows the loaded flow, the items and the runs live. It reads `report.json` and `events.jsonl` like `status` does, so it can be opened and closed while fabrk works, and the loop does not change. Later it can get buttons, for example to start a stuck item again. A short test on 2026-12-23 with Bubble Tea v2 worked: the terminal is clean after the end, and runs go on.
+- **A screen in the terminal with Bubble Tea (decided, next after step 1).** `fabrk` without a command opens it from anywhere, in the style of k9s: all added directories with their state and progress, then the rules, items, runs and output of one of them. It reads `report.json` and `events.jsonl` like `ps` does, so it can be opened and closed while fabrk works, and the loop does not change. Later it can get buttons, for example to start a stuck item again. A short test on 2026-12-23 with Bubble Tea v2 worked: the terminal is clean after the end, and runs go on.
 - **A dashboard** in the browser that reads the same files.
 - **Push sources** such as webhooks.
 
@@ -432,7 +435,7 @@ The repo is private until step 1 works. It then becomes public under the MIT lic
 
 All tests use a fake `claude`, never the real one, and run with `go test -race`.
 
-1. `run`, `check`, `dry`, `status`, `why` and `output` work.
+1. `run`, `check`, `dry`, `ps`, `output`, `add` and `remove` work.
 2. fabrk is killed during a run and started again: no second run, and the exit code is not lost.
 3. A comment during a run gives exactly one more run. Three comments before a poll give one run.
 4. Two rules, and two configs, that match the same item never run at the same time.
@@ -440,5 +443,5 @@ All tests use a fake `claude`, never the real one, and run with `go test -race`.
 6. An interactive run stays open past one hour, ends when `done_when` turns true, and starts again when it was closed too early with exit code 0.
 7. A run sees only the variables of its own identity. A sensitive variable in a command, an unsafe item value, and a `gh` source without a scope are refused.
 8. A saved change in an HCL file is used without a restart, and running commands go on. A file with a mistake changes nothing and its error is shown.
-9. For a chain of items that wait for each other, `fabrk status` names for each one what it waits for, and `fabrk why` shows when that changed. Items that no rule wants are listed.
+9. For a chain of items that wait for each other, `fabrk ps` names for each one what it waits for, and the history shows when that changed. Items that no rule wants are listed.
 10. `fabrk dry` on my-org makes sensible decisions and starts nothing.
