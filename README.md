@@ -6,6 +6,15 @@ fabrk polls a source of items, checks a condition for each item, and runs a comm
 source (a driver, or a command that prints JSON) -> when (condition) -> run (a command)
 ```
 
+## Documentation
+
+| | |
+|---|---|
+| [Configuration](docs/configuration.md) | Every field, with examples and recipes |
+| [The `github` driver](docs/github.md) | Its settings, and the fields of issues and PRs |
+| [Examples](examples) | [simple](examples/simple), and [github-flow](examples/github-flow): from an issue over reviews and red CI to a closed issue |
+| [Spec](docs/spec.md) | How it works inside, and why |
+
 ## Install
 
 fabrk runs on macOS and Linux and needs `bash`.
@@ -70,8 +79,6 @@ fabrk ps      # in another terminal: what happens with every item, and why
 
 `fabrk run` notices `fabrk add` and `fabrk remove` while it works. A project with a mistake does not stop the others. To use a directory without adding it, name it: `fabrk check .`
 
-More examples: [simple](examples/simple) and [github-flow](examples/github-flow), a flow from an issue over reviews and red CI to a closed issue.
-
 ## Sources
 
 - **`driver = "github"`** gives issues or PRs with the fields a flow needs: `blocked_by`, `pr`, `ci`, `needs_review`, `approved`, `unanswered` and more. [All fields](docs/github.md).
@@ -111,8 +118,6 @@ Put them into `secret.vars` next to your HCL files (`name = "value"`, mode 0600)
 - **Text reaches the agent.** In public repositories anybody can write a comment. Filter by author in the source or in `when`.
 - Item values in commands may contain only letters, digits and `. _ : / # @ -`, and may not start with `#` or `-`. Everything else is in `FABRK_ITEM` as JSON.
 - A source for GitHub must name an `org:`, `repo:` or `user:`, or it would search all of GitHub.
-
-All details are in the [spec](docs/spec.md).
 
 ## Licence
 

@@ -22,6 +22,53 @@ The token is `GH_TOKEN` or `GITHUB_TOKEN` of the source's `identity`. The `id` o
 
 GitHub returns at most 1,000 items for one search. When there are more, the poll fails instead of leaving some out.
 
+## Examples of `item`
+
+An issue:
+
+```json
+{
+  "url": "https://github.com/my-org/backend/issues/50",
+  "number": 50,
+  "title": "Export as CSV",
+  "repo": "backend",
+  "author": "ann",
+  "labels": ["ready"],
+  "assignees": ["writer-bot"],
+  "status": "In Progress",
+  "parent": "",
+  "parent_status": "",
+  "sub_issues": 0,
+  "open_sub_issues": 0,
+  "blocked_by": ["https://github.com/my-org/api/issues/7"],
+  "pr": "none"
+}
+```
+
+A PR where the reviewer wants a change and one comment waits for an answer:
+
+```json
+{
+  "url": "https://github.com/my-org/backend/pull/80",
+  "number": 80,
+  "title": "Export as CSV",
+  "repo": "backend",
+  "author": "writer-bot",
+  "labels": [],
+  "head_sha": "4b1c0e9d5f7a2c3b8e6d1f0a9c8b7a6d5e4f3c2b",
+  "base": "main",
+  "mergeable": "MERGEABLE",
+  "ci": "SUCCESS",
+  "needs_review": false,
+  "approved": false,
+  "changes_requested": true,
+  "unanswered": 1,
+  "last_comment_id": 123456789,
+  "last_reply_at": "2026-01-15T14:57:00Z",
+  "truncated": false
+}
+```
+
 ## Fields of an issue
 
 | Field | Meaning |
