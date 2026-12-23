@@ -2,17 +2,33 @@ package hcl
 
 import (
 	"errors"
+	"fmt"
+	"maps"
+	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
+	"strings"
+	"unicode"
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/ext/tryfunc"
+	"github.com/hashicorp/hcl/v2/hclsyntax"
+	"github.com/samber/lo"
 	"github.com/zclconf/go-cty/cty"
 	"github.com/zclconf/go-cty/cty/convert"
 	"github.com/zclconf/go-cty/cty/function"
 	"github.com/zclconf/go-cty/cty/function/stdlib"
+	ctyjson "github.com/zclconf/go-cty/cty/json"
 
+	"github.com/dmalykh/fabrk/internal/core"
 	"github.com/dmalykh/fabrk/internal/core/model"
 )
+
+const maxValueLength = 200
+
+// safePattern: an item value in a command can never become a command itself.
+var safePattern = regexp.MustCompile(`^[A-Za-z0-9._:/#@-]*$`)
 
 var functions = map[string]function.Function{
 	"contains": stdlib.ContainsFunc,
@@ -38,22 +54,219 @@ type usage struct {
 	path    bool // is a directory
 }
 
-type condition struct{ expr hcl.Expression }
+// condition is a true or false expression about an item.
+type condition struct {
+	expr      hcl.Expression
+	variables map[string]cty.Value
+	source    []byte // the file it is written in
+}
 
-func (c *condition) Match(model.Item) (bool, error)  { return false, errors.New("not implemented") }
-func (c *condition) Explain(model.Item) []model.Part { return nil }
+func (c *condition) Match(item model.Item) (bool, error) {
+	variables, err := withItem(c.variables, item)
+	if err != nil {
+		return false, err
+	}
+	return isTrue(c.expr, variables)
+}
 
-type template struct{ expr hcl.Expression }
+func (c *condition) Explain(item model.Item) []model.Part {
+	variables, err := withItem(c.variables, item)
+	if err != nil {
+		return []model.Part{{Text: err.Error()}}
+	}
+	return lo.Map(splitAnd(c.expr), func(expr hcl.Expression, _ int) model.Part {
+		text := oneLine(expr.Range(), c.source)
+		ok, err := isTrue(expr, variables)
+		if err != nil {
+			return model.Part{Text: text + "   [" + printable(err.Error()) + "]"}
+		}
+		if values := itemValues(expr, variables, c.source); len(values) > 0 {
+			text += "   [" + strings.Join(values, ", ") + "]"
+		}
+		return model.Part{OK: ok, Text: text}
+	})
+}
 
-func (t *template) Render(model.Item, string) (string, error) {
-	return "", errors.New("not implemented")
+func isTrue(expr hcl.Expression, variables map[string]cty.Value) (bool, error) {
+	value, err := evaluate(expr, variables)
+	if err != nil {
+		return false, err
+	}
+	result, err := convert.Convert(value, cty.Bool)
+	if err != nil {
+		return false, fmt.Errorf("the result is not true or false: %w", err)
+	}
+	return result.True(), nil
+}
+
+// splitAnd returns the parts between && at the top level.
+func splitAnd(expr hcl.Expression) []hcl.Expression {
+	switch current := expr.(type) {
+	case *hclsyntax.ParenthesesExpr:
+		return splitAnd(current.Expression)
+	case *hclsyntax.BinaryOpExpr:
+		if current.Op == hclsyntax.OpLogicalAnd {
+			return append(splitAnd(current.LHS), splitAnd(current.RHS)...)
+		}
+	}
+	return []hcl.Expression{expr}
+}
+
+// itemValues returns the values of item that the expression uses, each one once. Values of var may be secret.
+func itemValues(expr hcl.Expression, variables map[string]cty.Value, source []byte) []string {
+	var values []string
+	for _, traversal := range expr.Variables() {
+		if traversal.RootName() != "item" {
+			continue
+		}
+		value, diags := traversal.TraverseAbs(&hcl.EvalContext{Variables: variables})
+		if diags.HasErrors() {
+			continue
+		}
+		encoded, err := ctyjson.Marshal(value, value.Type())
+		if err != nil {
+			continue
+		}
+		text := strings.NewReplacer(`\u003c`, "<", `\u003e`, ">", `\u0026`, "&").Replace(string(encoded))
+		values = append(values, oneLine(traversal.SourceRange(), source)+" = "+cut(printable(text)))
+	}
+	return lo.Uniq(values)
+}
+
+// printable escapes characters that could change the terminal.
+func printable(text string) string {
+	var result strings.Builder
+	for _, char := range text {
+		if unicode.IsPrint(char) {
+			result.WriteRune(char)
+			continue
+		}
+		result.WriteString(strings.Trim(strconv.QuoteRuneToASCII(char), "'"))
+	}
+	return result.String()
+}
+
+func cut(text string) string {
+	if chars := []rune(text); len(chars) > maxValueLength {
+		return string(chars[:maxValueLength]) + "..."
+	}
+	return text
+}
+
+// template is a text with values of the item and the run.
+type template struct {
+	expr      hcl.Expression
+	variables map[string]cty.Value
+	source    []byte
+	safe      bool   // values of the item become part of a command
+	dir       string // set for a path: where a relative one starts
+	home      string
+}
+
+func (t *template) Render(item model.Item, runID string) (string, error) {
+	variables, err := withItem(t.variables, item)
+	if err != nil {
+		return "", err
+	}
+	variables["run"] = cty.ObjectVal(map[string]cty.Value{"id": cty.StringVal(runID)})
+	if t.safe {
+		if err := t.refuseUnsafe(variables); err != nil {
+			return "", err
+		}
+	}
+	value, err := evaluate(t.expr, variables)
+	if err != nil {
+		return "", err
+	}
+	text, err := convert.Convert(value, cty.String)
+	if err != nil {
+		return "", fmt.Errorf("the result is not a text: %w", err)
+	}
+	if t.dir != "" {
+		return t.absolute(text.AsString()), nil
+	}
+	return text.AsString(), nil
+}
+
+func (t *template) absolute(path string) string {
+	if path == "~" || strings.HasPrefix(path, "~/") {
+		path = t.home + path[1:]
+	}
+	if filepath.IsAbs(path) {
+		return path
+	}
+	return filepath.Join(t.dir, path)
+}
+
+// refuseUnsafe checks every value of the item that the expression uses, not the result:
+// the text written in the HCL itself is free.
+func (t *template) refuseUnsafe(variables map[string]cty.Value) error {
+	for _, traversal := range t.expr.Variables() {
+		if traversal.RootName() != "item" {
+			continue
+		}
+		value, diags := traversal.TraverseAbs(&hcl.EvalContext{Variables: variables})
+		if diags.HasErrors() {
+			continue // the expression cannot get this value either
+		}
+		if !isSafe(value) {
+			return fmt.Errorf("%s: %w", oneLine(traversal.SourceRange(), t.source), core.ErrUnsafeValue)
+		}
+	}
+	return nil
+}
+
+func isSafe(value cty.Value) bool {
+	if value.IsNull() || !value.IsKnown() {
+		return true
+	}
+	if value.Type() == cty.String {
+		return safePattern.MatchString(value.AsString())
+	}
+	if !value.CanIterateElements() {
+		return true
+	}
+	for key, element := range value.Elements() {
+		if !isSafe(key) || !isSafe(element) {
+			return false
+		}
+	}
+	return true
+}
+
+func evaluate(expr hcl.Expression, variables map[string]cty.Value) (cty.Value, error) {
+	value, diags := expr.Value(&hcl.EvalContext{Variables: variables, Functions: functions})
+	for _, diag := range diags {
+		if diag.Severity == hcl.DiagError {
+			return cty.NilVal, errors.New(describe(diag))
+		}
+	}
+	if value.IsNull() || !value.IsWhollyKnown() {
+		return cty.NilVal, errors.New("the result has no value")
+	}
+	return value, nil
+}
+
+// withItem returns a copy of variables with the item in it.
+func withItem(variables map[string]cty.Value, item model.Item) (map[string]cty.Value, error) {
+	itemType, err := ctyjson.ImpliedType(item.Raw)
+	if err != nil {
+		return nil, fmt.Errorf("read the item: %w", err)
+	}
+	value, err := ctyjson.Unmarshal(item.Raw, itemType)
+	if err != nil {
+		return nil, fmt.Errorf("read the item: %w", err)
+	}
+	result := maps.Clone(variables)
+	result["item"] = value
+	return result, nil
 }
 
 func (p *project) condition(attr *hcl.Attribute) model.Condition {
 	if attr == nil || !p.check(attr, usage{item: true}, cty.Bool) {
 		return nil
 	}
-	return &condition{expr: attr.Expr}
+	return &condition{expr: attr.Expr, variables: p.variableValues(), source: p.sources[attr.Range.Filename]}
 }
 
 func (p *project) template(attr *hcl.Attribute, use usage) model.Template {
@@ -66,7 +279,12 @@ func (p *project) template(attr *hcl.Attribute, use usage) model.Template {
 	if !p.check(attr, use, cty.String) {
 		return nil
 	}
-	return &template{expr: attr.Expr}
+	result := &template{expr: attr.Expr, variables: p.variableValues(), source: p.sources[attr.Range.Filename], safe: use.command}
+	if use.path {
+		result.dir = p.dir
+		result.home, _ = lookupEnviron(p.environ, "HOME")
+	}
+	return result
 }
 
 // checkNames reports names that do not exist here.
