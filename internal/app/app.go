@@ -1,0 +1,230 @@
+// Package app creates the services and connects them.
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"time"
+
+	"github.com/samber/lo"
+
+	"github.com/dmalykh/fabrk/internal/core"
+	"github.com/dmalykh/fabrk/internal/core/model"
+	"github.com/dmalykh/fabrk/internal/services/config/hcl"
+	"github.com/dmalykh/fabrk/internal/services/config/watch"
+	"github.com/dmalykh/fabrk/internal/services/engine"
+	"github.com/dmalykh/fabrk/internal/services/loop"
+	registryfile "github.com/dmalykh/fabrk/internal/services/registry/file"
+	"github.com/dmalykh/fabrk/internal/services/runner/process"
+	"github.com/dmalykh/fabrk/internal/services/source/command"
+	statefile "github.com/dmalykh/fabrk/internal/services/state/file"
+	"github.com/dmalykh/fabrk/pkg/flock"
+	"github.com/dmalykh/fabrk/pkg/mask"
+)
+
+const (
+	dataDir  = ".fabrk"
+	lockFile = "run.lock"
+)
+
+// Config has the settings of one project.
+type Config struct {
+	Dir     string // absolute, symlinks resolved
+	Home    string
+	Exe     string // the fabrk binary
+	Environ []string
+	Out     io.Writer // for the log
+}
+
+// App is one project directory with its services.
+type App struct {
+	cfg     Config
+	project model.Config
+	out     *mask.Writer
+	logger  *slog.Logger
+	loader  core.ConfigLoader
+	watcher core.ConfigWatcher
+	runner  core.Runner
+	state   core.StateStore
+	loop    core.Loop
+}
+
+// New creates the services. It does not read the configuration.
+func New(cfg Config) (*App, error) {
+	if !filepath.IsAbs(cfg.Dir) {
+		return nil, fmt.Errorf("%s is not an absolute path", cfg.Dir)
+	}
+	out := mask.NewWriter(cfg.Out)
+	logger := slog.New(newLineHandler(out)).With("project", filepath.Base(cfg.Dir))
+	runner := process.New(logger, process.Config{
+		RunsDir:  filepath.Join(cfg.Dir, dataDir, "runs"),
+		LocksDir: filepath.Join(cfg.Home, dataDir, "locks"),
+		Exe:      cfg.Exe,
+		Environ:  cfg.Environ,
+	})
+	state := statefile.New(logger, statefile.Config{Dir: filepath.Join(cfg.Dir, dataDir)})
+	return &App{
+		cfg:     cfg,
+		out:     out,
+		logger:  logger,
+		loader:  hcl.New(logger, hcl.Config{Environ: cfg.Environ}),
+		watcher: watch.New(logger, watch.Config{}),
+		runner:  runner,
+		state:   state,
+		loop: loop.New(logger, command.New(logger, command.Config{Environ: cfg.Environ}), runner, state, engine.New(),
+			loop.Config{Environ: cfg.Environ}),
+	}, nil
+}
+
+// NewRegistry returns the list of added directories.
+func NewRegistry(logger *slog.Logger, home string) core.Registry {
+	return registryfile.New(logger, registryfile.Config{Path: filepath.Join(home, dataDir, "dirs.json")})
+}
+
+// Wrap is the body of the hidden command `fabrk wrap`.
+func Wrap(runDir string) int { return process.Wrap(runDir) }
+
+// Dir returns the project directory.
+func (a *App) Dir() string { return a.cfg.Dir }
+
+// Name is the name of the project for people.
+func (a *App) Name() string { return filepath.Base(a.cfg.Dir) }
+
+// Project returns the loaded configuration.
+func (a *App) Project() model.Config { return a.project }
+
+// Out hides the secrets of the project.
+func (a *App) Out(out io.Writer) io.Writer {
+	writer := mask.NewWriter(out)
+	writer.Add(a.project.Secrets)
+	return writer
+}
+
+// Load reads the configuration.
+func (a *App) Load(ctx context.Context) error {
+	project, err := a.loader.Load(ctx, a.cfg.Dir)
+	if err != nil {
+		return err
+	}
+	a.project = project
+	a.out.Add(project.Secrets)
+	return nil
+}
+
+// Lock makes sure that only one fabrk works on the project.
+func (a *App) Lock() (release func(), err error) {
+	dir := filepath.Join(a.cfg.Dir, dataDir)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, fmt.Errorf("lock the project: %w", err)
+	}
+	lock, ok, err := flock.Try(filepath.Join(dir, lockFile))
+	if err != nil {
+		return nil, fmt.Errorf("lock the project: %w", err)
+	}
+	if !ok {
+		return nil, core.ErrAlreadyRunning
+	}
+	return func() { _ = lock.Close() }, nil
+}
+
+// Run works until ctx ends. The caller has the lock.
+func (a *App) Run(ctx context.Context) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	// Watching starts before reading, so no change is missed in between.
+	changes, err := a.watcher.Watch(ctx, a.cfg.Dir)
+	if err != nil {
+		return err
+	}
+	if err := a.Load(ctx); err != nil {
+		return err
+	}
+	reloads := make(chan model.Reload)
+	go a.reload(ctx, changes, reloads)
+	return a.loop.Run(ctx, a.project, reloads)
+}
+
+func (a *App) reload(ctx context.Context, changes <-chan struct{}, reloads chan<- model.Reload) {
+	for range changes {
+		project, err := a.loader.Load(ctx, a.cfg.Dir)
+		a.out.Add(project.Secrets)
+		select {
+		case reloads <- model.Reload{Config: project, Err: err}:
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+// Dry says what would start now.
+func (a *App) Dry(ctx context.Context) ([]model.Verdict, error) { return a.loop.Dry(ctx, a.project) }
+
+// Status is the last picture of the loop. Running says if fabrk works on the project now.
+type Status struct {
+	Report  model.Report
+	Running bool
+}
+
+func (a *App) Status(ctx context.Context) (Status, error) {
+	report, err := a.state.LoadReport(ctx)
+	if err != nil {
+		return Status{}, err
+	}
+	running, err := flock.Held(filepath.Join(a.cfg.Dir, dataDir, lockFile))
+	return Status{Report: report, Running: running}, err
+}
+
+// Running counts the commands that still run.
+func (a *App) Running(ctx context.Context) (int, error) {
+	runs, err := a.runner.List(ctx)
+	if err != nil {
+		return 0, err
+	}
+	var problems []error
+	count := lo.CountBy(runs, func(run model.Run) bool {
+		status, err := a.runner.Status(ctx, run)
+		problems = append(problems, err)
+		return status.State == model.RunRunning
+	})
+	return count, errors.Join(problems...)
+}
+
+func (a *App) Output(ctx context.Context, runID string) ([]byte, error) {
+	return a.runner.Output(ctx, runID)
+}
+
+// Warnings are things that are allowed but probably wrong.
+func (a *App) Warnings(ctx context.Context) []string {
+	var warnings []string
+	for _, rule := range a.project.Rules {
+		workdir, err := rule.Workdir.Render(model.Item{Raw: []byte("{}")}, model.NewRunID())
+		if err != nil {
+			continue // depends on the item
+		}
+		if info, err := os.Stat(workdir); err != nil || !info.IsDir() {
+			warnings = append(warnings, fmt.Sprintf("rule %s: the workdir %s does not exist", rule.Name, workdir))
+		}
+	}
+	for _, name := range []string{"secret.vars", dataDir + "/"} {
+		if a.isInGit(ctx, name) {
+			warnings = append(warnings, name+" is not ignored by git, add it to .gitignore")
+		}
+	}
+	return warnings
+}
+
+// isInGit is true in a git repository that does not ignore the name.
+func (a *App) isInGit(ctx context.Context, name string) bool {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", "check-ignore", "-q", name)
+	cmd.Dir = a.cfg.Dir
+	exit, ok := errors.AsType[*exec.ExitError](cmd.Run())
+	return ok && exit.ExitCode() == 1 // 0: ignored, 128: no repository
+}

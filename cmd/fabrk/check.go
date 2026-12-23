@@ -1,0 +1,70 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+	"time"
+
+	"github.com/dmalykh/fabrk/internal/app"
+	"github.com/dmalykh/fabrk/internal/core/model"
+)
+
+func (p *program) check(ctx context.Context, args []string) error {
+	apps, err := p.apps(ctx, "check", args)
+	if err != nil {
+		return err
+	}
+	var problems []error
+	for _, project := range apps {
+		if err := project.Load(ctx); err != nil {
+			problems = append(problems, inDir(project, err))
+			continue
+		}
+		printFlow(project.Out(p.out), project)
+		for _, warning := range project.Warnings(ctx) {
+			fmt.Fprintln(p.out, "  warning: "+warning)
+		}
+	}
+	return errors.Join(problems...)
+}
+
+// printFlow shows each source with its rules.
+func printFlow(out io.Writer, project *app.App) {
+	cfg := project.Project()
+	fmt.Fprintf(out, "%s: ok, %s, %s\n", project.Dir(), count(len(cfg.Sources), "source", "sources"), count(len(cfg.Rules), "rule", "rules"))
+	for _, source := range cfg.Sources {
+		fmt.Fprintf(out, "\n  %s   every %s   as %s\n", source.Name, interval(source.Every), source.Identity.Name)
+		for _, rule := range cfg.Rules {
+			if rule.Source == source.Name {
+				fmt.Fprintf(out, "    %s   as %s   %s\n", rule.Name, rule.Identity.Name, conditions(rule))
+			}
+		}
+	}
+	fmt.Fprintln(out)
+}
+
+func conditions(rule model.Rule) string {
+	parts := []string{"always"}
+	if rule.WhenText != "" {
+		parts[0] = "when " + rule.WhenText
+	}
+	if rule.DoneWhenText != "" {
+		parts = append(parts, "done when "+rule.DoneWhenText)
+	}
+	return strings.Join(parts, "   ")
+}
+
+// interval is a duration as people write it: 5m, not 5m0s.
+func interval(duration time.Duration) string {
+	text := duration.String()
+	if strings.HasSuffix(text, "m0s") {
+		text = strings.TrimSuffix(text, "0s")
+	}
+	if strings.HasSuffix(text, "h0m") {
+		text = strings.TrimSuffix(text, "0m")
+	}
+	return text
+}
