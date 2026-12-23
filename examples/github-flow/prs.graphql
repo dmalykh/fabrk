@@ -1,0 +1,18 @@
+query($q: String!, $endCursor: String) {
+  search(query: $q, type: ISSUE, first: 50, after: $endCursor) {
+    pageInfo { hasNextPage endCursor }
+    nodes {
+      ... on PullRequest {
+        url
+        title
+        headRefOid
+        commits(last: 100) {
+          nodes { commit { oid committedViaWeb parents { totalCount } committer { email } statusCheckRollup { state } } }
+        }
+        reviews(last: 50) { nodes { id author { login } state body submittedAt commit { oid } } }
+        reviewThreads(last: 100) { nodes { isResolved comments(last: 1) { nodes { id author { login } createdAt } } } }
+        comments(last: 50) { nodes { id author { login } createdAt } }
+      }
+    }
+  }
+}

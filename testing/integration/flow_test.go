@@ -82,7 +82,7 @@ func TestSpecExample(t *testing.T) {
 	const issue, pr = "https://github.com/my-org/a/issues/50", "https://github.com/my-org/a/pull/80"
 	f := &flow{
 		t: t, engine: engine.New(), in: model.Snapshot{Config: specExample(t), Now: time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)},
-		issue: fields{"url": issue, "labels": []string{}, "pr": "none"},
+		issue: fields{"url": issue, "labels": []string{}, "blocked_by": []string{}, "pr": "none"},
 	}
 	reviewed := func() { f.pr["unreviewed_commits"] = 0 }
 	commit := func(sha string, unreviewed int) {

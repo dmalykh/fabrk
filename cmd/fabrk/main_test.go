@@ -143,6 +143,7 @@ func TestRunTwiceSameDir(t *testing.T) {
 	}, 10*time.Second, 50*time.Millisecond)
 	_, out, _ := c.call("ps", dir)
 	assert.Contains(t, out, "running since")
+	assert.Regexp(t, `source issues   2 items   polled \d+s ago   next in 4m`, out)
 	stop()
 	first := <-ended
 	assert.Equal(t, 0, first.code, "the link is the same directory")
@@ -203,7 +204,7 @@ func TestPs(t *testing.T) {
 	assert.Equal(t, 0, code, errOut)
 	assert.Contains(t, out, "one   not running")
 	assert.Contains(t, out, "1 of 3 runs, 1 interactive")
-	assert.Regexp(t, `source issues   4 items   polled 1m ago   next in [34]m`, out)
+	assert.Regexp(t, `source issues   4 items   polled 1m ago\n`, out, "without the next poll, because fabrk is not running")
 	assert.Regexp(t, `p#1 +implement +running 12m +run k3m9x2p7q4ab as writer, done when: item.pr`, out)
 	assert.Regexp(t, `p#2 +implement +waits +length\(item.blocked_by\) == 0`, out)
 	assert.Regexp(t, `p#3 +- +no rule +implement: labels; close: merged`, out)

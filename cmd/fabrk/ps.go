@@ -60,7 +60,7 @@ func printStatus(out io.Writer, name string, status app.Status) {
 	}
 	shown := map[string]bool{}
 	for _, source := range report.Sources {
-		fmt.Fprintf(out, "\nsource %s   %s   %s\n", source.Name, count(len(source.ItemIDs), "item", "items"), polls(source))
+		fmt.Fprintf(out, "\nsource %s   %s   %s\n", source.Name, count(len(source.ItemIDs), "item", "items"), polls(source, status.Running))
 		if source.Error != "" {
 			fmt.Fprintln(out, "  last poll failed: "+app.Clean(source.Error))
 		}
@@ -97,11 +97,15 @@ func capacity(report model.Report) string {
 	return text
 }
 
-func polls(source model.SourceReport) string {
+func polls(source model.SourceReport, running bool) string {
 	if source.Polled.IsZero() {
 		return "not polled yet"
 	}
-	return fmt.Sprintf("polled %s ago   next in %s", short(time.Since(source.Polled)), short(max(0, time.Until(source.Next))))
+	text := "polled " + short(time.Since(source.Polled)) + " ago"
+	if running {
+		text += "   next in " + short(max(0, time.Until(source.Next)))
+	}
+	return text
 }
 
 func itemRow(report model.Report, source model.SourceReport, id string) []string {

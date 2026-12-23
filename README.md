@@ -1,0 +1,87 @@
+# fabrk
+
+fabrk polls a source of items, checks a condition for each item, and runs a command. Everything is configured in HCL. It knows nothing about GitHub or Claude: those names appear only in your configuration.
+
+```
+source (a command that prints JSON) -> when (condition) -> run (a command)
+```
+
+## Install
+
+You need Go 1.27, macOS or Linux, and `bash`.
+
+```bash
+go install github.com/dmalykh/fabrk/cmd/fabrk@latest
+```
+
+## Start
+
+Create a directory with a file `fabrk.hcl`:
+
+```hcl
+identity "me" {}
+
+source "issues" {
+  id       = item.url
+  every    = "5m"
+  identity = identity.me
+  command  = "gh search issues --owner OWNER --state open --label ready --limit 200 --json url,updatedAt"
+}
+
+rule "implement" {
+  source   = source.issues
+  identity = identity.me
+  workdir  = "~/work/REPO"
+  run      = "claude -p 'Read the issue ${item.url}, implement it and open a PR'"
+}
+```
+
+Then, in this directory:
+
+```bash
+fabrk check   # is the configuration correct?
+fabrk dry     # what would start now? Starts nothing
+fabrk run     # work until Ctrl+C
+fabrk ps      # in another terminal: what happens with every item, and why
+```
+
+`fabrk add --dir <dir> --dir <dir>` remembers directories. After that all commands work from anywhere, for all of them.
+
+More examples: [simple](examples/simple) and [github-flow](examples/github-flow), a flow from an issue over reviews and red CI to a closed issue.
+
+## What is going on
+
+```
+demo   running since 10:34   config loaded 10:34   1 of 3 runs
+
+source issues   3 items   polled 1s ago   next in 4m
+  p#1   implement   running 2s   run 6cv536kly43u as me
+  p#2   implement   waits        length(item.blocked_by) == 0   [item.blocked_by = ["p#1"]]
+  p#3   implement   waits        contains(item.labels, "ready")   [item.labels = ["idea"]]
+```
+
+`fabrk ps` names the parts of `when` that are false, with the current values. The history is in `.fabrk/events.jsonl`, and `fabrk output <run-id>` prints the result of a run.
+
+## `id`, `key` and `done_when`
+
+- **`id` says which item it is.** Only one run per `id` works at a time, for all rules and all configurations on this computer.
+- **`key` says which version of the item it is**, for example the last commit of a PR. A rule handles each version once. Without `key`, it handles the item once, until `when` turns false or the item leaves the source.
+- **`done_when` says when the work is finished**, if the end of the command does not say it. fabrk then closes the session. If the command ends earlier, it is started again.
+
+A run that fails is started again after 1, 5 and 15 minutes, and is then shown as stuck.
+
+Changes in HCL files are used at once, without a restart. A file with a mistake changes nothing until it is repaired.
+
+## Secrets
+
+Put them into `secret.vars` next to your HCL files (`name = "value"`, mode 0600) or into the environment as `FABRK_VAR_<name>`. Declare them with `sensitive = true` and give them to an `identity`. Add `secret.vars` and `.fabrk/` to `.gitignore`.
+
+## Safety
+
+- **Commands run as you.** They can read and change everything that you can. fabrk is not a sandbox. An `identity` separates environment variables, not access to files.
+- **Who can edit the configuration can run commands with your tokens.** Keep it outside every `workdir`, so that no agent can change it.
+- **Text reaches the agent.** In public repositories anybody can write a comment. Filter by author in the source or in `when`.
+- Item values in commands may contain only letters, digits and `. _ : / # @ -`. Everything else is in `FABRK_ITEM` as JSON.
+- A source with `gh` must name an `org:`, `repo:` or `user:`, or it would search all of GitHub.
+
+All details are in the [spec](docs/spec.md).

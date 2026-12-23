@@ -1,6 +1,6 @@
 # fabrk: spec
 
-Status: draft for review, 2026-12-22. Nothing is built yet. It replaces `docs/fabrk-spec.md` in the chris repo.
+Status: step 1 is built, 2026-12-23. It replaces `docs/fabrk-spec.md` in the chris repo.
 Details marked **[detail]** were filled in while writing and were not discussed.
 
 ## 1. What it is
@@ -51,14 +51,14 @@ source "issues" {
   id       = item.url
   every    = "5m"
   identity = identity.writer
-  command  = "gh api graphql -F query=@issues.graphql -f q='org:my-org is:issue is:open' --jq \"$(cat issues.jq)\""
+  command  = "gh api graphql --paginate -F query=@issues.graphql -f q='org:my-org is:issue is:open' --jq \"$(cat issues.jq)\""
 }
 
 source "prs" {
   id       = item.url
   every    = "2m"
   identity = identity.writer
-  command  = "gh api graphql -F query=@prs.graphql -f q='org:my-org is:pr is:open draft:false author:writer-bot' --jq \"$(cat prs.jq)\""
+  command  = "WRITER=writer-bot REVIEWER=reviewer-bot gh api graphql --paginate -F query=@prs.graphql -f q='org:my-org is:pr is:open draft:false author:writer-bot' --jq \"$(cat prs.jq)\""
 }
 
 # The writer builds the issue in a terminal you can talk to.
@@ -69,7 +69,7 @@ rule "implement" {
   workdir     = "~/work/my-org"
   interactive = true
 
-  when      = contains(item.labels, "ready")
+  when      = contains(item.labels, "ready") && length(item.blocked_by) == 0
   done_when = item.pr == "open" || item.pr == "merged"
 
   run  = "hc run --name fabrk-${run.id} --timeout 604800 -- claude '/chris:do ${item.url}'"
@@ -130,6 +130,7 @@ The fields come from the two jq files:
 | Field | Meaning |
 |---|---|
 | `labels` | Names of the issue's labels |
+| `blocked_by` | URLs of the open issues that block this one |
 | `pr` | The PR linked to the issue: `none`, `draft`, `open`, `merged` or `closed` |
 | `head_sha` | Last commit of the PR |
 | `unreviewed_commits` | Commits after the reviewer's last review, without the merge commits that GitHub makes for "Update branch" |
@@ -374,7 +375,6 @@ source prs   4 items   polled 20s ago   next in 1m40s
 - It has a line when an item appears or leaves, when a reason changes, and for every start, end and stuck item.
 - fabrk knows what it saw and what it did itself. When somebody else merges a PR or creates a tag, the history shows that the reason changed, not who did it.
 
-## 8. Safety
 ## 8. Safety
 
 - **Values in commands.** An item value put into `run`, `stop`, `on_stuck` or `workdir` may contain only letters, digits and `. _ : / # @ -`. Otherwise the run is refused and shown in `ps`. A PR title can therefore never become a shell command.
