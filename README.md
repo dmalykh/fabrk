@@ -81,7 +81,7 @@ Put them into `secret.vars` next to your HCL files (`name = "value"`, mode 0600)
 - **Commands run as you.** They can read and change everything that you can. fabrk is not a sandbox. An `identity` separates environment variables, not access to files.
 - **Who can edit the configuration can run commands with your tokens.** Keep it outside every `workdir`, so that no agent can change it.
 - **Text reaches the agent.** In public repositories anybody can write a comment. Filter by author in the source or in `when`.
-- Item values in commands may contain only letters, digits and `. _ : / # @ -`. Everything else is in `FABRK_ITEM` as JSON.
+- Item values in commands may contain only letters, digits and `. _ : / # @ -`, and may not start with `#` or `-`. Everything else is in `FABRK_ITEM` as JSON.
 - A source with `gh` must name an `org:`, `repo:` or `user:`, or it would search all of GitHub.
 
 All details are in the [spec](docs/spec.md).

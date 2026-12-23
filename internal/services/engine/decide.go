@@ -41,8 +41,19 @@ func newLoad(in model.Snapshot) *load {
 	for _, run := range in.Active {
 		busy.add(run.Rule, run.ItemID, run.Interactive)
 		busy.runs[run.ItemID] = run
+		if leftOpen(in, run) {
+			busy.rules[run.Rule]--
+		}
 	}
 	return busy
+}
+
+// leftOpen: the item of a session left the source, so done_when can never close it. It must not hold up the other items.
+func leftOpen(in model.Snapshot, run model.Run) bool {
+	rule, known := lo.Find(in.Config.Rules, func(rule model.Rule) bool { return rule.Name == run.Rule })
+	poll, polled := in.Polls[rule.Source]
+	return run.Interactive && known && polled && poll.Started.After(run.Started) &&
+		!lo.ContainsBy(poll.Items, func(item model.Item) bool { return item.ID == run.ItemID })
 }
 
 func (l *load) add(rule, itemID string, interactive bool) {

@@ -152,6 +152,13 @@ func (r *Runner) End(runID string, code int) {
 	r.statuses[runID] = model.RunStatus{State: model.RunExited, Code: code, Ended: time.Now()}
 }
 
+// Lose ends a run without an exit code.
+func (r *Runner) Lose(runID string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.statuses[runID] = model.RunStatus{State: model.RunLost}
+}
+
 // Runs returns all started runs.
 func (r *Runner) Runs() []model.Run {
 	r.mu.Lock()

@@ -111,6 +111,8 @@ func TestRenderRefusesUnsafe(t *testing.T) {
 		{`"x ${item.title}"`, `{"title":"a\n"}`, "item.title"},
 		{`"x ${item.title}"`, `{"title":"$(id)"}`, "item.title"},
 		{`"x ${item.title}"`, `{"title":"a b"}`, "item.title"},
+		{`"x ${item.title}"`, `{"title":"#12"}`, "item.title"}, // the rest of the line would be a comment
+		{`"x ${item.title}"`, `{"title":"--all"}`, "item.title"},
 		{`"x ${join(" ", item.labels)}"`, `{"labels":["ok","a;b"]}`, "item.labels"},
 		{`"x ${upper(item.title)}"`, `{"title":"$(id)"}`, "item.title"},
 		{`"x ${item.author.name}"`, `{"author":{"name":"a b"}}`, "item.author.name"},

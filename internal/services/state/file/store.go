@@ -43,7 +43,7 @@ func (s *Store) Load(ctx context.Context) (model.State, error) {
 	var state model.State
 	found, err := s.read(stateFile, &state)
 	if err != nil {
-		return model.State{}, fmt.Errorf("%w: %w", core.ErrStateDamaged, err)
+		return model.State{}, fmt.Errorf("%w: %w; delete the file to go on, finished work is then read from the run folders", core.ErrStateDamaged, err)
 	}
 	if !found {
 		s.logger.DebugContext(ctx, "no saved state yet", "dir", s.cfg.Dir)

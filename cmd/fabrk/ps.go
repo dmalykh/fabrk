@@ -71,7 +71,7 @@ func printStatus(out io.Writer, name string, status app.Status) {
 	}
 	gone := lo.Reject(report.Active, func(run model.Run, _ int) bool { return shown[run.ItemID] })
 	if len(gone) > 0 {
-		fmt.Fprintln(out, "\nrunning, but not in a source any more")
+		fmt.Fprintln(out, "\nrunning, but not in a source any more (close an open session by hand)")
 		printTable(out, lo.Map(gone, func(run model.Run, _ int) []string { return runRow(run, "") }))
 	}
 }

@@ -194,6 +194,7 @@ func TestAdoptsRunningRun(t *testing.T) {
 func TestEndedWhileDown(t *testing.T) {
 	f := newFixture(t, item("a", "key", "k1"))
 	f.runner.Add(model.Run{ID: "old", Rule: "review", ItemID: "a", Key: "k1"}, model.RunStatus{State: model.RunExited})
+	require.NoError(t, f.store.Save(t.Context(), model.State{Entries: map[string]map[string]model.Entry{"review": {"a": {Key: "k1"}}}}))
 	for range 2 {
 		stop := f.run(t)
 		eventually(t, func() bool { return f.store.State().Entries["review"]["a"].Finished == 1 })
@@ -451,4 +452,41 @@ func TestDryStartsNothing(t *testing.T) {
 	f.answers.set(errors.New("no network"))
 	_, err = f.loop().Dry(t.Context(), f.cfg)
 	assert.ErrorContains(t, err, "no network")
+}
+
+func TestLostRunIsClosed(t *testing.T) {
+	f := newFixture(t, item("a", "key", "k"))
+	f.cfg.Rules[0].Stop = mock.Text("close the session")
+	f.cfg.RetryPauses = []time.Duration{time.Hour}
+	f.run(t)
+	run := f.waitRuns(t, 1)[0]
+	f.runner.Lose(run.ID)
+	eventually(t, func() bool { return len(f.runner.Stopped()) == 1 }, "its session may still be open")
+	assert.Equal(t, []string{run.ID}, f.runner.Stopped())
+}
+
+func TestStateFileDeleted(t *testing.T) {
+	f := newFixture(t, item("a", "key", "k"), item("b", "key", "k"))
+	f.cfg.Rules[0].Retries = 0
+	f.runner.Add(model.Run{ID: "good", Rule: "review", ItemID: "a", Key: "k"}, model.RunStatus{State: model.RunExited})
+	f.runner.Add(model.Run{ID: "bad", Rule: "review", ItemID: "b", Key: "old"}, model.RunStatus{State: model.RunExited, Code: 1})
+	f.run(t)
+	runs := f.waitRuns(t, 3)
+	assert.Equal(t, "b", runs[2].ItemID, "a is done, b may try again")
+	time.Sleep(quiet)
+	assert.Len(t, f.runner.Runs(), 3)
+	assert.Empty(t, f.events(model.EventStuck, model.EventEnd), "old ends are not reported again")
+}
+
+func TestHistoryShowsAChangedReason(t *testing.T) {
+	f := newFixture(t, item("a", "key", "k", "blockers", "b c"))
+	f.cfg.Rules[0].When = mock.Parts(func(item model.Item) []model.Part {
+		return []model.Part{{OK: field(item, "blockers") == "", Text: "blockers = " + field(item, "blockers")}}
+	})
+	f.run(t)
+	eventually(t, func() bool { return len(f.report(t).Verdicts) == 1 })
+	assert.Equal(t, []string{"seen a "}, f.events())
+	f.answers.set(nil, item("a", "key", "k", "blockers", "b"))
+	eventually(t, func() bool { return len(f.events()) == 2 })
+	assert.Contains(t, f.events()[1], "blockers = b")
 }

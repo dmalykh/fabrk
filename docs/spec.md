@@ -241,7 +241,7 @@ fabrk watches the project directory. When a `*.hcl` file or `secret.vars` is sav
 
 Before a command starts, fabrk takes a lock file named after the item's `id` (hashed) in `~/.fabrk/locks`. Any rule that wants the same `id` skips the item while it is taken. This holds for all rules, and for all configs on the same computer. When several rules match one item, the first rule in file order wins **[detail]**.
 
-A small wrapper process holds the lock while the command runs. When the command exits, the wrapper writes the exit code and releases the lock. If the wrapper is killed, the operating system releases it. fabrk then finds no exit code, stops what is left of the run, and treats it as not ended normally.
+A small wrapper process holds the lock while the command runs. When the command exits, the wrapper writes the exit code and releases the lock. If the wrapper is killed, the operating system releases it. fabrk then finds no exit code, stops what is left of the run, runs its `stop` command, and treats it as not ended normally.
 
 The lock cannot protect two people on two computers. Their queries should differ, for example by author or assignee.
 
@@ -267,6 +267,8 @@ The source should leave out comments written by the agent itself, or the agent w
 |---|---|
 | Without `done_when` | The command exits with code 0 |
 | With `done_when` | `done_when` is true for the item. fabrk waits `close_after` so that the session can finish writing, runs `stop`, and stops the process if it is still there |
+
+An open session whose item leaves the source is not closed, because a person may still use it. It does not count for the rule's `max_parallel` any more, and `ps` lists it separately.
 
 With `done_when`, a command that exits while the condition is still false did not finish, whatever its exit code was. This covers a session that was closed by accident. A rule whose `done_when` is already true does not start.
 
@@ -372,14 +374,14 @@ source prs   4 items   polled 20s ago   next in 1m40s
 09:52  end     product#174  implement  exit 0
 ```
 
-- It has a line when an item appears or leaves, when a reason changes, and for every start, end and stuck item.
+- It has a line when an item appears or leaves, when a reason changes, and for every start, end and stuck item. An item that no rule wants gets its first reason only in `ps`; later changes are in the history too.
 - fabrk knows what it saw and what it did itself. When somebody else merges a PR or creates a tag, the history shows that the reason changed, not who did it.
 
 ## 8. Safety
 
-- **Values in commands.** An item value put into `run`, `stop`, `on_stuck` or `workdir` may contain only letters, digits and `. _ : / # @ -`. Otherwise the run is refused and shown in `ps`. A PR title can therefore never become a shell command.
+- **Values in commands.** An item value put into `run`, `stop`, `on_stuck` or `workdir` may contain only letters, digits and `. _ : / # @ -`, and may not start with `#` or `-`. Otherwise the run is refused and shown in `ps`. A PR title can therefore never become a shell command.
 - **Large items.** An item over 128 KB does not fit in an environment variable. It is stuck with that reason; the source should print fewer fields.
-- **Damaged state.** If `state.json` cannot be read, fabrk refuses to start. Starting with an empty state would repeat finished work.
+- **Damaged state.** If `state.json` cannot be read, fabrk refuses to start. Starting with an empty state would repeat finished work. After the file is deleted, fabrk reads from the run folders what is done, without the old failures.
 - **`gh` without a scope.** fabrk refuses to start when a source command calls `gh` and its text names no `org:`, `repo:` or `user:` (or the same as a flag or path: `--repo`, `-R`, `--owner`, `repos/`, `orgs/` **[detail]**). Without a scope, a search covers all of GitHub. fabrk cannot see inside scripts or query files.
 - **Text in the terminal.** Item values in `ps` and the log are shown on one line, cut after 200 characters, and without control characters, so they cannot change the terminal. Sensitive values are masked there too.
 - **Who can edit the configuration.** Changes are used at once, so anyone, or any agent, that can write to the project directory decides which commands run with your tokens. Keep it outside every `workdir`.

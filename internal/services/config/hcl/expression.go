@@ -27,8 +27,8 @@ import (
 
 const maxValueLength = 200
 
-// safePattern: an item value in a command can never become a command itself.
-var safePattern = regexp.MustCompile(`^[A-Za-z0-9._:/#@-]*$`)
+// safePattern: an item value in a command can never become a command itself. At its start, # would begin a comment and - an option.
+var safePattern = regexp.MustCompile(`^([A-Za-z0-9._:/@][A-Za-z0-9._:/#@-]*)?$`)
 
 var functions = map[string]function.Function{
 	"contains": stdlib.ContainsFunc,

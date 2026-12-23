@@ -71,10 +71,10 @@ func (h *history) items(ctx context.Context, source string, items []model.Item) 
 	h.known[source] = ids
 }
 
-// hasReason: the other states change all the time, have their own event, or are about items that no rule wants.
+// hasReason: the other states change all the time or have their own event.
 func hasReason(verdict model.Verdict) bool {
 	return slices.Contains([]model.VerdictState{
-		model.VerdictWaits, model.VerdictSettling, model.VerdictRetry, model.VerdictError,
+		model.VerdictWaits, model.VerdictNoMatch, model.VerdictSettling, model.VerdictRetry, model.VerdictError,
 	}, verdict.State)
 }
 
@@ -84,6 +84,8 @@ func (h *history) reasonsChanged(ctx context.Context, verdicts []model.Verdict) 
 	for _, verdict := range verdicts {
 		key := pair{verdict.Rule, verdict.ItemID}
 		switch {
+		case verdict.State == model.VerdictNoMatch && h.reasons[key] == "":
+			h.reasons[key] = reasonText(verdict) // most items are not wanted by most rules, so only a change is written
 		case hasReason(verdict):
 			if text := reasonText(verdict); h.reasons[key] != text {
 				h.reasons[key] = text

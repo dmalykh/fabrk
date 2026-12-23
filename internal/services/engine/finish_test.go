@@ -255,3 +255,14 @@ func TestRemovedRule(t *testing.T) {
 	assert.Equal(t, "first", decision.Actions[0].Rule.Name)
 	assert.True(t, w.exit(143).State.Handled["run0"])
 }
+
+func TestGoneSessionDoesNotBlockTheRule(t *testing.T) {
+	rule := interactive()
+	rule.MaxParallel = 1
+	w := newWorld(rule)
+	require.Len(t, starts(w.poll(wanted("a", "k"), wanted("b", "k")).decide()), 1)
+	assert.Empty(t, starts(w.pass(time.Minute).poll(wanted("a", "k"), wanted("b", "k")).decide()))
+	decision := w.pass(time.Minute).poll(wanted("b", "k")).decide()
+	assert.Len(t, starts(decision), 1, "a was closed on the web, its session stays open")
+	assert.Empty(t, stops(decision), "a person may still use it")
+}

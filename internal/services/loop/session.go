@@ -64,7 +64,24 @@ func (l *Loop) newSession(ctx context.Context, cfg model.Config) (*session, erro
 		results: make(chan pollResult), history: newHistory(l, last),
 	}
 	s.use(ctx, cfg)
+	if len(state.Entries)+len(state.Handled)+len(state.LastEnd) == 0 && len(active) > 0 {
+		s.recover(ctx)
+	}
 	return s, nil
+}
+
+// recover reads from the run folders what is done, after the state file was deleted. Old failures are forgotten and nothing is reported again.
+func (s *session) recover(ctx context.Context) {
+	s.logger.WarnContext(ctx, "there is no saved state, finished work is read from the run folders")
+	for _, end := range s.endedRuns(ctx) {
+		s.active = lo.Reject(s.active, func(run model.Run, _ int) bool { return run.ID == end.run.ID })
+		s.state = s.engine.Finish(s.snapshot(), end.run, end.status).State
+	}
+	for _, entries := range s.state.Entries {
+		for id, entry := range entries {
+			entries[id] = model.Entry{Done: entry.Done, Finished: entry.Finished}
+		}
+	}
 }
 
 // use takes a configuration and polls everything again. Polls of the old one are dropped.
@@ -120,6 +137,11 @@ func (s *session) tick(ctx context.Context) {
 	s.active = in.Active
 	for _, event := range events {
 		s.history.add(ctx, event)
+	}
+	for _, end := range ended {
+		if end.status.State == model.RunLost && end.run.Stop != "" {
+			s.stopRun(ctx, end.run) // its session may still be open
+		}
 	}
 	for _, action := range actions {
 		s.carryOut(ctx, action)
@@ -320,6 +342,10 @@ func (s *session) stop(ctx context.Context, action model.Action) {
 	if !found || now().Before(s.stops[run.ID].Add(stopAgainAfter)) {
 		return
 	}
+	s.stopRun(ctx, run)
+}
+
+func (s *session) stopRun(ctx context.Context, run model.Run) {
 	s.stops[run.ID] = now()
 	identity := s.identities[run.Rule]
 	s.background.Go(func() {
