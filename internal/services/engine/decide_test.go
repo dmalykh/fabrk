@@ -1,0 +1,329 @@
+package engine
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/samber/lo"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/dmalykh/fabrk/internal/core/model"
+	"github.com/dmalykh/fabrk/testing/mock"
+)
+
+var t0 = time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
+
+type fields struct {
+	Key  string
+	When bool
+	Done bool
+}
+
+func item(id string, values fields) model.Item {
+	raw, err := json.Marshal(values)
+	if err != nil {
+		panic(err)
+	}
+	return model.Item{ID: id, Raw: raw}
+}
+
+func read(item model.Item) fields {
+	var values fields
+	if err := json.Unmarshal(item.Raw, &values); err != nil {
+		panic(err)
+	}
+	return values
+}
+
+// wanted is an item with a key that the rules want.
+func wanted(id, key string) model.Item { return item(id, fields{Key: key, When: true}) }
+
+func rule(name string) model.Rule {
+	return model.Rule{
+		Name: name, Source: "prs", MaxParallel: 1, Retries: 3, Timeout: time.Hour,
+		When: mock.Condition(func(item model.Item) (bool, error) { return read(item).When, nil }),
+		Key:  mock.Template(func(item model.Item, _ string) (string, error) { return read(item).Key, nil }),
+	}
+}
+
+var doneWhen = mock.Condition(func(item model.Item) (bool, error) { return read(item).Done, nil })
+
+// world is a snapshot that goes on in time, as the loop would do it.
+type world struct {
+	model.Snapshot
+	engine *Engine
+}
+
+func newWorld(rules ...model.Rule) *world {
+	return &world{engine: New(), Snapshot: model.Snapshot{
+		Config: model.Config{
+			MaxParallel: 3, CloseAfter: 3 * time.Minute, Rules: rules, Sources: []model.Source{{Name: "prs"}},
+			RetryPauses: []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute},
+		},
+		Polls: map[string]model.Poll{},
+		Now:   t0,
+	}}
+}
+
+func (w *world) pass(duration time.Duration) *world {
+	w.Now = w.Now.Add(duration)
+	return w
+}
+
+// poll gives the source new items, a moment after everything before.
+func (w *world) poll(items ...model.Item) *world {
+	w.pass(time.Millisecond)
+	w.Polls["prs"] = model.Poll{Started: w.Now, OK: true, Items: items}
+	return w
+}
+
+// decide keeps the new state and starts what the engine wants.
+func (w *world) decide() model.Decision {
+	decision := w.engine.Decide(w.Snapshot)
+	w.State = decision.State
+	for _, action := range decision.Actions {
+		if action.Kind == model.ActionStart {
+			w.Active = append(w.Active, model.Run{
+				ID: fmt.Sprintf("run%d", len(w.Active)), Rule: action.Rule.Name, ItemID: action.Item.ID, Item: action.Item.Raw, Key: action.Key,
+				Timeout: action.Rule.Timeout, Interactive: action.Rule.Interactive, Started: w.Now,
+			})
+		}
+	}
+	return decision
+}
+
+// end ends the first active run.
+func (w *world) end(status model.RunStatus) model.Decision {
+	run := w.Active[0]
+	w.Active = slices.Delete(slices.Clone(w.Active), 0, 1)
+	decision := w.engine.Finish(w.Snapshot, run, status)
+	w.State = decision.State
+	return decision
+}
+
+func (w *world) exit(code int) model.Decision {
+	return w.end(model.RunStatus{State: model.RunExited, Code: code})
+}
+
+func starts(decision model.Decision) []string { return kinds(decision, model.ActionStart) }
+
+func kinds(decision model.Decision, kind model.ActionKind) []string {
+	return lo.FilterMap(decision.Actions, func(action model.Action, _ int) (string, bool) {
+		return action.Rule.Name + "/" + action.Item.ID, action.Kind == kind
+	})
+}
+
+func verdict(t *testing.T, decision model.Decision, rule, id string) model.Verdict {
+	t.Helper()
+	found := lo.Filter(decision.Verdicts, func(verdict model.Verdict, _ int) bool { return verdict.Rule == rule && verdict.ItemID == id })
+	require.Len(t, found, 1)
+	return found[0]
+}
+
+func TestOneRunPerItem(t *testing.T) {
+	decision := newWorld(rule("first"), rule("second")).poll(wanted("a", "1")).decide()
+	assert.Equal(t, []string{"first/a"}, starts(decision))
+	assert.Equal(t, "1", decision.Actions[0].Key)
+	assert.Equal(t, model.VerdictStart, verdict(t, decision, "first", "a").State)
+	assert.Equal(t, model.Verdict{Rule: "second", ItemID: "a", State: model.VerdictRunning, Why: "first is running"}, verdict(t, decision, "second", "a"))
+}
+
+func TestSameItemTwiceInPoll(t *testing.T) {
+	decision := newWorld(rule("first")).poll(wanted("a", "1"), wanted("a", "2")).decide()
+	assert.Equal(t, []string{"first/a"}, starts(decision))
+	assert.Len(t, decision.Verdicts, 1)
+}
+
+func TestActiveItemBlocksAllRules(t *testing.T) {
+	w := newWorld(rule("first"), rule("second")).poll(wanted("a", "1"))
+	w.decide()
+	decision := w.poll(wanted("a", "2")).decide()
+	assert.Empty(t, decision.Actions)
+	assert.Equal(t, "run run0", verdict(t, decision, "first", "a").Why)
+	assert.Equal(t, "first is running", verdict(t, decision, "second", "a").Why)
+}
+
+func TestNoPollYet(t *testing.T) {
+	assert.Empty(t, newWorld(rule("first")).decide().Actions)
+}
+
+func TestPollOlderThanLastEnd(t *testing.T) {
+	w := newWorld(rule("first")).poll(wanted("a", "1"))
+	w.decide()
+	w.pass(time.Minute).exit(0)
+
+	decision := w.decide()
+	assert.Empty(t, decision.Actions)
+	assert.Equal(t, model.VerdictPoll, verdict(t, decision, "first", "a").State)
+
+	w.Polls["prs"] = model.Poll{Started: t0, OK: true}
+	assert.Equal(t, []string{"1"}, w.decide().State.Entries["first"]["a"].Done, "the item may only be missing because the poll is old")
+}
+
+func TestFailedPollKeepsState(t *testing.T) {
+	w := newWorld(rule("first")).poll(wanted("a", "1"))
+	w.decide()
+	w.exit(0)
+	w.poll()
+	w.Polls["prs"] = model.Poll{Started: w.Now, OK: false, Items: []model.Item{wanted("a", "2")}}
+	decision := w.decide()
+	assert.Empty(t, decision.Actions)
+	assert.Equal(t, []string{"1"}, decision.State.Entries["first"]["a"].Done)
+}
+
+func TestDoneKey(t *testing.T) {
+	w := newWorld(rule("first")).poll(wanted("a", "1"))
+	w.decide()
+	w.exit(0)
+
+	decision := w.poll(wanted("a", "1")).decide()
+	assert.Empty(t, decision.Actions)
+	assert.Equal(t, model.VerdictDone, verdict(t, decision, "first", "a").State)
+
+	assert.Len(t, starts(w.poll(wanted("a", "2")).decide()), 1, "a new key")
+	w.exit(0)
+	assert.Empty(t, w.poll(wanted("a", "1")).decide().Actions, "an older key is still done")
+
+	w.poll(item("a", fields{Key: "1"})).decide()
+	assert.Len(t, starts(w.poll(wanted("a", "1")).decide()), 1, "when was false in between")
+}
+
+func TestItemGoneForgets(t *testing.T) {
+	limited := rule("first")
+	limited.MaxRuns = 1
+	w := newWorld(limited).poll(wanted("a", "1"))
+	w.decide()
+	w.exit(0)
+	assert.Empty(t, w.poll().decide().State.Entries["first"])
+	assert.Len(t, starts(w.poll(wanted("a", "1")).decide()), 1)
+}
+
+func TestMaxRuns(t *testing.T) {
+	limited := rule("first")
+	limited.MaxRuns = 1
+	w := newWorld(limited).poll(wanted("a", "1"))
+	w.decide()
+	w.exit(0)
+
+	decision := w.poll(wanted("a", "2")).decide()
+	assert.Equal(t, []string{"first/a"}, kinds(decision, model.ActionStuck))
+	assert.Empty(t, starts(decision))
+	assert.Equal(t, model.VerdictStuck, verdict(t, decision, "first", "a").State)
+	assert.Contains(t, verdict(t, decision, "first", "a").Why, "max_runs")
+	assert.Empty(t, w.poll(wanted("a", "3")).decide().Actions, "reported once, and a new key does not help")
+
+	w.poll(item("a", fields{Key: "3"})).decide()
+	assert.Empty(t, w.poll(wanted("a", "3")).decide().Actions, "when = false does not reset the count")
+
+	w.Config.Rules[0].MaxRuns = 2
+	assert.Len(t, starts(w.decide()), 1, "a higher limit after a reload frees it")
+	w.exit(0)
+	w.poll().decide()
+	assert.Len(t, starts(w.poll(wanted("a", "3")).decide()), 1, "the item left the source")
+}
+
+func TestSettle(t *testing.T) {
+	slow := rule("first")
+	slow.Settle = 2 * time.Minute
+	w := newWorld(slow).poll(wanted("a", "1"))
+	since := w.Now
+
+	decision := w.decide()
+	assert.Empty(t, decision.Actions)
+	assert.Equal(t, model.VerdictSettling, verdict(t, decision, "first", "a").State)
+	assert.Contains(t, verdict(t, decision, "first", "a").Why, since.Add(2*time.Minute).Local().Format(time.TimeOnly))
+	assert.Empty(t, w.pass(time.Minute).poll(wanted("a", "2")).decide().Actions, "a new key starts the wait again")
+	assert.Empty(t, w.pass(2*time.Minute-time.Second).decide().Actions)
+	assert.Len(t, starts(w.pass(time.Second).decide()), 1)
+}
+
+func TestLimits(t *testing.T) {
+	five := []model.Item{wanted("a", "1"), wanted("b", "1"), wanted("c", "1"), wanted("d", "1"), wanted("e", "1")}
+	two := rule("two")
+	two.MaxParallel = 2
+	many := rule("many")
+	many.MaxParallel = 9
+
+	decision := newWorld(two).poll(five...).decide()
+	assert.Equal(t, []string{"two/a", "two/b"}, starts(decision))
+	assert.Equal(t, model.VerdictLimit, verdict(t, decision, "two", "c").State)
+	assert.Contains(t, verdict(t, decision, "two", "c").Why, "2 of this rule")
+
+	w := newWorld(two, many).poll(five...)
+	decision = w.decide()
+	assert.Equal(t, []string{"two/a", "two/b", "many/c"}, starts(decision))
+	assert.Contains(t, verdict(t, decision, "many", "d").Why, "3 in total")
+	assert.Empty(t, w.decide().Actions, "active runs count as well")
+
+	open := many
+	open.Name, open.Interactive = "open", true
+	w = newWorld(open, two).poll(five...)
+	assert.Len(t, starts(w.decide()), 5, "interactive runs are not limited in total")
+	w.Polls["prs"] = model.Poll{Started: w.Now, OK: true, Items: append(five, wanted("f", "1"))}
+	w.Config.Rules = []model.Rule{two}
+	assert.Equal(t, []string{"two/f"}, starts(w.decide()), "and do not count for others, also without their rule")
+}
+
+func TestExpressionError(t *testing.T) {
+	broken := rule("first")
+	broken.MaxParallel = 2
+	broken.When = mock.Condition(func(item model.Item) (bool, error) {
+		if item.ID == "a" {
+			return false, errors.New("no field x")
+		}
+		return true, nil
+	})
+	decision := newWorld(broken).poll(wanted("a", "1"), wanted("b", "1")).decide()
+	assert.Equal(t, []string{"first/b"}, starts(decision))
+	assert.Equal(t, model.VerdictError, verdict(t, decision, "first", "a").State)
+	assert.Contains(t, verdict(t, decision, "first", "a").Why, "no field x")
+}
+
+func TestWaitsAndNoMatch(t *testing.T) {
+	parts := rule("first")
+	parts.When = mock.Parts(func(item model.Item) []model.Part {
+		return []model.Part{{OK: read(item).When, Text: "labeled"}, {Text: "not blocked"}, {Text: "open"}}
+	})
+	decision := newWorld(parts).poll(wanted("a", "1"), item("b", fields{})).decide()
+	assert.Equal(t, model.Verdict{Rule: "first", ItemID: "a", State: model.VerdictWaits, Why: "not blocked and open"}, verdict(t, decision, "first", "a"))
+	assert.Equal(t, model.Verdict{Rule: "first", ItemID: "b", State: model.VerdictNoMatch, Why: "labeled and not blocked and open"}, verdict(t, decision, "first", "b"))
+}
+
+func TestEveryPairHasAVerdict(t *testing.T) {
+	w := newWorld(rule("first"), rule("second"))
+	w.Config.MaxParallel = 1
+	decision := w.poll(wanted("a", "1"), wanted("b", "1"), item("c", fields{})).decide()
+	pairs := lo.Map(decision.Verdicts, func(verdict model.Verdict, _ int) string { return verdict.Rule + "/" + verdict.ItemID })
+	assert.ElementsMatch(t, []string{"first/a", "first/b", "first/c", "second/a", "second/b", "second/c"}, pairs)
+}
+
+func TestRuleWithoutWhenAndKey(t *testing.T) {
+	bare := rule("first")
+	bare.When, bare.Key = nil, nil
+	w := newWorld(bare).poll(wanted("a", "1"))
+	assert.Equal(t, "a", w.decide().Actions[0].Key)
+	w.exit(0)
+	assert.Empty(t, w.poll(wanted("a", "2")).decide().Actions)
+}
+
+func TestInputIsNotChanged(t *testing.T) {
+	w := newWorld(rule("first")).poll(wanted("a", "1"))
+	w.State = model.State{Entries: map[string]map[string]model.Entry{"first": {"gone": {Failures: 1}, "a": {Key: "0"}}}}
+	before := w.State.Clone()
+	w.engine.Decide(w.Snapshot)
+	w.engine.Finish(w.Snapshot, model.Run{ID: "r", Rule: "first", ItemID: "a"}, model.RunStatus{State: model.RunExited})
+	w.engine.StartFailed(w.Snapshot, model.Action{Rule: w.Config.Rules[0], Item: wanted("a", "1")}, "x", true)
+	assert.Equal(t, before.Entries, w.State.Entries)
+	assert.Nil(t, w.State.Handled)
+}
+
+func TestOldEndsAreForgotten(t *testing.T) {
+	w := newWorld(rule("first")).poll(wanted("a", "1"))
+	w.State.LastEnd = map[string]time.Time{"x": w.Now.Add(-time.Hour), "a": w.Now.Add(time.Second)}
+	assert.Equal(t, map[string]time.Time{"a": w.Now.Add(time.Second)}, w.decide().State.LastEnd)
+}

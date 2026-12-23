@@ -1,0 +1,110 @@
+package engine
+
+import (
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/dmalykh/fabrk/internal/core/model"
+)
+
+// Finish counts the end of a run as finished work, as a failure, or leaves it to the next poll.
+func (e *Engine) Finish(in model.Snapshot, run model.Run, status model.RunStatus) model.Decision {
+	d := newDecision(in)
+	d.state.Handled[run.ID] = true
+	d.state.LastEnd[run.ItemID] = in.Now
+
+	rule, known := d.rule(run.Rule)
+	if !known {
+		return d.result()
+	}
+	entry := d.entry(run.Rule, run.ItemID)
+	done, timedOut := !entry.DoneAt.IsZero(), entry.TimedOut
+	entry.DoneAt, entry.TimedOut = time.Time{}, false
+
+	item := model.Item{ID: run.ItemID, Raw: run.Item}
+	exitedWell := rule.DoneWhen == nil && status.State == model.RunExited && status.Code == 0
+	switch {
+	case done, exitedWell && !timedOut:
+		entry = finish(entry, run.Key)
+	case timedOut:
+		entry = d.fail(rule, item, run.Key, entry, fmt.Sprintf("run %s: timeout after %s", run.ID, run.Timeout))
+	case rule.DoneWhen != nil:
+		entry.Unclear = true
+	default:
+		entry = d.fail(rule, item, run.Key, entry, fmt.Sprintf("run %s: %s", run.ID, describe(status)))
+	}
+	d.setEntry(run.Rule, run.ItemID, entry)
+	return d.result()
+}
+
+// StartFailed counts a run that could not start.
+func (e *Engine) StartFailed(in model.Snapshot, start model.Action, reason string, final bool) model.Decision {
+	d := newDecision(in)
+	entry := d.entry(start.Rule.Name, start.Item.ID)
+	if final {
+		entry = d.stick(start.Rule, start.Item, start.Key, entry, reason)
+	} else {
+		entry = d.fail(start.Rule, start.Item, start.Key, entry, reason)
+	}
+	d.setEntry(start.Rule.Name, start.Item.ID, entry)
+	return d.result()
+}
+
+// resolveUnclear looks at done_when for a command that ended before done_when was seen.
+// It comes before when, because finished work often makes when false too.
+func (d *decision) resolveUnclear(rule model.Rule, item model.Item) error {
+	entry := d.entry(rule.Name, item.ID)
+	if !entry.Unclear {
+		return nil
+	}
+	done := false
+	if rule.DoneWhen != nil {
+		var err error
+		if done, err = rule.DoneWhen.Match(item); err != nil {
+			return err
+		}
+	}
+	entry.Unclear = false
+	if done {
+		entry = finish(entry, entry.Key)
+	} else {
+		entry = d.fail(rule, item, entry.Key, entry, "the command ended before done_when was true")
+	}
+	d.setEntry(rule.Name, item.ID, entry)
+	return nil
+}
+
+func finish(entry model.Entry, key string) model.Entry {
+	if !slices.Contains(entry.Done, key) {
+		entry.Done = append(entry.Done, key)
+	}
+	entry.Finished++
+	entry.Failures, entry.LastFailure, entry.RetryAt = 0, "", time.Time{}
+	return entry
+}
+
+// fail plans the next try, or gives up.
+func (d *decision) fail(rule model.Rule, item model.Item, key string, entry model.Entry, reason string) model.Entry {
+	entry.Failures++
+	entry.LastFailure = reason
+	if entry.Failures > rule.Retries {
+		return d.stick(rule, item, key, entry, fmt.Sprintf("failed %d times, last: %s", entry.Failures, reason))
+	}
+	pauses := d.in.Config.RetryPauses
+	entry.RetryAt = d.in.Now.Add(pauses[min(entry.Failures, len(pauses))-1])
+	return entry
+}
+
+func (d *decision) stick(rule model.Rule, item model.Item, key string, entry model.Entry, reason string) model.Entry {
+	entry.Stuck = reason
+	d.actions = append(d.actions, model.Action{Kind: model.ActionStuck, Rule: rule, Item: item, Key: key, Reason: reason})
+	return entry
+}
+
+func describe(status model.RunStatus) string {
+	if status.State == model.RunLost {
+		return "killed"
+	}
+	return fmt.Sprintf("exit %d", status.Code)
+}

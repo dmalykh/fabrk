@@ -15,17 +15,18 @@ type State struct {
 
 // Entry is the state of one rule for one item.
 type Entry struct {
-	Done       []string // finished keys
-	Key        string   // key seen last
-	KeySince   time.Time
-	Failures   int // for Key
-	RetryAt    time.Time
-	Finished   int    // for max_runs
-	Stuck      string // reason; empty = not stuck
-	StuckOnMax bool
-	DoneAt     time.Time // done_when was first true for the active run
-	TimedOut   bool      // the active run was stopped by its timeout
-	Unclear    bool      // the command exited before done_when was seen; the next poll decides
+	Done        []string // finished keys
+	Key         string   // key seen last
+	KeySince    time.Time
+	Failures    int // for Key
+	LastFailure string
+	RetryAt     time.Time
+	Finished    int    // for max_runs
+	Stuck       string // reason; empty = not stuck
+	StuckOnMax  bool
+	DoneAt      time.Time // done_when was first true for the active run
+	TimedOut    bool      // the active run was stopped by its timeout
+	Unclear     bool      // the command exited before done_when was seen; the next poll decides
 }
 
 // Clone returns a copy that shares nothing with s. Its maps are never nil.

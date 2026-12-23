@@ -1,0 +1,251 @@
+package engine
+
+import (
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/samber/lo"
+
+	"github.com/dmalykh/fabrk/internal/core/model"
+)
+
+// Decide looks at every item of every rule, in the order of the rules.
+func (e *Engine) Decide(in model.Snapshot) model.Decision {
+	d := newDecision(in)
+	busy := newLoad(in)
+	for _, run := range in.Active {
+		d.checkActive(run)
+	}
+	for _, rule := range in.Config.Rules {
+		poll := in.Polls[rule.Source]
+		for _, item := range lo.UniqBy(poll.Items, func(item model.Item) string { return item.ID }) {
+			d.verdicts = append(d.verdicts, d.decideItem(rule, poll, item, busy))
+		}
+		d.forgetGone(rule, poll, busy)
+	}
+	d.forgetOldEnds()
+	return d.result()
+}
+
+// load counts what runs already.
+type load struct {
+	owners map[string]string // item id, rule that runs it
+	runs   map[string]model.Run
+	rules  map[string]int // runs per rule
+	total  int            // without interactive ones
+}
+
+func newLoad(in model.Snapshot) *load {
+	busy := &load{owners: map[string]string{}, runs: map[string]model.Run{}, rules: map[string]int{}}
+	for _, run := range in.Active {
+		busy.add(run.Rule, run.ItemID, run.Interactive)
+		busy.runs[run.ItemID] = run
+	}
+	return busy
+}
+
+func (l *load) add(rule, itemID string, interactive bool) {
+	l.owners[itemID] = rule
+	l.rules[rule]++
+	if !interactive {
+		l.total++
+	}
+}
+
+// checkActive stops a run that is finished or takes too long. It works from the run itself, so it needs neither a poll nor the rule.
+func (d *decision) checkActive(run model.Run) {
+	rule, known := d.rule(run.Rule)
+	entry := d.entry(run.Rule, run.ItemID)
+	item := model.Item{ID: run.ItemID, Raw: run.Item}
+
+	if known && rule.DoneWhen != nil && entry.DoneAt.IsZero() {
+		poll := d.in.Polls[rule.Source]
+		current, found := lo.Find(poll.Items, func(item model.Item) bool { return item.ID == run.ItemID })
+		if found && poll.OK {
+			if done, err := rule.DoneWhen.Match(current); err == nil && done {
+				entry.DoneAt = d.in.Now
+			}
+		}
+	}
+	reason := ""
+	switch {
+	case !entry.DoneAt.IsZero():
+		if !d.in.Now.Before(entry.DoneAt.Add(d.in.Config.CloseAfter)) {
+			reason = "done"
+		}
+	case run.Timeout > 0 && !d.in.Now.Before(run.Started.Add(run.Timeout)):
+		entry.TimedOut = true
+		reason = "timeout"
+	}
+	if known {
+		d.setEntry(run.Rule, run.ItemID, entry)
+	} else {
+		rule = model.Rule{Name: run.Rule}
+	}
+	if reason != "" {
+		d.actions = append(d.actions, model.Action{Kind: model.ActionStop, Rule: rule, Item: item, Key: run.Key, RunID: run.ID, Reason: reason})
+	}
+}
+
+// decideItem decides about one item in one rule.
+func (d *decision) decideItem(rule model.Rule, poll model.Poll, item model.Item, busy *load) model.Verdict {
+	verdict := func(state model.VerdictState, format string, args ...any) model.Verdict {
+		return model.Verdict{Rule: rule.Name, ItemID: item.ID, Key: d.entry(rule.Name, item.ID).Key, State: state, Why: fmt.Sprintf(format, args...)}
+	}
+
+	if owner, ok := busy.owners[item.ID]; ok {
+		if owner != rule.Name {
+			result := verdict(model.VerdictRunning, "%s is running", owner)
+			result.Key = ""
+			return result
+		}
+		return verdict(model.VerdictRunning, "%s", whyRunning(rule, busy.runs[item.ID], item))
+	}
+	if !poll.OK || !poll.Started.After(d.state.LastEnd[item.ID]) {
+		return verdict(model.VerdictPoll, "waiting for a poll")
+	}
+	if err := d.resolveUnclear(rule, item); err != nil {
+		return verdict(model.VerdictError, "done_when: %s", err)
+	}
+
+	wanted, err := match(rule.When, item)
+	if err != nil {
+		return verdict(model.VerdictError, "when: %s", err)
+	}
+	if !wanted {
+		d.forgetUnwanted(rule, item.ID)
+		why, someTrue := missing(rule.When, item)
+		return verdict(lo.Ternary(someTrue, model.VerdictWaits, model.VerdictNoMatch), "%s", why)
+	}
+	if rule.DoneWhen != nil {
+		done, err := rule.DoneWhen.Match(item)
+		if err != nil {
+			return verdict(model.VerdictError, "done_when: %s", err)
+		}
+		if done {
+			return verdict(model.VerdictDone, "done_when is true")
+		}
+	}
+	if err := d.updateKey(rule, item); err != nil {
+		return verdict(model.VerdictError, "key: %s", err)
+	}
+	return d.decideStart(rule, item, busy, verdict)
+}
+
+func whyRunning(rule model.Rule, run model.Run, item model.Item) string {
+	why := "run " + run.ID
+	if text, _ := missing(rule.DoneWhen, item); text != "" {
+		why += ", done when: " + text
+	}
+	return why
+}
+
+// updateKey starts a new count for a new key.
+func (d *decision) updateKey(rule model.Rule, item model.Item) error {
+	key := item.ID
+	if rule.Key != nil {
+		var err error
+		if key, err = rule.Key.Render(item, ""); err != nil {
+			return err
+		}
+	}
+	entry := d.entry(rule.Name, item.ID)
+	if entry.KeySince.IsZero() || entry.Key != key {
+		entry.Key, entry.KeySince = key, d.in.Now
+		entry.Failures, entry.LastFailure, entry.RetryAt = 0, "", time.Time{}
+		if !entry.StuckOnMax {
+			entry.Stuck = ""
+		}
+	}
+	if entry.StuckOnMax && !reachedMax(rule, entry) { // the limit was raised
+		entry.Stuck, entry.StuckOnMax = "", false
+	}
+	d.setEntry(rule.Name, item.ID, entry)
+	return nil
+}
+
+func reachedMax(rule model.Rule, entry model.Entry) bool {
+	return rule.MaxRuns > 0 && entry.Finished >= rule.MaxRuns
+}
+
+type newVerdict func(state model.VerdictState, format string, args ...any) model.Verdict
+
+// decideStart starts a wanted item, or says what it waits for.
+func (d *decision) decideStart(rule model.Rule, item model.Item, busy *load, verdict newVerdict) model.Verdict {
+	entry := d.entry(rule.Name, item.ID)
+	settled := entry.KeySince.Add(rule.Settle)
+	switch {
+	case slices.Contains(entry.Done, entry.Key):
+		return verdict(model.VerdictDone, "already done")
+	case entry.Stuck != "":
+		return verdict(model.VerdictStuck, "%s", entry.Stuck)
+	case reachedMax(rule, entry):
+		entry.Stuck, entry.StuckOnMax = fmt.Sprintf("max_runs reached: %d runs", entry.Finished), true
+		d.setEntry(rule.Name, item.ID, entry)
+		d.actions = append(d.actions, model.Action{Kind: model.ActionStuck, Rule: rule, Item: item, Key: entry.Key, Reason: entry.Stuck})
+		return verdict(model.VerdictStuck, "%s", entry.Stuck)
+	case d.in.Now.Before(settled):
+		return verdict(model.VerdictSettling, "until %s", clock(settled))
+	case d.in.Now.Before(entry.RetryAt):
+		return verdict(model.VerdictRetry, "at %s, after: %s", clock(entry.RetryAt), entry.LastFailure)
+	case busy.rules[rule.Name] >= rule.MaxParallel:
+		return verdict(model.VerdictLimit, "limit: %d of this rule", rule.MaxParallel)
+	case !rule.Interactive && busy.total >= d.in.Config.MaxParallel:
+		return verdict(model.VerdictLimit, "limit: %d in total", d.in.Config.MaxParallel)
+	}
+	entry.DoneAt, entry.TimedOut, entry.Unclear = time.Time{}, false, false
+	d.setEntry(rule.Name, item.ID, entry)
+	busy.add(rule.Name, item.ID, rule.Interactive)
+	d.actions = append(d.actions, model.Action{Kind: model.ActionStart, Rule: rule, Item: item, Key: entry.Key})
+	return verdict(model.VerdictStart, "")
+}
+
+func clock(at time.Time) string { return at.Local().Format(time.TimeOnly) }
+
+// forgetUnwanted removes what is known about an item whose when is false. The count for max_runs stays, or a review loop would never be stopped.
+func (d *decision) forgetUnwanted(rule model.Rule, itemID string) {
+	entry := d.entry(rule.Name, itemID)
+	kept := model.Entry{Finished: entry.Finished}
+	if entry.StuckOnMax {
+		kept.Stuck, kept.StuckOnMax = entry.Stuck, true
+	}
+	if entry.Finished == 0 {
+		delete(d.state.Entries[rule.Name], itemID)
+		return
+	}
+	d.setEntry(rule.Name, itemID, kept)
+}
+
+// forgetGone removes what is known about items that left the source.
+func (d *decision) forgetGone(rule model.Rule, poll model.Poll, busy *load) {
+	if !poll.OK {
+		return
+	}
+	present := lo.SliceToMap(poll.Items, func(item model.Item) (string, bool) { return item.ID, true })
+	for itemID := range d.state.Entries[rule.Name] {
+		_, running := busy.owners[itemID]
+		if !present[itemID] && !running && poll.Started.After(d.state.LastEnd[itemID]) {
+			delete(d.state.Entries[rule.Name], itemID)
+		}
+	}
+}
+
+// forgetOldEnds removes ends that are older than the last poll of every source.
+func (d *decision) forgetOldEnds() {
+	oldest := d.in.Now
+	for _, source := range d.in.Config.Sources {
+		poll, ok := d.in.Polls[source.Name]
+		if !ok || !poll.OK {
+			return
+		}
+		if poll.Started.Before(oldest) {
+			oldest = poll.Started
+		}
+	}
+	for itemID, ended := range d.state.LastEnd {
+		if ended.Before(oldest) {
+			delete(d.state.LastEnd, itemID)
+		}
+	}
+}
