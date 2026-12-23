@@ -8,11 +8,25 @@ source (a command that prints JSON) -> when (condition) -> run (a command)
 
 ## Install
 
-You need Go 1.27, macOS or Linux, and `bash`.
+fabrk runs on macOS and Linux and needs `bash`. While this repository is private, you need access to it with an SSH key.
+
+With Homebrew:
 
 ```bash
-go install github.com/dmalykh/fabrk/cmd/fabrk@latest
+brew tap dmalykh/fabrk git@github.com:dmalykh/fabrk.git
+brew trust --formula dmalykh/fabrk/fabrk
+brew install dmalykh/fabrk/fabrk
 ```
+
+Homebrew asks for `brew trust` because the formula is not from its own list.
+
+Or with Go 1.27, in a clone of this repository:
+
+```bash
+go install ./cmd/fabrk
+```
+
+For a new version: push a tag, then change `tag` and `revision` in `Formula/fabrk.rb`.
 
 ## Start
 
