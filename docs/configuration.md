@@ -1,0 +1,407 @@
+# Configuration
+
+All fields of fabrk, with examples. The fields that the `github` driver gives are in [github.md](github.md). Why things work as they do is in the [spec](spec.md).
+
+- [A complete example](#a-complete-example)
+- [Files](#files)
+- [Top level](#top-level)
+- [`variable`](#variable)
+- [`identity`](#identity)
+- [`source`](#source)
+- [`rule`](#rule)
+- [Expressions](#expressions)
+- [What a command gets](#what-a-command-gets)
+- [Recipes](#recipes)
+
+## A complete example
+
+Claude builds every issue with the label `ready`, and a second account reviews the PRs.
+
+```hcl
+max_parallel = 4
+
+variable "writer_token" {
+  sensitive = true
+  command   = "gh auth token --user writer-bot"
+}
+variable "reviewer_token" {
+  sensitive = true
+  command   = "gh auth token --user reviewer-bot"
+}
+
+identity "writer" {
+  env = { GH_TOKEN = var.writer_token }
+}
+identity "reviewer" {
+  env = { GH_TOKEN = var.reviewer_token }
+}
+
+source "issues" {
+  driver   = "github"
+  query    = "org:my-org is:issue is:open"
+  identity = identity.writer
+  every    = "5m"
+}
+source "prs" {
+  driver   = "github"
+  query    = "org:my-org is:pr is:open draft:false author:writer-bot"
+  reviewer = "reviewer-bot"
+  identity = identity.writer
+  every    = "2m"
+}
+
+rule "build" {
+  source   = source.issues
+  identity = identity.writer
+  workdir  = "~/work/my-org"
+  run      = "claude -p 'Implement ${item.url} and open a PR that says Closes #${item.number}'"
+  timeout  = "4h"
+
+  when      = contains(item.labels, "ready") && length(item.blocked_by) == 0 && item.pr == "none"
+  done_when = item.pr == "open"
+}
+
+rule "review" {
+  source   = source.prs
+  identity = identity.reviewer
+  workdir  = "~/work/my-org"
+  run      = "claude -p 'Review ${item.url} and post one GitHub review'"
+
+  when     = item.needs_review
+  key      = "${item.head_sha} ${item.last_reply_at}"
+  settle   = "2m"
+  max_runs = 6
+}
+```
+
+## Files
+
+A project is a directory. fabrk reads all `*.hcl` files directly in it as one configuration, in the order of their names. Blocks can be in any file.
+
+| File | What it is |
+|---|---|
+| `*.hcl` | The configuration |
+| `secret.vars` | Values of variables, optional. Mode 0600, not in git |
+| `.fabrk/` | State, history and output of the runs. fabrk makes it. Not in git |
+
+A saved change is used at once. A file with a mistake changes nothing until it is repaired. `fabrk check` shows all mistakes with file and line.
+
+Times are texts like `"90s"`, `"5m"` or `"1h30m"`.
+
+## Top level
+
+| Field | Default | Meaning |
+|---|---|---|
+| `max_parallel` | `3` | How many commands run at once, for all rules together. Interactive rules do not count |
+| `retry_pauses` | `["1m", "5m", "15m"]` | How long to wait before a failed run starts again. The last one repeats |
+| `close_after` | `"3m"` | How long a command may go on after `done_when` turned true |
+| `on_stuck` | none | A command that runs once when fabrk gives up on an item. It can use `item` and `var` |
+
+```hcl
+max_parallel = 6
+retry_pauses = ["1m", "10m"]
+close_after  = "10m"
+on_stuck     = "gh issue comment ${item.url} --body 'fabrk gave up on this'"
+```
+
+## `variable`
+
+A value to use as `var.<name>`.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `default` | none | The value when nothing else gives one |
+| `command` | none | A command that prints the value. It runs each time the configuration is read, for at most 10 seconds, also for `fabrk check` |
+| `sensitive` | `false` | The value is hidden in all output and refused in commands, because other programs can see command lines |
+| `description` | none | A note for people |
+
+The first of these that has a value wins: `secret.vars`, the environment variable `FABRK_VAR_<name>`, `command`, `default`. A variable without any value is an error. `default` and `command` cannot use other variables.
+
+```hcl
+variable "org" {
+  default = "my-org"
+}
+
+# From the keyring of gh: no token in a file.
+variable "writer_token" {
+  description = "Token of the bot that writes code"
+  sensitive   = true
+  command     = "gh auth token --user writer-bot"
+}
+
+# From secret.vars or FABRK_VAR_api_key.
+variable "api_key" {
+  sensitive = true
+}
+```
+
+`secret.vars` has one value per line:
+
+```hcl
+api_key = "..."
+```
+
+## `identity`
+
+Whose account a command uses: a named set of environment variables. Every source and rule names one.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `env` | none | Environment variables, names and texts |
+
+```hcl
+identity "writer" {
+  env = {
+    GH_TOKEN = var.writer_token
+    LANG     = "C"
+  }
+}
+
+# Your own login, with nothing added.
+identity "me" {}
+```
+
+This is where secrets go. A command also gets the environment of fabrk itself, without any `FABRK_VAR_*`.
+
+## `source`
+
+Where items come from. Several rules can use one source, and it is polled once for all of them.
+
+| Field | Required | Meaning |
+|---|---|---|
+| `identity` | yes | Whose account asks |
+| `every` | yes | Time between two polls |
+| `driver` | this or `command` | A built-in source. There is one: [`github`](github.md) |
+| `command` | this or `driver` | A command that prints the items as JSON. It runs in the project directory |
+| `id` | with `command` | What identifies an item. Only one run per `id` works at a time. A driver knows it |
+
+### With a driver
+
+All other fields of the block are settings of the driver. For `github` these are `query`, `reviewer` and `project`, see [github.md](github.md).
+
+```hcl
+source "prs" {
+  driver   = "github"
+  query    = "repo:my-org/backend is:pr is:open"
+  identity = identity.me
+  every    = "2m"
+}
+```
+
+### With a command
+
+The command prints one JSON array, or one object after another. Every key of an object is a field of `item`.
+
+```hcl
+source "tickets" {
+  id       = item.key
+  command  = "./tickets.sh | jq '[.[] | {key, status, assignee}]'"
+  identity = identity.me
+  every    = "10m"
+}
+```
+
+- It must print **all** items each time, and an item until its work is done. fabrk forgets an item that is missing.
+- It must fail with an exit code when something went wrong. fabrk then waits for the next poll and starts nothing. An error in any part of a pipe counts.
+- A command with `gh` must name an `org:`, `repo:` or `user:`, or it would search all of GitHub.
+
+## `rule`
+
+What to do with an item. When several rules want the same item, the first one in the file wins.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `source` | required | Where the items come from, as `source.<name>` |
+| `identity` | required | Whose account the command uses, as `identity.<name>` |
+| `workdir` | required | The directory of the command. It must exist. `~` works, and a relative path starts at the project directory |
+| `run` | required | The command, started with `bash -c` |
+| `when` | `true` | Start only when this is true |
+| `key` | the `id` | Which version of the item this is. Each version is handled once |
+| `done_when` | none | The work is finished when this is true. Without it, when the command ends with exit code 0 |
+| `settle` | `"0s"` | Start only when `key` has not changed for this long |
+| `timeout` | `"1h"` | A longer run is stopped and counts as failed. Interactive rules have no timeout unless you set one |
+| `retries` | `3` | How often a failed run starts again before the item is stuck |
+| `max_runs` | no limit | How many finished runs an item gets from this rule. Then it is stuck |
+| `max_parallel` | `1` | How many commands of this rule run at once |
+| `interactive` | `false` | A session with a person: no timeout by default, and not counted in the top-level `max_parallel` |
+| `stop` | none | A command that ends the session, when stopping the process is not enough |
+
+### `when`
+
+```hcl
+when = contains(item.labels, "ready") && length(item.blocked_by) == 0
+```
+
+`fabrk ps` shows which part between `&&` is false, with the current values. So join separate conditions with `&&`.
+
+When `when` turns false, fabrk forgets what it did for the item. Taking a label away and adding it again after the next poll starts the work again.
+
+### `key`
+
+Without `key` a rule handles an item once. With it, once for each new value.
+
+Once per commit:
+
+```hcl
+key = item.head_sha
+```
+
+Once per commit and once per new comment:
+
+```hcl
+key = "${item.head_sha} ${item.last_comment_id}"
+```
+
+A change that comes during a run starts nothing at that moment. When the run has ended, the new `key` starts one more run.
+
+### `done_when`
+
+Use it when the end of the command does not say that the work is finished:
+
+```hcl
+done_when = item.pr == "open" || item.pr == "merged"
+```
+
+- `done_when` turns true while the command runs: fabrk waits `close_after`, then stops it.
+- The command ends, but `done_when` is still false at the next poll: the run failed and starts again, whatever its exit code was.
+- `done_when` is already true: nothing starts.
+
+### `settle`
+
+Three commits in one minute should give one review, not three:
+
+```hcl
+key    = item.head_sha
+settle = "2m"
+```
+
+### `retries` and `max_runs`
+
+`retries` is for runs that **fail**. They start again after the `retry_pauses`, and the count starts again with a new `key`.
+
+`max_runs` is for runs that **succeed**, and stops loops where a reviewer and a writer never agree. Its count starts again only when the item leaves the source and comes back.
+
+```hcl
+retries  = 1
+max_runs = 6
+```
+
+In both cases the item is then stuck: `fabrk ps` shows it, `on_stuck` runs once, and nothing starts.
+
+### `max_parallel`
+
+A rule runs one item at a time, unless it says more. The top-level `max_parallel` limits all rules together.
+
+```hcl
+max_parallel = 3
+```
+
+### `interactive` and `stop`
+
+For a session where you talk to the agent. It stays open until `done_when` is true:
+
+```hcl
+rule "build" {
+  source      = source.issues
+  identity    = identity.writer
+  workdir     = "~/work/my-org"
+  interactive = true
+
+  run  = "my-terminal open --name fabrk-${run.id} -- claude 'Implement ${item.url}'"
+  stop = "my-terminal close fabrk-${run.id}"
+
+  when      = contains(item.labels, "ready")
+  done_when = item.pr == "open"
+}
+```
+
+The command in `run` must live as long as the session. One that opens a window and returns at once does not work.
+
+## Expressions
+
+| Name | Where | What |
+|---|---|---|
+| `item.<field>` | `id`, `when`, `done_when`, `key`, `run`, `stop`, `workdir`, `on_stuck` | A field of the item |
+| `run.id` | `run`, `stop`, `workdir` | 12 letters and digits, different for each run |
+| `var.<name>` | everywhere, except inside a `variable` | A variable |
+
+Operators are those of HCL: `==`, `!=`, `<`, `>`, `<=`, `>=`, `&&`, `||`, `!`, and `condition ? a : b`.
+
+| Function | Example | Result |
+|---|---|---|
+| `contains` | `contains(["a", "b"], "a")` | `true` |
+| `length` | `length(["a", "b"])` | `2` |
+| `lookup` | `lookup({ a = "x" }, "b", "none")` | `"none"` |
+| `values` | `values({ a = "x" })` | `["x"]` |
+| `join` | `join("-", ["a", "b"])` | `"a-b"` |
+| `split` | `split("/", "a/b")` | `["a", "b"]` |
+| `lower` | `lower("ABC")` | `"abc"` |
+| `upper` | `upper("abc")` | `"ABC"` |
+| `replace` | `replace("a b", " ", "-")` | `"a-b"` |
+| `regex` | `regex("[0-9]+", "PR 42")` | `"42"`. An error when nothing matches |
+| `coalesce` | `coalesce(null, "x")` | `"x"` |
+| `try` | `try({ a = "x" }.b, "none")` | `"none"`, because the first one is an error |
+| `can` | `can(regex("^fix", "feat: x"))` | `false`, because `regex` is an error |
+
+A field that an item does not have is an error, and `fabrk ps` shows it. Use `try(item.milestone, "")` for a field that is sometimes missing.
+
+**Values in commands.** An item value in `run`, `stop`, `workdir` or `on_stuck` may contain only letters, digits and `. _ : / # @ -`, and may not start with `#` or `-`. So the title of an issue can never become a command. Read such texts from `FABRK_ITEM`.
+
+## What a command gets
+
+| Variable | Content |
+|---|---|
+| `FABRK_ITEM` | The whole item as JSON |
+| `FABRK_RUN_ID` | The same as `run.id` |
+| `FABRK_RULE` | Name of the rule |
+| `FABRK_OUTPUT` | A file for the result. `fabrk output <run-id>` prints it, or stdout when the command did not write it |
+
+```hcl
+run = "jq -r .title <<<\"$FABRK_ITEM\" > \"$FABRK_OUTPUT\""
+```
+
+A dollar sign before a name, as here, is for the shell. `${...}` is for fabrk. To give `${...}` to the shell, write `$${...}`.
+
+## Recipes
+
+**Stop an item with a label.** Leave it out in the query. When a person removes the label, the item comes back and all counts start again.
+
+```hcl
+source "prs" {
+  driver   = "github"
+  query    = "org:my-org is:pr is:open -label:needs-human"
+  identity = identity.writer
+  every    = "2m"
+}
+```
+
+**Tell a person when something is stuck,** and stop until they acted. The label must exist in the repo:
+
+```hcl
+on_stuck = "gh issue edit ${item.url} --add-label needs-human"
+```
+
+**Start from a board** instead of a label. The source needs `project`, the number of the board:
+
+```hcl
+when = item.status == "In Progress" && contains(item.assignees, "writer-bot")
+```
+
+**Merge when everything is right.** `--match-head-commit` refuses when a new commit came in the meantime.
+
+```hcl
+rule "merge" {
+  source   = source.prs
+  identity = identity.reviewer
+  workdir  = "~/work/my-org"
+  run      = "gh pr merge ${item.url} --squash --match-head-commit ${item.head_sha}"
+  key      = item.head_sha
+  when     = item.approved && item.unanswered == 0 && item.ci == "SUCCESS" && item.mergeable == "MERGEABLE"
+}
+```
+
+**Leave out some repos:**
+
+```hcl
+when = item.ci == "FAILURE" && !contains(["docs", "website"], item.repo)
+```

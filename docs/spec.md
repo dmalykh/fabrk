@@ -8,10 +8,10 @@ Details marked **[detail]** were filled in while writing and were not discussed.
 fabrk is a small Go command-line program. It polls a source of items, checks a condition for each item, and runs a command. Everything is configured in HCL.
 
 ```
-source (a command that prints items) -> when (condition) -> run (a command)
+source (gives items) -> when (condition) -> run (a command)
 ```
 
-fabrk only runs commands. It has no knowledge of GitHub, Linear, Claude, Herdr, epics or merging: those names appear only in HCL and in the commands it calls. The one exception is a safety check on `gh` commands (section 8).
+fabrk only runs commands. The engine, the configuration and the runner have no knowledge of GitHub, Linear, Claude, Herdr, epics or merging: those names appear only in HCL and in the commands it calls. What a service like GitHub needs is in a driver, one package behind one interface (3.2). A driver knows its service, never somebody's repos, labels or tools. The one exception outside a driver is a safety check on `gh` commands (section 8).
 
 The work is done in three steps:
 
@@ -31,9 +31,11 @@ on_stuck     = "gh issue comment ${item.url} --body 'fabrk gave up on this'"
 
 variable "writer_token" {
   sensitive = true
+  command   = "gh auth token --user writer-bot"
 }
 variable "reviewer_token" {
   sensitive = true
+  command   = "gh auth token --user reviewer-bot"
 }
 
 identity "writer" {
@@ -48,17 +50,18 @@ identity "reviewer" {
 }
 
 source "issues" {
-  id       = item.url
-  every    = "5m"
+  driver   = "github"
+  query    = "org:my-org is:issue is:open"
   identity = identity.writer
-  command  = "gh api graphql --paginate -F query=@issues.graphql -f q='org:my-org is:issue is:open' --jq \"$(cat issues.jq)\""
+  every    = "5m"
 }
 
 source "prs" {
-  id       = item.url
-  every    = "2m"
+  driver   = "github"
+  query    = "org:my-org is:pr is:open draft:false author:writer-bot"
+  reviewer = "reviewer-bot"
   identity = identity.writer
-  command  = "WRITER=writer-bot REVIEWER=reviewer-bot gh api graphql --paginate -F query=@prs.graphql -f q='org:my-org is:pr is:open draft:false author:writer-bot' --jq \"$(cat prs.jq)\""
+  every    = "2m"
 }
 
 # The writer builds the issue in a terminal you can talk to.
@@ -83,8 +86,8 @@ rule "review" {
   workdir  = "~/work/my-org"
   run      = "claude -p '/chris:review-pr ${item.url}'"
 
-  when     = item.unreviewed_commits > 0
-  key      = item.head_sha
+  when     = item.needs_review
+  key      = "${item.head_sha} ${item.last_reply_at}"
   settle   = "2m"
   max_runs = 6
 }
@@ -96,7 +99,7 @@ rule "answer-review" {
   workdir  = "~/work/my-org"
   run      = "claude -p '/chris:check-pr ${item.url}'"
 
-  when     = item.waiting_comments > 0
+  when     = item.unanswered > 0
   key      = item.last_comment_id
   settle   = "2m"
   max_runs = 6
@@ -125,18 +128,7 @@ rule "close-issue" {
 }
 ```
 
-The fields come from the two jq files:
-
-| Field | Meaning |
-|---|---|
-| `labels` | Names of the issue's labels |
-| `blocked_by` | URLs of the open issues that block this one |
-| `pr` | The PR linked to the issue: `none`, `draft`, `open`, `merged` or `closed` |
-| `head_sha` | Last commit of the PR |
-| `unreviewed_commits` | Commits after the reviewer's last review, without the merge commits that GitHub makes for "Update branch" |
-| `waiting_comments` | Comments and requested changes that the writer has not answered. An approval does not count |
-| `last_comment_id` | The newest of them |
-| `ci` | `PENDING`, `SUCCESS`, `FAILURE`, or `NONE` when the last commit has no checks |
+The fields come from the `github` driver; [github.md](github.md) explains them.
 
 What happens to issue #50 and its PR #80:
 
@@ -155,10 +147,10 @@ What happens to issue #50 and its PR #80:
 | 11 | Somebody merges #80 | `close-issue` closes #50 | #50 |
 
 - **Step 9 is added on purpose.** The CI fix is new code, so the reviewer sees it before anybody merges.
-- **"Update branch" does not start a review.** GitHub makes that merge commit itself, so the jq file can recognise it: two parents, made on the web, committer `noreply@github.com`. One gap: conflicts solved in GitHub's web editor probably look the same (not tested). A merge made by hand or by an agent does start a review, because it can hide changes from solving a conflict. So does "Update with rebase", because it replaces every commit. CI runs again in all cases, and `fix-ci` looks at the new commit.
+- **"Update branch" does not start a review.** GitHub makes that merge commit itself, so the driver can recognise it: two parents, made on the web, committer `noreply@github.com`. One gap: conflicts solved in GitHub's web editor probably look the same (not tested). A merge made by hand or by an agent does start a review, because it can hide changes from solving a conflict. So does "Update with rebase", because it replaces every commit. CI runs again in all cases, and `fix-ci` looks at the new commit.
 - **Red CI earlier.** If CI is already red in step 3 or 4, nothing special happens: the lock allows one run at a time, and `review` and `answer-review` come first in the file.
 - **Step 11 and `Closes #50`.** The PR body says `Closes #50`, because that link is how `item.pr` finds the PR. By default GitHub then closes the issue itself on merge, so the issue leaves the source and `close-issue` has nothing to do. The rule matters when auto-close is turned off in the repo settings.
-- **A reply without a commit** does not start `review` again, because the commit is the same. The person who merges decides then.
+- **A reply without a commit** starts `review` again only when the reviewer had requested changes, so that the reviewer can accept the reason. After an approval it does not.
 
 ## 3. Configuration
 
@@ -177,13 +169,14 @@ A project is a directory. All `*.hcl` files directly in it are read together as 
 
 | Attribute | Required | Meaning |
 |---|---|---|
-| `id` | yes | What identifies an item. The lock is named after it |
+| `id` | with `command` | What identifies an item. The lock is named after it. A driver knows it |
 | `identity` | yes | Environment for the command |
 | `every` | yes | Time between polls, for example `"2m"` |
-| `command` | yes | Runs in the config directory and prints the items as JSON: one array, or one object per line |
+| `command` | this or `driver` | Runs in the config directory and prints the items as JSON: one array, or one object per line |
+| `driver` | this or `command` | A source that is built in. All other attributes of the block are its settings. There is one: [`github`](github.md) |
 
 - Several rules can use one source. It is polled once for all of them. This matters: a GraphQL query for 50 PRs with CI, reviews and threads cost 27 of the 5,000 points an account has per hour.
-- The fields of `item` are whatever the command prints.
+- The fields of `item` are whatever the command prints. The fields of a driver are in its own document.
 - A failed poll means "unknown", never "no items". Nothing starts from that source until a poll works again.
 - A command with a pipe fails when any part of it fails (`pipefail`). Otherwise a lost connection could look like "no items".
 - The source must print all matching items, and must keep printing an item until its work is done.
@@ -218,7 +211,8 @@ Every rule and source names one, so it is always visible whose account is used. 
 ### 3.5 `variable` and secrets
 
 - A value comes from `secret.vars` in the project directory (`name = "value"` lines) or from the environment as `FABRK_VAR_<name>`. `secret.vars` wins **[detail]**.
-- A variable without a value or a `default` is an error at start. So is a name in `secret.vars` that is not declared.
+- `command` in a variable gets the value from a program, for example a token from a keyring: `command = "gh auth token --user me"`. It runs in the project directory each time the configuration is read, also for `fabrk check`. A value from `secret.vars` or the environment comes first, and the command does not run then. An error never shows its output.
+- A variable without a value, a `command` or a `default` is an error at start. So is a name in `secret.vars` that is not declared.
 - fabrk refuses to start when group or others can read `secret.vars`.
 - A `sensitive` variable is masked in all output, and is refused inside any command, because command lines are visible to other programs.
 - A run gets fabrk's own environment, without any `FABRK_VAR_*`, plus the variables of its own identity.
@@ -233,7 +227,7 @@ fabrk watches the project directory. When a `*.hcl` file or `secret.vars` is sav
 - **A run that is already going** keeps its command, environment, `timeout` and `stop`. `done_when` and `close_after` come from the new configuration.
 - **A removed rule** starts nothing new. Its run goes on until the command exits or its `timeout` is over. An interactive session of a removed rule has to be closed by hand.
 - **State belongs to the name of a rule.** A renamed rule is a new rule: it handles again every item whose `when` is true. A changed `key` expression has the same effect. `fabrk dry` shows this before you save it in the real directory, if you try it in a copy that includes `.fabrk/`.
-- Other files, such as `prs.jq`, are read by the source command itself, so a change counts from the next poll.
+- Other files, such as a script, are read by the source command itself, so a change counts from the next poll.
 
 ## 4. How a run works
 
@@ -387,6 +381,7 @@ source prs   4 items   polled 20s ago   next in 1m40s
 - **Large items.** An item over 128 KB does not fit in an environment variable. It is stuck with that reason; the source should print fewer fields.
 - **Damaged state.** If `state.json` cannot be read, fabrk refuses to start. Starting with an empty state would repeat finished work. After the file is deleted, fabrk reads from the run folders what is done, without the old failures.
 - **`gh` without a scope.** fabrk refuses to start when a source command calls `gh` and its text names no `org:`, `repo:` or `user:` (or the same as a flag or path: `--repo`, `-R`, `--owner`, `repos/`, `orgs/` **[detail]**). Without a scope, a search covers all of GitHub. fabrk cannot see inside scripts or query files.
+- **The `github` driver** has the same rule for its `query`.
 - **Text in the terminal.** Item values in `ps` and the log are shown on one line, cut after 200 characters, and without control characters, so they cannot change the terminal. Sensitive values are masked there too.
 - **Who can edit the configuration.** Changes are used at once, so anyone, or any agent, that can write to the project directory decides which commands run with your tokens. Keep it outside every `workdir`.
 - **Text reaches the agent.** Anyone who can comment on an item can talk to the agent that reads it. In public repos the source or `when` should filter by author.
@@ -422,14 +417,14 @@ internal/app/                  # wiring: creates the services and connects them
 internal/core/                 # all interfaces and errors
 internal/core/model/           # the data
 internal/services/             # the implementations, one package each
-  config/hcl/  config/watch/  source/command/  runner/process/  state/file/
+  config/hcl/  config/watch/  source/command/  source/github/  runner/process/  state/file/
   engine/  loop/
 pkg/                           # reusable parts: file lock, hiding secrets
 testing/                       # fakes, and tests of the whole program
 examples/
 ```
 
-Dependencies point inward only: `cmd`, `app`, `services`, `core`. A service knows `core`, never another service. Something new, such as a webhook source or a daemon, is a new package behind an existing interface.
+Dependencies point inward only: `cmd`, `app`, `services`, `core`. A service knows `core`, never another service. Something new, such as a webhook source or a daemon, is a new package behind an existing interface. A new driver is a package under `services/source/` and one line in `internal/app/source.go`.
 
 The engine has no side effects: config, items, state and time in, actions out. The loop around it does the work, so a daemon can reuse it. The loop knows nothing about the terminal: it saves a report, and everything that shows something reads it.
 

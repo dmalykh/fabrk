@@ -1,13 +1,16 @@
 package hcl
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclparse"
@@ -18,16 +21,19 @@ import (
 	"github.com/dmalykh/fabrk/internal/core/model"
 )
 
-const secretFile = "secret.vars"
+const (
+	secretFile      = "secret.vars"
+	variableTimeout = 10 * time.Second
+)
 
-var variableSchema = &hcl.BodySchema{Attributes: []hcl.AttributeSchema{{Name: "default"}, {Name: "sensitive"}, {Name: "description"}}}
+var variableSchema = &hcl.BodySchema{Attributes: []hcl.AttributeSchema{{Name: "default"}, {Name: "command"}, {Name: "sensitive"}, {Name: "description"}}}
 
 type variable struct {
 	value     cty.Value
 	sensitive bool
 }
 
-func (p *project) decodeVariables(blocks hcl.Blocks) map[string]variable {
+func (p *project) decodeVariables(ctx context.Context, blocks hcl.Blocks) map[string]variable {
 	values := p.readSecretFile()
 	variables := map[string]variable{}
 	for _, block := range blocks {
@@ -43,6 +49,8 @@ func (p *project) decodeVariables(blocks hcl.Blocks) map[string]variable {
 			current.value = cty.StringVal(fromFile)
 		case inEnviron:
 			current.value = cty.StringVal(fromEnviron)
+		case content.Attributes["command"] != nil:
+			current.value = p.runVariable(ctx, content.Attributes["command"])
 		case content.Attributes["default"] != nil:
 			current.value, _ = p.constant(content.Attributes["default"])
 		default:
@@ -58,6 +66,33 @@ func (p *project) decodeVariables(blocks hcl.Blocks) map[string]variable {
 		p.report(hcl.Diagnostics{{Severity: hcl.DiagError, Summary: secretFile + ": " + name + " is not declared as a variable"}})
 	}
 	return variables
+}
+
+// runVariable returns what the command prints, for example a token from a keyring. The error never has the output, because it may be a secret.
+func (p *project) runVariable(ctx context.Context, attr *hcl.Attribute) cty.Value {
+	value, ok := p.constant(attr)
+	if !ok {
+		return cty.NilVal
+	}
+	ctx, cancel := context.WithTimeout(ctx, variableTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "bash", "-o", "pipefail", "-c", p.text(attr, value))
+	cmd.Dir = p.dir
+	cmd.Env = model.Identity{}.Environ(p.environ)
+	cmd.WaitDelay = time.Second
+	output, err := cmd.Output()
+	text := strings.TrimSpace(string(output))
+	switch {
+	case ctx.Err() != nil:
+		p.fail(attr.Range, "the command took longer than %s", variableTimeout)
+	case err != nil:
+		p.fail(attr.Range, "the command failed: %s", err)
+	case text == "":
+		p.fail(attr.Range, "the command printed nothing")
+	default:
+		return cty.StringVal(text)
+	}
+	return cty.NilVal
 }
 
 // readSecretFile returns the name = "value" lines of secret.vars.

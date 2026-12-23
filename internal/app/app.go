@@ -71,15 +71,16 @@ func New(cfg Config) (*App, error) {
 		Environ:  cfg.Environ,
 	})
 	state := statefile.New(logger, statefile.Config{Dir: filepath.Join(cfg.Dir, dataDir)})
+	drivers := Drivers(logger, cfg.Environ)
 	return &App{
 		cfg:     cfg,
 		out:     out,
 		logger:  logger,
-		loader:  hcl.New(logger, hcl.Config{Environ: cfg.Environ}),
+		loader:  hcl.New(logger, drivers, hcl.Config{Environ: cfg.Environ}),
 		watcher: watch.New(logger, watch.Config{}),
 		runner:  runner,
 		state:   state,
-		loop: loop.New(logger, command.New(logger, command.Config{Environ: cfg.Environ}), runner, state, engine.New(),
+		loop: loop.New(logger, sources{command: command.New(logger, command.Config{Environ: cfg.Environ}), drivers: drivers}, runner, state, engine.New(),
 			loop.Config{Environ: cfg.Environ}),
 	}, nil
 }

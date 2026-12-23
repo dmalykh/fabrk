@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -19,6 +20,7 @@ import (
 	"github.com/zclconf/go-cty/cty"
 	"github.com/zclconf/go-cty/cty/convert"
 	"github.com/zclconf/go-cty/cty/gocty"
+	ctyjson "github.com/zclconf/go-cty/cty/json"
 
 	"github.com/dmalykh/fabrk/internal/core"
 	"github.com/dmalykh/fabrk/internal/core/model"
@@ -50,7 +52,7 @@ var (
 	}
 	identitySchema = &hcl.BodySchema{Attributes: []hcl.AttributeSchema{{Name: "env"}}}
 	sourceSchema   = &hcl.BodySchema{Attributes: []hcl.AttributeSchema{
-		{Name: "id", Required: true}, {Name: "identity", Required: true}, {Name: "every", Required: true}, {Name: "command", Required: true},
+		{Name: "id"}, {Name: "identity", Required: true}, {Name: "every", Required: true}, {Name: "command"}, {Name: "driver"},
 	}}
 	ruleSchema = &hcl.BodySchema{Attributes: []hcl.AttributeSchema{
 		{Name: "source", Required: true}, {Name: "identity", Required: true}, {Name: "workdir", Required: true}, {Name: "run", Required: true},
@@ -66,12 +68,13 @@ type Config struct {
 
 // Loader reads all *.hcl files and secret.vars of a directory.
 type Loader struct {
-	logger *slog.Logger
-	cfg    Config
+	logger  *slog.Logger
+	drivers map[string]core.Driver
+	cfg     Config
 }
 
-func New(logger *slog.Logger, cfg Config) *Loader {
-	return &Loader{logger: logger.With("service", "config"), cfg: cfg}
+func New(logger *slog.Logger, drivers map[string]core.Driver, cfg Config) *Loader {
+	return &Loader{logger: logger.With("service", "config"), drivers: drivers, cfg: cfg}
 }
 
 // Load reports all mistakes at once, each with file and line.
@@ -85,7 +88,7 @@ func (l *Loader) Load(ctx context.Context, dir string) (model.Config, error) {
 	}
 	slices.Sort(paths)
 
-	project := &project{dir: dir, environ: l.cfg.Environ, sources: map[string][]byte{}}
+	project := &project{dir: dir, environ: l.cfg.Environ, drivers: l.drivers, sources: map[string][]byte{}}
 	files := make([]*hcl.File, 0, len(paths))
 	parser := hclparse.NewParser()
 	for _, path := range paths {
@@ -101,7 +104,7 @@ func (l *Loader) Load(ctx context.Context, dir string) (model.Config, error) {
 		return model.Config{}, err
 	}
 
-	cfg := project.decode(hcl.MergeFiles(files), parser.Sources())
+	cfg := project.decode(ctx, hcl.MergeFiles(files), parser.Sources())
 	if err := project.err(); err != nil {
 		return model.Config{}, err
 	}
@@ -113,6 +116,7 @@ func (l *Loader) Load(ctx context.Context, dir string) (model.Config, error) {
 type project struct {
 	dir        string
 	environ    []string
+	drivers    map[string]core.Driver
 	sources    map[string][]byte // file name, text
 	diags      hcl.Diagnostics
 	variables  map[string]variable
@@ -147,7 +151,7 @@ func describe(diag *hcl.Diagnostic) string {
 	return fmt.Sprintf("%s:%d: %s", diag.Subject.Filename, diag.Subject.Start.Line, text)
 }
 
-func (p *project) decode(body hcl.Body, sources map[string][]byte) model.Config {
+func (p *project) decode(ctx context.Context, body hcl.Body, sources map[string][]byte) model.Config {
 	p.sources = sources
 	content, diags := body.Content(rootSchema)
 	p.report(diags)
@@ -166,7 +170,7 @@ func (p *project) decode(body hcl.Body, sources map[string][]byte) model.Config 
 		blocks[block.Type] = append(blocks[block.Type], block)
 	}
 
-	p.variables = p.decodeVariables(blocks["variable"])
+	p.variables = p.decodeVariables(ctx, blocks["variable"])
 	p.identities = map[string]model.Identity{}
 	for _, block := range blocks["identity"] {
 		p.identities[block.Labels[0]] = p.decodeIdentity(block)
@@ -217,15 +221,29 @@ func (p *project) decodeIdentity(block *hcl.Block) model.Identity {
 }
 
 func (p *project) decodeSource(block *hcl.Block) model.Source {
-	content, diags := block.Body.Content(sourceSchema)
+	content, rest, diags := block.Body.PartialContent(sourceSchema)
 	p.report(diags)
 	attrs := content.Attributes
+	others, diags := rest.JustAttributes()
+	p.report(diags)
 	source := model.Source{
 		Name:     block.Labels[0],
 		Dir:      p.dir,
 		Identity: p.identity(attrs["identity"]),
 		ID:       p.template(attrs["id"], usage{item: true}),
 		Every:    p.duration(attrs["every"], 0, time.Nanosecond),
+	}
+	if attrs["driver"] != nil {
+		p.decodeDriver(block, &source, attrs, others)
+		return source
+	}
+	for _, name := range slices.Sorted(maps.Keys(others)) {
+		p.fail(others[name].NameRange, "a source with a command has no attribute %q", name)
+	}
+	for _, name := range []string{"id", "command"} {
+		if attrs[name] == nil {
+			p.fail(block.DefRange, "the attribute %q is missing", name)
+		}
 	}
 	if attr := attrs["command"]; attr != nil {
 		p.refuseSecrets(attr)
@@ -237,6 +255,41 @@ func (p *project) decodeSource(block *hcl.Block) model.Source {
 		}
 	}
 	return source
+}
+
+// decodeDriver gives all attributes that fabrk does not know to the driver.
+func (p *project) decodeDriver(block *hcl.Block, source *model.Source, attrs, others hcl.Attributes) {
+	if attrs["command"] != nil {
+		p.fail(attrs["command"].NameRange, "a source has a command or a driver, not both")
+	}
+	value, ok := p.constant(attrs["driver"])
+	if !ok {
+		return
+	}
+	source.Driver = p.text(attrs["driver"], value)
+	driver, known := p.drivers[source.Driver]
+	if !known {
+		p.fail(attrs["driver"].Range, "the driver %q does not exist, there is: %s", source.Driver, strings.Join(slices.Sorted(maps.Keys(p.drivers)), ", "))
+		return
+	}
+	settings := map[string]cty.Value{}
+	for name, attr := range others {
+		p.refuseSecrets(attr)
+		setting, ok := p.constant(attr)
+		if !ok {
+			return
+		}
+		settings[name] = setting
+	}
+	object := cty.ObjectVal(settings)
+	text, err := ctyjson.Marshal(object, object.Type())
+	if err == nil {
+		source.Settings = text
+		err = driver.Check(text)
+	}
+	if err != nil {
+		p.fail(block.DefRange, "source %s: %s", source.Name, err)
+	}
 }
 
 func (p *project) decodeRule(block *hcl.Block, names map[string]bool) model.Rule {
