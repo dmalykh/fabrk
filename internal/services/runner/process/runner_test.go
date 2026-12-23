@@ -1,0 +1,379 @@
+package process
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/dmalykh/fabrk/internal/core"
+	"github.com/dmalykh/fabrk/internal/core/model"
+)
+
+// TestMain lets the test binary be the fabrk binary for `wrap`, and a parent that gets killed.
+func TestMain(m *testing.M) {
+	if len(os.Args) == 3 && os.Args[1] == "wrap" {
+		os.Exit(Wrap(os.Args[2]))
+	}
+	if len(os.Args) == 4 && os.Args[1] == "start-and-hang" {
+		runner := newRunner(os.Args[2])
+		if err := runner.Start(context.Background(), newRun(os.Args[2], "item", os.Args[3]), model.Identity{}); err != nil {
+			panic(err)
+		}
+		fmt.Println("started")
+		time.Sleep(time.Minute)
+	}
+	os.Exit(m.Run())
+}
+
+// noRaceDelay: with -race every process waits a second at its end, and the wrapper would hold its lock that long.
+const noRaceDelay = "GORACE=atexit_sleep_ms=0"
+
+func newRunner(dir string) *Runner { return newRunnerIn(dir, "project") }
+
+func newRunnerIn(dir, project string) *Runner {
+	return New(slog.New(slog.DiscardHandler), Config{
+		RunsDir:   filepath.Join(dir, project, ".fabrk", "runs"),
+		LocksDir:  filepath.Join(dir, "locks"),
+		Exe:       os.Args[0],
+		Environ:   []string{"PATH=/usr/bin:/bin", "FABRK_VAR_x=hidden", noRaceDelay},
+		StopGrace: 200 * time.Millisecond,
+	})
+}
+
+func newRun(dir, itemID, command string) model.Run {
+	return model.Run{
+		ID: model.NewRunID(), Rule: "review", ItemID: itemID, Command: command, Workdir: dir,
+		Started: time.Now(), Item: json.RawMessage(`{"title":"it's"}`),
+	}
+}
+
+func start(t *testing.T, runner *Runner, run model.Run) {
+	t.Helper()
+	require.NoError(t, runner.Start(t.Context(), run, model.Identity{Env: map[string]string{"GH_TOKEN": "s3cret"}}))
+	t.Cleanup(func() { _ = runner.Stop(context.Background(), run, model.Identity{}) })
+}
+
+func status(t *testing.T, runner *Runner, run model.Run) model.RunStatus {
+	t.Helper()
+	got, err := runner.Status(t.Context(), run)
+	require.NoError(t, err)
+	return got
+}
+
+func waitEnd(t *testing.T, runner *Runner, run model.Run) model.RunStatus {
+	t.Helper()
+	require.Eventually(t, func() bool { return status(t, runner, run).State != model.RunRunning }, 10*time.Second, 10*time.Millisecond)
+	return status(t, runner, run)
+}
+
+func read(t *testing.T, runner *Runner, run model.Run, name string) string {
+	t.Helper()
+	text, err := os.ReadFile(filepath.Join(runner.cfg.RunsDir, run.ID, name))
+	require.NoError(t, err)
+	return string(text)
+}
+
+// pid waits for the process group of the command.
+func pid(t *testing.T, runner *Runner, run model.Run) int {
+	t.Helper()
+	var number int
+	require.Eventually(t, func() bool {
+		text, err := os.ReadFile(filepath.Join(runner.cfg.RunsDir, run.ID, pidFile))
+		if err != nil {
+			return false
+		}
+		first, _, _ := strings.Cut(string(text), "\n")
+		number, err = strconv.Atoi(first)
+		return err == nil
+	}, 10*time.Second, 10*time.Millisecond)
+	return number
+}
+
+func alive(group int) bool { return syscall.Kill(-group, 0) == nil }
+
+func TestStartAndExit(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	runner := newRunner(dir)
+	run := newRun(dir, "a", "echo out; echo err >&2; exit 7")
+	start(t, runner, run)
+
+	got := waitEnd(t, runner, run)
+
+	assert.Equal(t, model.RunExited, got.State)
+	assert.Equal(t, 7, got.Code)
+	assert.WithinDuration(t, time.Now(), got.Ended, 10*time.Second)
+	assert.Equal(t, "out\n", read(t, runner, run, "stdout"))
+	assert.Equal(t, "err\n", read(t, runner, run, "stderr"))
+	runs, err := runner.List(t.Context())
+	require.NoError(t, err)
+	require.Len(t, runs, 1)
+	assert.Equal(t, run.ID, runs[0].ID)
+	assert.JSONEq(t, string(run.Item), string(runs[0].Item))
+}
+
+func TestEnvironment(t *testing.T) {
+	t.Parallel()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	runner := newRunner(dir)
+	run := newRun(dir, "a", `echo "$FABRK_ITEM|$FABRK_RUN_ID|$FABRK_RULE|$GH_TOKEN|$FABRK_VAR_x|$PWD"; echo result > "$FABRK_OUTPUT"`)
+	start(t, runner, run)
+	waitEnd(t, runner, run)
+	assert.Equal(t, `{"title":"it's"}|`+run.ID+"|review|s3cret||"+dir+"\n", read(t, runner, run, "stdout"))
+	assert.Equal(t, "result\n", read(t, runner, run, "output"))
+}
+
+func TestLock(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	first, second := newRunnerIn(dir, "one"), newRunnerIn(dir, "two")
+	run := newRun(dir, "a", "sleep 60")
+	start(t, first, run)
+
+	err := second.Start(t.Context(), newRun(dir, "a", "true"), model.Identity{})
+	require.ErrorIs(t, err, core.ErrLocked)
+	for _, want := range []string{filepath.Join(dir, "one"), "review", run.ID} {
+		assert.ErrorContains(t, err, want)
+	}
+	runs, err := second.List(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, runs)
+
+	start(t, second, newRun(dir, "b", "true"))
+
+	require.NoError(t, first.Stop(t.Context(), run, model.Identity{}))
+	again := newRun(dir, "a", "true")
+	start(t, second, again)
+	assert.NotEqual(t, model.RunRunning, status(t, first, run).State, "the lock belongs to another run now")
+}
+
+func TestSurvivesParent(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	parent := exec.Command(os.Args[0], "start-and-hang", dir, "sleep 0.5; exit 4")
+	stdout, err := parent.StdoutPipe()
+	require.NoError(t, err)
+	require.NoError(t, parent.Start())
+	_, err = stdout.Read(make([]byte, 7))
+	require.NoError(t, err)
+	require.NoError(t, parent.Process.Kill())
+	_ = parent.Wait()
+
+	runner := newRunner(dir)
+	runs, err := runner.List(t.Context())
+	require.NoError(t, err)
+	require.Len(t, runs, 1)
+	assert.Equal(t, model.RunRunning, status(t, runner, runs[0]).State)
+	got := waitEnd(t, runner, runs[0])
+	assert.Equal(t, model.RunExited, got.State)
+	assert.Equal(t, 4, got.Code)
+}
+
+func TestWrapperKilled(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	runner := newRunner(dir)
+	run := newRun(dir, "a", "sleep 60")
+	start(t, runner, run)
+	group := pid(t, runner, run)
+	wrapper, err := exec.Command("pgrep", "-f", "wrap .*"+run.ID).Output()
+	require.NoError(t, err)
+	number, err := strconv.Atoi(strings.TrimSpace(string(wrapper)))
+	require.NoError(t, err)
+	require.NoError(t, syscall.Kill(number, syscall.SIGKILL))
+
+	assert.Equal(t, model.RunLost, waitEnd(t, runner, run).State)
+	assert.Eventually(t, func() bool { return !alive(group) }, 5*time.Second, 10*time.Millisecond)
+}
+
+func TestNeverLostOnNormalEnd(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	runner := newRunner(dir)
+	var group sync.WaitGroup
+	for worker := range 5 {
+		group.Go(func() {
+			for range 20 {
+				run := newRun(dir, strconv.Itoa(worker), "true")
+				if !assert.NoError(t, runner.Start(t.Context(), run, model.Identity{})) {
+					return
+				}
+				for {
+					got, err := runner.Status(t.Context(), run)
+					if !assert.NoError(t, err) || !assert.NotEqual(t, model.RunLost, got.State) {
+						return
+					}
+					if got.State == model.RunExited {
+						break
+					}
+				}
+			}
+		})
+	}
+	group.Wait()
+}
+
+func TestBackgroundChild(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	runner := newRunner(dir)
+	run := newRun(dir, "a", "sleep 5 & exit 0")
+	start(t, runner, run)
+	assert.Equal(t, model.RunExited, waitEnd(t, runner, run).State)
+	next := newRun(dir, "a", "true")
+	start(t, runner, next)
+	waitEnd(t, runner, next)
+}
+
+func TestStop(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	runner := newRunner(dir)
+	run := newRun(dir, "a", "trap '' TERM; sleep 60; sleep 60")
+	start(t, runner, run)
+	group := pid(t, runner, run)
+	require.NoError(t, runner.Stop(t.Context(), run, model.Identity{}))
+	assert.False(t, alive(group))
+	assert.Equal(t, model.RunExited, waitEnd(t, runner, run).State)
+}
+
+func TestStopRightAfterStart(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	runner := newRunner(dir)
+	run := newRun(dir, "a", "sleep 60")
+	start(t, runner, run)
+	require.NoError(t, runner.Stop(t.Context(), run, model.Identity{}))
+	assert.NotEqual(t, model.RunRunning, status(t, runner, run).State)
+}
+
+func TestStopCommand(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	runner := newRunner(dir)
+	run := newRun(dir, "a", "while ! test -e stopped; do sleep 0.05; done; exit 9")
+	run.Stop = `echo "$GH_TOKEN $FABRK_RUN_ID" > stopped`
+	start(t, runner, run)
+	pid(t, runner, run)
+	require.NoError(t, runner.Stop(t.Context(), run, model.Identity{Env: map[string]string{"GH_TOKEN": "w"}}))
+	text, err := os.ReadFile(filepath.Join(dir, "stopped"))
+	require.NoError(t, err)
+	assert.Equal(t, "w "+run.ID+"\n", string(text))
+}
+
+func TestStopCommandFails(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	runner := newRunner(dir)
+	run := newRun(dir, "a", "sleep 60")
+	run.Stop = "echo broken >&2; exit 1"
+	start(t, runner, run)
+	assert.ErrorContains(t, runner.Stop(t.Context(), run, model.Identity{}), "broken")
+	assert.NotEqual(t, model.RunRunning, status(t, runner, run).State, "the process is stopped anyway")
+}
+
+func TestItemTooLarge(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	runner := newRunner(dir)
+	run := newRun(dir, "a", "true")
+	run.Item = json.RawMessage(`{"body":"` + strings.Repeat("x", 200_000) + `"}`)
+	require.ErrorIs(t, runner.Start(t.Context(), run, model.Identity{}), core.ErrItemTooLarge)
+	runs, err := runner.List(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, runs)
+
+	run.Item = json.RawMessage(`{"body":"` + strings.Repeat("x", 120_000) + `"}`)
+	start(t, runner, run)
+	assert.Equal(t, 0, waitEnd(t, runner, run).Code)
+}
+
+func TestMissingWorkdir(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	runner := newRunner(dir)
+	run := newRun(filepath.Join(dir, "nope"), "a", "true")
+	assert.ErrorContains(t, runner.Start(t.Context(), run, model.Identity{}), filepath.Join(dir, "nope"))
+	run.Workdir = dir
+	start(t, runner, run)
+}
+
+func TestOutput(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	runner := newRunner(dir)
+	written, printed := newRun(dir, "a", `echo log; echo result > "$FABRK_OUTPUT"`), newRun(dir, "b", "echo printed")
+	for _, run := range []model.Run{written, printed} {
+		start(t, runner, run)
+		waitEnd(t, runner, run)
+	}
+	got, err := runner.Output(t.Context(), written.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "result\n", string(got))
+	got, err = runner.Output(t.Context(), printed.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "printed\n", string(got))
+	for _, id := range []string{model.NewRunID(), "../" + printed.ID, ""} {
+		_, err = runner.Output(t.Context(), id)
+		assert.ErrorIs(t, err, core.ErrRunNotFound, id)
+	}
+}
+
+func TestNoSecretsOnDisk(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	runner := newRunner(dir)
+	run := newRun(dir, "a", "true")
+	start(t, runner, run)
+	waitEnd(t, runner, run)
+	require.NoError(t, filepath.WalkDir(runner.cfg.RunsDir, func(path string, entry fs.DirEntry, err error) error {
+		require.NoError(t, err)
+		info, err := entry.Info()
+		require.NoError(t, err)
+		if entry.IsDir() {
+			assert.Equal(t, fs.FileMode(0o700), info.Mode().Perm(), path)
+			return nil
+		}
+		assert.Equal(t, fs.FileMode(0o600), info.Mode().Perm(), path)
+		text, err := os.ReadFile(path)
+		require.NoError(t, err)
+		assert.NotContains(t, string(text), "s3cret", path)
+		return nil
+	}))
+}
+
+func TestPrune(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	runner := newRunner(dir)
+	old, running := newRun(dir, "a", "true"), newRun(dir, "b", "sleep 60")
+	start(t, runner, old)
+	start(t, runner, running)
+	waitEnd(t, runner, old)
+
+	ids, err := runner.Prune(t.Context(), time.Now().Add(-time.Hour))
+	require.NoError(t, err)
+	assert.Empty(t, ids)
+	ids, err = runner.Prune(t.Context(), time.Now().Add(time.Hour))
+	require.NoError(t, err)
+	assert.Equal(t, []string{old.ID}, ids)
+	runs, err := runner.List(t.Context())
+	require.NoError(t, err)
+	require.Len(t, runs, 1)
+	assert.Equal(t, running.ID, runs[0].ID)
+}

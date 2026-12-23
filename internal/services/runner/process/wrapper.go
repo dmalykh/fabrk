@@ -1,0 +1,89 @@
+package process
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"syscall"
+
+	"github.com/dmalykh/fabrk/internal/core/model"
+)
+
+const (
+	lockDescriptor   = 3 // the first of exec.Cmd.ExtraFiles
+	codeNotStarted   = 127
+	codeSignalOffset = 128
+)
+
+// Wrap is the body of the hidden command `fabrk wrap <run-dir>`. It runs the command of the run and writes its exit code.
+// The lock is released when this process ends.
+func Wrap(runDir string) int {
+	syscall.CloseOnExec(lockDescriptor) // a background child of the command must not keep the lock
+	if err := wrap(runDir); err != nil {
+		fmt.Fprintln(os.Stderr, "fabrk wrap:", err)
+		return 1
+	}
+	return 0
+}
+
+func wrap(runDir string) error {
+	text, err := os.ReadFile(filepath.Join(runDir, runFile))
+	if err != nil {
+		return err
+	}
+	var run model.Run
+	if err := json.Unmarshal(text, &run); err != nil {
+		return err
+	}
+	stdout, err := create(runDir, stdoutFile)
+	if err != nil {
+		return err
+	}
+	defer stdout.Close()
+	stderr, err := create(runDir, stderrFile)
+	if err != nil {
+		return err
+	}
+	defer stderr.Close()
+
+	cmd := exec.Command("bash", "-c", run.Command)
+	cmd.Dir = run.Workdir
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		fmt.Fprintln(stderr, "fabrk:", err)
+		return writeFile(runDir, exitFile, fmt.Sprintln(codeNotStarted))
+	}
+	pidErr := writeFile(runDir, pidFile, fmt.Sprintf("%d\n%s\n", cmd.Process.Pid, processStart(cmd.Process.Pid)))
+	return errors.Join(pidErr, writeFile(runDir, exitFile, fmt.Sprintln(exitCode(cmd.Wait()))))
+}
+
+func exitCode(err error) int {
+	if err == nil {
+		return 0
+	}
+	exit, ok := errors.AsType[*exec.ExitError](err)
+	if !ok {
+		return codeNotStarted
+	}
+	if status, ok := exit.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+		return codeSignalOffset + int(status.Signal())
+	}
+	return exit.ExitCode()
+}
+
+func create(dir, name string) (*os.File, error) {
+	return os.OpenFile(filepath.Join(dir, name), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+}
+
+// writeFile replaces the file at once, so nobody reads a half written one.
+func writeFile(dir, name, text string) error {
+	temp := filepath.Join(dir, "."+name)
+	if err := os.WriteFile(temp, []byte(text), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(temp, filepath.Join(dir, name))
+}
