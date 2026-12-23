@@ -1,11 +1,12 @@
 class Fabrk < Formula
   desc "Poll sources, check conditions and run commands, configured in HCL"
   homepage "https://github.com/dmalykh/fabrk"
-  url "git@github.com:dmalykh/fabrk.git",
+  url "https://github.com/dmalykh/fabrk.git",
       using:    :git,
       tag:      "v0.1.0",
       revision: "56575abe3efa0f987dec913dc616a07268e75eb1"
-  head "git@github.com:dmalykh/fabrk.git", using: :git, branch: "main"
+  license "MIT"
+  head "https://github.com/dmalykh/fabrk.git", using: :git, branch: "main"
 
   depends_on "go" => :build
 

@@ -431,7 +431,7 @@ The engine has no side effects: config, items, state and time in, actions out. T
 
 Go 1.27. Files are watched with fsnotify. Commands and flags use Go's own `flag` package.
 
-The repo is private until step 1 works. It then becomes public under the MIT licence.
+The repo is public under the MIT licence.
 
 ## 12. Step 1 is finished when
 

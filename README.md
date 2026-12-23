@@ -8,22 +8,22 @@ source (a command that prints JSON) -> when (condition) -> run (a command)
 
 ## Install
 
-fabrk runs on macOS and Linux and needs `bash`. While this repository is private, you need access to it with an SSH key.
+fabrk runs on macOS and Linux and needs `bash`.
 
 With Homebrew:
 
 ```bash
-brew tap dmalykh/fabrk git@github.com:dmalykh/fabrk.git
+brew tap dmalykh/fabrk https://github.com/dmalykh/fabrk
 brew trust --formula dmalykh/fabrk/fabrk
 brew install dmalykh/fabrk/fabrk
 ```
 
 Homebrew asks for `brew trust` because the formula is not from its own list.
 
-Or with Go 1.27, in a clone of this repository:
+Or with Go 1.27:
 
 ```bash
-go install ./cmd/fabrk
+go install github.com/dmalykh/fabrk/cmd/fabrk@latest
 ```
 
 For a new version: push a tag, then change `tag` and `revision` in `Formula/fabrk.rb`.
@@ -99,3 +99,7 @@ Put them into `secret.vars` next to your HCL files (`name = "value"`, mode 0600)
 - A source with `gh` must name an `org:`, `repo:` or `user:`, or it would search all of GitHub.
 
 All details are in the [spec](docs/spec.md).
+
+## Licence
+
+[MIT](LICENSE)
