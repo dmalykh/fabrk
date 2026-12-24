@@ -219,9 +219,12 @@ func (s *Screen) itemsBody() body {
 	cells := lo.Map(rows, func(row Row, _ int) []string {
 		return []string{row.Name, row.Title, row.Stage, row.StateText(), row.Why}
 	})
-	columns := []column{{"ITEM", 10, 32, 0}, {"TITLE", 8, 50, 1}, {"STAGE", 10, 44, 2}, {"STATE", 7, 14, 0}, {"WHY", 12, 200, 3}}
+	columns := []column{{"ITEM", 10, 32, 0}, {"TITLE", 8, 50, 2}, {"STAGE", 10, 44, 3}, {"STATE", 7, 14, 0}, {"WHY", 24, 200, 1}}
 	sizes := widths(columns, cells, s.width)
 	empty := "no items"
+	if !s.view.Running && lo.EveryBy(s.view.Projects, func(project app.ProjectView) bool { return project.Report.Time.IsZero() }) {
+		empty = "fabrk did not work here yet, s starts it"
+	}
 	if s.filter != (Filter{Waiting: s.filter.Waiting}) {
 		empty = "no items fit, esc clears the filters"
 	}
@@ -283,7 +286,7 @@ func (s *Screen) eventsBody() body {
 	cells := lo.Map(events, func(event projectEvent, _ int) []string {
 		return []string{event.Time.Local().Format("2 Jan 15:04:05"), event.project, string(event.Type), event.Label(), event.Rule, event.Reason}
 	})
-	columns := []column{{"TIME", 8, 15, 3}, {"PROJECT", 6, 20, 1}, {"EVENT", 6, 6, 0}, {"ITEM", 10, 32, 0}, {"RULE", 6, 24, 2}, {"REASON", 10, 200, 4}}
+	columns := []column{{"TIME", 8, 15, 3}, {"PROJECT", 6, 20, 2}, {"EVENT", 6, 6, 0}, {"ITEM", 10, 32, 0}, {"RULE", 6, 24, 4}, {"REASON", 24, 200, 1}}
 	sizes := widths(columns, cells, s.width)
 	return body{
 		head:  headOf(columns, sizes),

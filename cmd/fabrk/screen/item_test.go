@@ -23,7 +23,7 @@ func busyItem(interactive bool) app.Overview {
 		project("other", model.Report{Verdicts: []model.Verdict{verdict("fix", "a#1", model.VerdictStart, "")}}),
 		project("p", model.Report{
 			Titles:   map[string]string{"b#7": "Fix it"},
-			Verdicts: []model.Verdict{verdict("review", "b#7", model.VerdictWaits, "x and y", "x is false", "y is false"), verdict("fix", "b#7", model.VerdictRunning, "run run3")},
+			Verdicts: []model.Verdict{verdict("review", "b#7", model.VerdictWaits, "x and y", "x is false", "y is false"), verdict("fix", "b#7", model.VerdictRunning, "run run3"), verdict("work", "b#7", model.VerdictRunning, "fix is running")},
 			Active:   []model.Run{{ID: "run3", Rule: "fix", Identity: "writer", ItemID: "b#7", ItemName: "b#7", Started: t0.Add(-2 * time.Minute), Interactive: interactive}},
 		},
 			history(90, model.EventSeen, "", "", ""),
@@ -41,6 +41,7 @@ func TestItemView(t *testing.T) {
 	text := p.sees()
 	assert.Contains(t, text, "b#7  Fix it")
 	assert.Regexp(t, `(?s)review +as reviewer +waiting\n +x is false\n +y is false\n +fix +as writer +running`, text)
+	assert.Regexp(t, `work +as writer +waiting\n +fix is running`, text)
 	assert.Regexp(t, `(?s)17:58 +fix +as writer +running 2m +run3.*17:00 +fix +as me +exit 1 after 30m +run2.*16:40 +review +as me +exit 0 after 10m +run1`, text)
 	assert.Regexp(t, `(?s)HISTORY.*17:58:00 +start +fix.*16:30:00 +seen`, text)
 	assert.Contains(t, p.marked(), "run3", "the newest run can be opened at once")

@@ -71,31 +71,42 @@ Add the directory once. After that all commands work from anywhere, for all adde
 
 ```bash
 fabrk add ~/fabrk/my-flow
-fabrk check   # is the configuration correct?
-fabrk dry     # what would start now? Starts nothing
-fabrk run     # work until Ctrl+C
-fabrk ps      # in another terminal: what happens with every item, and why
+fabrk validate   # is the configuration correct?
+fabrk plan       # what would start now? Starts nothing
+fabrk start      # work in the background, until fabrk stop
+fabrk            # the screen: every item, what happens with it, and why
 ```
 
-`fabrk run` notices `fabrk add` and `fabrk remove` while it works. A project with a mistake does not stop the others. To use a directory without adding it, name it: `fabrk check .`
+The service notices `fabrk add` and `fabrk remove` while it works. A project with a mistake does not stop the others. To use a directory without adding it, name it: `fabrk validate .`
+
+`fabrk start` keeps the environment of the terminal it was started in. Under launchd, systemd or Docker use `fabrk start --foreground`, so that they can start it again.
 
 ## Sources
 
 - **`driver = "github"`** gives issues or PRs with the fields a flow needs: `blocked_by`, `pr`, `ci`, `needs_review`, `approved`, `unanswered` and more. [All fields](docs/github.md).
 - **`command = "..."`** runs anything that prints JSON: one array, or one object per line. Its fields are the fields of `item`, and `id` says which of them identifies an item. See [simple](examples/simple).
 
-## What is going on
+## The screen
 
 ```
-demo   running since 10:34   config loaded 10:34   1 of 3 runs
+fabrk  running since 18:09   project: all   identity: all
+1 running   2 queued   0 stuck   114 waiting
 
-source issues   3 items   polled 1s ago   next in 4m
-  p#1   implement   running 2s   run 6cv536kly43u as me
-  p#2   implement   waits        length(item.blocked_by) == 0   [item.blocked_by = ["p#1"]]
-  p#3   implement   waits        contains(item.labels, "ready")   [item.labels = ["idea"]]
+ITEM         TITLE                 STAGE                       STATE       WHY
+backend#315  Add the health check  review ✓ → fix              running 4m  as writer
+design#135   Design of the queue   review ✓ → fix ✓ → review   queued      settles until 18:34:57
+ui#85        Show the clock        work                        queued      no free slot, limit: 3 in total
+
+enter open  w waiting  p project  i identity  / filter  : lists  r retry  s service  ? help  q quit
 ```
 
-`fabrk run` prints only what happens:
+- **Queued** items start by themselves. **Waiting** items have a condition that is still false: `w` shows them, with the first false condition and how many more there are.
+- **`enter`** opens an item: all rules with all reasons, its runs and its history. `enter` on a run shows its output while it is written.
+- **`p`**, **`i`** and **`/`** filter by project, identity and text. **`:dirs`** and **`:events`** are two more lists.
+- **`r`** tries a stuck item again. **`s`** starts or stops the service. `?` shows all keys.
+- Closing the screen stops nothing, and stopping the service does not touch commands that run.
+
+The log of the service is in `~/.fabrk/service.log`:
 
 ```
 18:32:57  demo  + new     backend#315
@@ -104,7 +115,7 @@ source issues   3 items   polled 1s ago   next in 4m
 18:39:05  demo  ✓ end     backend#315           review    4m7s
 ```
 
-**Queued** items start by themselves. **Waiting** items have a condition that is still false. `fabrk ps` names the parts of `when` that are false, with the current values. The history is in `.fabrk/events.jsonl`, and `fabrk output <run-id>` prints the result of a run.
+For scripts, `.fabrk/report.json` in the project has the current picture, `.fabrk/events.jsonl` the history, and `.fabrk/runs/<run-id>/` the output of a run.
 
 ## `id`, `key` and `done_when`
 

@@ -169,8 +169,12 @@ func (s *Screen) addRules(project app.ProjectView, add func(line string)) {
 	if len(verdicts) == 0 {
 		add(faint.Render("  the item is not in a source now"))
 	}
+	active, runs := lo.Find(project.Report.Active, func(run model.Run) bool { return run.ItemID == s.item.id })
 	for _, verdict := range verdicts {
 		state := stateOf(verdict)
+		if state == Running && runs && active.Rule != verdict.Rule {
+			state = Waiting // for the rule that runs
+		}
 		add("  " + bold.Render(verdict.Rule) + "  as " + identities[verdict.Rule] + "  " + colorOf(state).Render(state.String()))
 		reasons := verdict.Missing
 		if len(reasons) == 0 {

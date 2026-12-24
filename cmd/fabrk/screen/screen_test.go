@@ -252,9 +252,27 @@ func TestColumnsStayAligned(t *testing.T) {
 	assert.Len(t, lo.Uniq(columns), 1)
 }
 
+func TestLongReasonLeavesRoomForTheTitle(t *testing.T) {
+	const title = "Show the clock in the header"
+	long := "contains(item.labels, \"ready\")   [item.labels = " + strings.Repeat("x", 200) + "]"
+	view := overview(project("a-long-project-name", model.Report{
+		Titles: map[string]string{"ui#1": title}, Verdicts: []model.Verdict{verdict("review", "ui#1", model.VerdictStuck, long)},
+	}, model.Event{Type: model.EventStuck, Item: "ui#1", Rule: "review", Reason: long, Time: t0}))
+	p := open(t, view)
+	assert.Contains(t, p.sees(), title)
+	assert.Contains(t, p.sees(), "contains(item.labels")
+	p.press(":").write("events").press("enter")
+	assert.Contains(t, p.sees(), "24 Dec 18:00:00")
+	assert.Contains(t, p.sees(), "a-long-project-name")
+}
+
 func TestEmpty(t *testing.T) {
 	assert.Contains(t, open(t, app.Overview{}).sees(), "no directories added yet, add one with: fabrk add <dir>")
 	assert.Contains(t, open(t, app.Overview{Err: errors.New("dirs.json: broken")}).sees(), "dirs.json: broken")
+	never := app.Overview{Projects: []app.ProjectView{{Dir: "/p", Name: "p"}}}
+	assert.Contains(t, open(t, never).sees(), "fabrk did not work here yet, s starts it")
+	never.Running = true
+	assert.Contains(t, open(t, never).sees(), "no items")
 	quiet := open(t, overview(project("p", model.Report{Verdicts: []model.Verdict{verdict("fix", "a", model.VerdictWaits, "x", "x")}})))
 	assert.Contains(t, quiet.sees(), "w shows 1 waiting or done")
 }

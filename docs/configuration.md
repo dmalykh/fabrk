@@ -84,7 +84,7 @@ A project is a directory. fabrk reads all `*.hcl` files directly in it as one co
 | `secret.vars` | Values of variables, optional. Mode 0600, not in git |
 | `.fabrk/` | State, history and output of the runs. fabrk makes it. Not in git |
 
-A saved change is used at once. A file with a mistake changes nothing until it is repaired. `fabrk check` shows all mistakes with file and line.
+A saved change is used at once. A file with a mistake changes nothing until it is repaired. `fabrk validate` shows all mistakes with file and line.
 
 Times are texts like `"90s"`, `"5m"` or `"1h30m"`.
 
@@ -111,7 +111,7 @@ A value to use as `var.<name>`.
 | Field | Default | Meaning |
 |---|---|---|
 | `default` | none | The value when nothing else gives one |
-| `command` | none | A command that prints the value. It runs each time the configuration is read, for at most 10 seconds, also for `fabrk check` |
+| `command` | none | A command that prints the value. It runs each time the configuration is read, for at most 10 seconds, also for `fabrk validate` |
 | `sensitive` | `false` | The value is hidden in all output and refused in commands, because other programs can see command lines |
 | `description` | none | A note for people |
 
@@ -233,7 +233,7 @@ What to do with an item. When several rules want the same item, the first one in
 when = contains(item.labels, "ready") && length(item.blocked_by) == 0
 ```
 
-`fabrk ps` shows which part between `&&` is false, with the current values. So join separate conditions with `&&`.
+The screen (`fabrk`, then `enter` on the item) shows which parts between `&&` are false, with the current values. So join separate conditions with `&&`.
 
 When `when` turns false, fabrk forgets what it did for the item. Taking a label away and adding it again after the next poll starts the work again.
 
@@ -287,7 +287,7 @@ retries  = 1
 max_runs = 6
 ```
 
-In both cases the item is then stuck: `fabrk ps` shows it, `on_stuck` runs once, and nothing starts.
+In both cases the item is then stuck: the screen shows it, `on_stuck` runs once, and nothing starts until `r` in the screen or a new `key`.
 
 ### `max_parallel`
 
@@ -344,7 +344,7 @@ Operators are those of HCL: `==`, `!=`, `<`, `>`, `<=`, `>=`, `&&`, `||`, `!`, a
 | `try` | `try({ a = "x" }.b, "none")` | `"none"`, because the first one is an error |
 | `can` | `can(regex("^fix", "feat: x"))` | `false`, because `regex` is an error |
 
-A field that an item does not have is an error, and `fabrk ps` shows it. Use `try(item.milestone, "")` for a field that is sometimes missing.
+A field that an item does not have is an error, and the screen shows it. Use `try(item.milestone, "")` for a field that is sometimes missing.
 
 **Values in commands.** An item value in `run`, `stop`, `workdir` or `on_stuck` may contain only letters, digits and `. _ : / # @ -`, and may not start with `#` or `-`. So the title of an issue can never become a command. Read such texts from `FABRK_ITEM`.
 
@@ -355,7 +355,7 @@ A field that an item does not have is an error, and `fabrk ps` shows it. Use `tr
 | `FABRK_ITEM` | The whole item as JSON |
 | `FABRK_RUN_ID` | The same as `run.id` |
 | `FABRK_RULE` | Name of the rule |
-| `FABRK_OUTPUT` | A file for the result. `fabrk output <run-id>` prints it, or stdout when the command did not write it |
+| `FABRK_OUTPUT` | A file for the result. The screen shows it after the run, or stdout and stderr when the command did not write it |
 
 ```hcl
 run = "jq -r .title <<<\"$FABRK_ITEM\" > \"$FABRK_OUTPUT\""

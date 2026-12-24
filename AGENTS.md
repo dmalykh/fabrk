@@ -6,6 +6,7 @@ A small Go command-line program: it polls sources, checks conditions and runs co
 
 ```
 cmd/fabrk/                 # the commands
+cmd/fabrk/screen/          # the screen: rows.go is pure, the rest is Bubble Tea
 internal/app/              # wiring: creates the services and connects them
 internal/core/             # all interfaces and shared errors
 internal/core/model/       # the data
