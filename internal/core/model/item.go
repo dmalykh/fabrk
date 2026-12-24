@@ -3,7 +3,10 @@ package model
 import (
 	"cmp"
 	"encoding/json"
+	"strings"
 	"time"
+
+	"github.com/samber/lo"
 )
 
 // Item is one thing that a source printed.
@@ -18,6 +21,17 @@ type Item struct {
 
 // Label is what people see: the name, or else the id.
 func (i Item) Label() string { return cmp.Or(i.Name, i.ID) }
+
+// Link returns the page of the item: the field url, or else an id that is one.
+func (i Item) Link() string {
+	var fields struct{ URL any }
+	_ = json.Unmarshal(i.Raw, &fields) // an item without fields can still have an id
+	link, _ := fields.URL.(string)
+	found, _ := lo.Find([]string{link, i.ID}, func(text string) bool {
+		return strings.HasPrefix(text, "https://") || strings.HasPrefix(text, "http://")
+	})
+	return found
+}
 
 // Title returns the field title of the item when it is a text.
 func (i Item) Title() string {

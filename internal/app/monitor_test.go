@@ -91,7 +91,7 @@ const hostile = "s3cret \x1b[31mred\x1b[0m s3\x1b[1mcret\x1b]0;title\x07"
 func TestLookHidesSecrets(t *testing.T) {
 	l := newLook(t)
 	app := l.project("p", model.Report{
-		Time: time.Now(), ConfigError: hostile, Titles: map[string]string{"a": hostile}, Types: map[string]string{"a": hostile},
+		Time: time.Now(), ConfigError: hostile, Titles: map[string]string{"a": hostile}, Types: map[string]string{"a": hostile}, Links: map[string]string{"a": hostile},
 		Rules:    []model.RuleReport{{Name: "work", Text: model.RuleText{When: []string{hostile}, DoneWhen: []string{hostile}, Key: hostile, Workdir: hostile, Run: hostile, Stop: hostile}}},
 		Sources:  []model.SourceReport{{Name: "items", Error: hostile, ItemIDs: []string{"a"}}},
 		Verdicts: []model.Verdict{{Rule: "work", ItemID: "a", Name: hostile, Key: hostile, Why: hostile, Missing: []string{hostile}}, {Rule: "work", ItemID: hostile}},
@@ -104,7 +104,7 @@ func TestLookHidesSecrets(t *testing.T) {
 	report := project.Report
 	verdict, run, event := report.Verdicts[0], report.Active[0], project.Events[0]
 	for name, got := range map[string]string{
-		"configuration error": report.ConfigError, "title": report.Titles["a"], "type": report.Types["a"], "when": report.Rules[0].Text.When[0], "done when": report.Rules[0].Text.DoneWhen[0],
+		"configuration error": report.ConfigError, "title": report.Titles["a"], "type": report.Types["a"], "link": report.Links["a"], "when": report.Rules[0].Text.When[0], "done when": report.Rules[0].Text.DoneWhen[0],
 		"rule key": report.Rules[0].Text.Key, "workdir": report.Rules[0].Text.Workdir, "command of a rule": report.Rules[0].Text.Run, "stop": report.Rules[0].Text.Stop, "source error": report.Sources[0].Error,
 		"name": verdict.Name, "key": verdict.Key, "why": verdict.Why, "missing": verdict.Missing[0], "run": run.ItemName, "command": run.Command,
 		"event name": event.Name, "event key": event.Key, "event reason": event.Reason, "id as a name": report.Verdicts[1].Name,

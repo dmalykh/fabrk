@@ -186,10 +186,19 @@ func (w *watched) readEvents(ctx context.Context) error {
 
 func (w *watched) cleanReport(report *model.Report) {
 	report.Titles, report.Types = lo.Assign(report.Titles), lo.Assign(report.Types)
+	report.Links = lo.Assign(report.Links)
+	for _, verdict := range report.Verdicts {
+		if link := (model.Item{ID: verdict.ItemID}).Link(); link != "" && report.Links[verdict.ItemID] == "" {
+			report.Links[verdict.ItemID] = link // an older service did not write it
+		}
+	}
 	for index := range report.Active {
 		run := &report.Active[index]
 		if _, known := report.Titles[run.ItemID]; !known {
 			report.Titles[run.ItemID] = model.Item{Raw: run.Item}.Title() // the item can have left its source
+		}
+		if _, known := report.Links[run.ItemID]; !known {
+			report.Links[run.ItemID] = model.Item{ID: run.ItemID, Raw: run.Item}.Link()
 		}
 		if _, known := report.Types[run.ItemID]; !known {
 			report.Types[run.ItemID] = run.ItemType
@@ -200,6 +209,9 @@ func (w *watched) cleanReport(report *model.Report) {
 	}
 	for id, title := range report.Titles {
 		report.Titles[id] = w.line(title)
+	}
+	for id, link := range report.Links {
+		report.Links[id] = w.line(link)
 	}
 	for id, kind := range report.Types {
 		report.Types[id] = w.line(kind)

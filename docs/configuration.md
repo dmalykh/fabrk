@@ -178,6 +178,8 @@ Where items come from. Several rules can use one source, and it is polled once f
 | `attention` | no | A condition: the item waits for a person. Then the screen shows it as "needs you", in its own color and near the top. For example `contains(item.labels, "needs-owner")`. It never starts or stops anything |
 | `name` | no | A short name for people, for example `"${item.repo}#${item.number}"`. It is only shown, never used to decide. Without it: the name that the driver gives, or else the `id` |
 
+When an item has a field `url`, or its `id` is a link, `o` on the screen opens that page in the browser.
+
 To see such items, the source must give them. So do not take them out in the query, but in `when` of the rules:
 
 ```hcl

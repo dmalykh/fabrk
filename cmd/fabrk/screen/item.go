@@ -134,6 +134,10 @@ func (s *Screen) itemRows() *rows {
 		}
 	}
 
+	link := project.Report.Links[s.item.id]
+	if link != "" {
+		add("", hintKey.Underline(true).Render(link))
+	}
 	section("RULES")
 	s.addRules(project, func(line string) { add("", line) })
 	section("RUNS")
@@ -167,6 +171,9 @@ func (s *Screen) itemRows() *rows {
 	result.enter = func(index int) tea.Cmd {
 		if run, ok := runAt[index]; ok {
 			return s.openRun(run)
+		}
+		if index == 0 && link != "" {
+			return s.browse(link)
 		}
 		return nil
 	}

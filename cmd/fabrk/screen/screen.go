@@ -25,6 +25,7 @@ type Source interface {
 	Look(ctx context.Context) app.Overview
 	Tail(ctx context.Context, dir, runID string) (string, error)
 	Retry(ctx context.Context, dir, rule, itemID string) error
+	Browse(ctx context.Context, link string) error
 	Start(ctx context.Context) error
 	Stop(ctx context.Context) error
 }
@@ -145,6 +146,10 @@ func (s *Screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.PasteMsg:
 		if s.prompt.Focused() {
 			s.write(tea.PasteMsg{Content: app.Clean(msg.Content)})
+		}
+	case tea.MouseClickMsg:
+		if msg.Button == tea.MouseLeft {
+			return s, s.click(msg.X, msg.Y)
 		}
 	case tea.MouseWheelMsg:
 		s.wheel(msg.Button)

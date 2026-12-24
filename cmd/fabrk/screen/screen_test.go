@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -36,6 +37,11 @@ func (f *fake) Tail(_ context.Context, dir, runID string) (string, error) {
 
 func (f *fake) Retry(_ context.Context, dir, rule, itemID string) error {
 	f.calls = append(f.calls, strings.Join([]string{"retry", dir, rule, itemID}, " "))
+	return f.err
+}
+
+func (f *fake) Browse(_ context.Context, link string) error {
+	f.calls = append(f.calls, "browse "+link)
 	return f.err
 }
 
@@ -446,6 +452,66 @@ func TestNeedsYouHasItsOwnColor(t *testing.T) {
 	view.Projects[0].Report.Verdicts = view.Projects[0].Report.Verdicts[2:]
 	p = open(t, view)
 	assert.Regexp(t, `Items: +1 running  2 need you  0 waiting`, p.sees())
+}
+
+// click presses the mouse on a text.
+func (p *person) click(text string) {
+	p.t.Helper()
+	for y, line := range p.lines() {
+		if before, _, found := strings.Cut(line, text); found {
+			p.send(tea.MouseClickMsg{X: lipgloss.Width(before) + 2, Y: y, Button: tea.MouseLeft})
+			return
+		}
+	}
+	require.Fail(p.t, "not visible", text)
+}
+
+func withLinks() app.Overview {
+	view := busyItem(false)
+	index := slices.IndexFunc(view.Projects, func(project app.ProjectView) bool { return len(project.Report.Active) > 0 })
+	view.Projects = view.Projects[index : index+1]
+	report := &view.Projects[0].Report
+	id := report.Active[0].ItemID
+	report.Links = map[string]string{id: "https://example.com/7"}
+	report.Verdicts[0].Missing = []string{`length(item.blocked_by) == 0   [item.blocked_by = ["https://example.com/9"]]`}
+	return view
+}
+
+func TestLinks(t *testing.T) {
+	p := open(t, withLinks())
+	p.press("o")
+	assert.Equal(t, []string{"browse https://example.com/7"}, p.source.calls)
+	assert.Contains(t, p.sees(), "opened https://example.com/7")
+
+	p.press("enter")
+	assert.Regexp(t, `│ https://example.com/7 +│`, p.sees())
+	p.source.calls = nil
+	p.press("o")
+	p.click("https://example.com/7")
+	p.click("https://example.com/9")
+	assert.Equal(t, []string{"browse https://example.com/7", "browse https://example.com/7", "browse https://example.com/9"}, p.source.calls)
+	p.click("RULES")
+	p.press("g", "enter")
+	assert.Len(t, p.source.calls, 4, "enter on the link opens it, a click elsewhere does nothing")
+
+	p.source.err = errors.New("no browser")
+	p.press("o")
+	assert.Contains(t, p.sees(), "no browser")
+
+	p = open(t, sample())
+	p.press("o")
+	assert.Contains(t, p.sees(), "api#3 has no link")
+	assert.Empty(t, p.source.calls)
+}
+
+func TestCutLinkIsNotOpened(t *testing.T) {
+	view := withLinks()
+	view.Projects[0].Report.Verdicts[0].Missing = []string{"x   [https://example.com/" + strings.Repeat("a", 200) + "]"}
+	p := open(t, view)
+	p.press("enter")
+	p.click("https://example.com/aaa")
+	assert.Empty(t, p.source.calls)
+	assert.Contains(t, p.sees(), "the link does not fit")
 }
 
 func TestMouseWheel(t *testing.T) {

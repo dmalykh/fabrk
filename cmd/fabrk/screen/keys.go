@@ -66,6 +66,7 @@ func newActions() []action {
 		{Binding: bind("d", "Describe", "d"), about: "Open an item", pages: filtered, do: (*Screen).enter},
 		{Binding: bind("d", "Describe", "d"), about: "In the rules: all settings of a rule", pages: []page{pageRules}, menu: true, do: (*Screen).describeRule},
 		{Binding: bind("l", "Output", "l"), about: "Output of the newest run", pages: []page{pageItems, pageItem}, menu: true, do: (*Screen).openNewest},
+		{Binding: bind("o", "Browser", "o"), about: "Open the page of an item; a click opens any link", pages: []page{pageItems, pageItem, pageOutput}, menu: true, do: (*Screen).openLink},
 		{Binding: bind("r", "Retry", "r"), about: "Try a stuck item again", pages: []page{pageItems, pageItem, pageOutput}, menu: true, do: (*Screen).pressRetry},
 		{Binding: bind("w", "Waiting", "w"), about: "Also show what waits or is done", pages: filtered, menu: true, do: plain(func(s *Screen) { s.filter.Waiting = !s.filter.Waiting })},
 		{Binding: bind("s", "Autoscroll", "s"), about: "In the output: follow it, or stay", pages: []page{pageOutput}, menu: true, do: plain(func(s *Screen) { s.output.stay = !s.output.stay })},
