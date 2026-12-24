@@ -111,9 +111,10 @@ func (s *Screen) itemRows() *rows {
 	project := s.project(s.item.dir)
 	runs := runsOf(project, s.item.id)
 	const wide = 1 << 16
+	head := strings.TrimSpace(lo.CoalesceOrEmpty(project.Report.Titles[s.item.id], "(no title)") + "   " + project.Report.Links[s.item.id])
 	result := &rows{
 		title:   "Item(" + s.itemName(project) + ")",
-		columns: []column{{lo.CoalesceOrEmpty(project.Report.Titles[s.item.id], "(no title)"), 1, wide, 0, 0}},
+		columns: []column{{head, 1, wide, 0, 0}}, // always visible
 	}
 	runAt := map[int]run{}
 	add := func(key, line string) {
@@ -134,10 +135,6 @@ func (s *Screen) itemRows() *rows {
 		}
 	}
 
-	link := project.Report.Links[s.item.id]
-	if link != "" {
-		add("", hintKey.Underline(true).Render(link))
-	}
 	section("RULES")
 	s.addRules(project, func(line string) { add("", line) })
 	section("RUNS")
@@ -171,9 +168,6 @@ func (s *Screen) itemRows() *rows {
 	result.enter = func(index int) tea.Cmd {
 		if run, ok := runAt[index]; ok {
 			return s.openRun(run)
-		}
-		if index == 0 && link != "" {
-			return s.browse(link)
 		}
 		return nil
 	}

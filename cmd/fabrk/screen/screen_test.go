@@ -484,15 +484,16 @@ func TestLinks(t *testing.T) {
 	assert.Contains(t, p.sees(), "opened https://example.com/7")
 
 	p.press("enter")
-	assert.Regexp(t, `│ https://example.com/7 +│`, p.sees())
+	assert.Regexp(t, `│ Fix it   https://example.com/7 +│`, p.sees())
 	p.source.calls = nil
 	p.press("o")
 	p.click("https://example.com/7")
 	p.click("https://example.com/9")
 	assert.Equal(t, []string{"browse https://example.com/7", "browse https://example.com/7", "browse https://example.com/9"}, p.source.calls)
 	p.click("RULES")
-	p.press("g", "enter")
-	assert.Len(t, p.source.calls, 4, "enter on the link opens it, a click elsewhere does nothing")
+	assert.Len(t, p.source.calls, 3, "a click elsewhere does nothing")
+	p.send(tea.WindowSizeMsg{Width: 120, Height: 16})
+	assert.Contains(t, p.sees(), "https://example.com/7", "also when the page is scrolled")
 
 	p.source.err = errors.New("no browser")
 	p.press("o")
