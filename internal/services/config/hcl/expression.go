@@ -1,8 +1,10 @@
 package hcl
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"path/filepath"
 	"regexp"
@@ -23,6 +25,7 @@ import (
 
 	"github.com/dmalykh/fabrk/internal/core"
 	"github.com/dmalykh/fabrk/internal/core/model"
+	"github.com/dmalykh/fabrk/pkg/mask"
 )
 
 const maxValueLength = 200
@@ -58,7 +61,27 @@ type usage struct {
 type condition struct {
 	expr      hcl.Expression
 	variables map[string]cty.Value
-	source    []byte // the file it is written in
+	source    []byte       // the file it is written in
+	hidden    *mask.Writer // the secrets
+}
+
+// hiding finds the secrets also inside of JSON.
+func hiding(secrets []string) *mask.Writer {
+	hidden := mask.NewWriter(io.Discard)
+	hidden.Add(secrets)
+	hidden.Add(lo.FilterMap(secrets, func(secret string, _ int) (string, bool) {
+		encoded, err := json.Marshal(secret)
+		return strings.TrimSuffix(strings.TrimPrefix(readable(encoded), `"`), `"`), err == nil
+	}))
+	return hidden
+}
+
+// shown is a value for people. A secret is hidden before the value is cut, because nobody finds a part of it later.
+func (c *condition) shown(value string) string { return cut(printable(c.hidden.Hide(value))) }
+
+// readable is JSON without the escapes that only matter in HTML.
+func readable(encoded []byte) string {
+	return strings.NewReplacer(`\u003c`, "<", `\u003e`, ">", `\u0026`, "&").Replace(string(encoded))
 }
 
 func (c *condition) Match(item model.Item) (bool, error) {
@@ -78,9 +101,9 @@ func (c *condition) Explain(item model.Item) []model.Part {
 		text := oneLine(expr.Range(), c.source)
 		ok, err := isTrue(expr, variables)
 		if err != nil {
-			return model.Part{Text: text + "   [" + printable(err.Error()) + "]"}
+			return model.Part{Text: text + "   [" + printable(c.hidden.Hide(err.Error())) + "]"}
 		}
-		if values := itemValues(expr, variables, c.source); len(values) > 0 {
+		if values := c.itemValues(expr, variables); len(values) > 0 {
 			text += "   [" + strings.Join(values, ", ") + "]"
 		}
 		return model.Part{OK: ok, Text: text}
@@ -113,7 +136,7 @@ func splitAnd(expr hcl.Expression) []hcl.Expression {
 }
 
 // itemValues returns the values of item that the expression uses, each one once. Values of var may be secret.
-func itemValues(expr hcl.Expression, variables map[string]cty.Value, source []byte) []string {
+func (c *condition) itemValues(expr hcl.Expression, variables map[string]cty.Value) []string {
 	var values []string
 	for _, traversal := range expr.Variables() {
 		if traversal.RootName() != "item" {
@@ -127,8 +150,7 @@ func itemValues(expr hcl.Expression, variables map[string]cty.Value, source []by
 		if err != nil {
 			continue
 		}
-		text := strings.NewReplacer(`\u003c`, "<", `\u003e`, ">", `\u0026`, "&").Replace(string(encoded))
-		values = append(values, oneLine(traversal.SourceRange(), source)+" = "+cut(printable(text)))
+		values = append(values, oneLine(traversal.SourceRange(), c.source)+" = "+c.shown(readable(encoded)))
 	}
 	return lo.Uniq(values)
 }
@@ -266,7 +288,7 @@ func (p *project) condition(attr *hcl.Attribute) model.Condition {
 	if attr == nil || !p.check(attr, usage{item: true}, cty.Bool) {
 		return nil
 	}
-	return &condition{expr: attr.Expr, variables: p.variableValues(), source: p.sources[attr.Range.Filename]}
+	return &condition{expr: attr.Expr, variables: p.variableValues(), source: p.sources[attr.Range.Filename], hidden: hiding(p.secrets())}
 }
 
 func (p *project) template(attr *hcl.Attribute, use usage) model.Template {

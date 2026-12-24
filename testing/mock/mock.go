@@ -130,6 +130,8 @@ func (r *Runner) List(context.Context) ([]model.Run, error) {
 	return slices.Clone(r.runs), nil
 }
 
+func (r *Runner) Alive(context.Context, model.Run) (bool, error) { return false, nil }
+
 func (r *Runner) Tail(context.Context, string, int64) ([]model.Output, error) {
 	return nil, core.ErrRunNotFound
 }

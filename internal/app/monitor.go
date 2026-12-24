@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/samber/lo"
 
@@ -16,8 +17,9 @@ import (
 )
 
 const (
-	maxEvents = 10_000    // per project
-	tailLimit = 64 * 1024 // bytes of each output of a run
+	maxEvents = 10_000           // per project
+	tailLimit = 64 * 1024        // bytes of each output of a run
+	loadPause = 10 * time.Second // before a configuration with a problem is read again
 )
 
 // Overview is everything that fabrk knows about the added directories. Its texts are safe to show.
@@ -33,7 +35,10 @@ type ProjectView struct {
 	Name   string
 	Status // the last picture of the loop
 	Events []model.Event
-	Err    error // it cannot be read
+	// Ended has the runs of the report that ended after the service did.
+	Ended   map[string]bool
+	Problem string // why the service cannot work on it, or could not
+	Err     error  // its files cannot be read
 }
 
 // Monitor reads the files of all added directories. It needs no running service.
@@ -50,6 +55,10 @@ type watched struct {
 	app     *App
 	hidden  *mask.Writer
 	version string // of the configuration that the secrets are from
+	known   bool   // all secrets were read at least once
+	problem error  // of the last try
+	tried   string // the version of the last try
+	retry   time.Time
 	events  []model.Event
 	offset  int64 // of the history
 }
@@ -72,6 +81,10 @@ func (m *Monitor) Look(ctx context.Context) Overview {
 		return Overview{Running: running, Err: err}
 	}
 	view := Overview{Running: running, Projects: make([]ProjectView, len(dirs))}
+	problems := map[string]string{}
+	if running {
+		problems = loadProblems(m.cfg.Home)
+	}
 	var group sync.WaitGroup
 	for index, dir := range dirs {
 		project, err := m.project(dir)
@@ -79,7 +92,7 @@ func (m *Monitor) Look(ctx context.Context) Overview {
 			view.Projects[index] = ProjectView{Dir: dir, Name: nameOf(dir), Err: err}
 			continue
 		}
-		group.Go(func() { view.Projects[index] = project.look(ctx) }) // reading secrets can take seconds
+		group.Go(func() { view.Projects[index] = project.look(ctx, problems[dir]) }) // reading secrets can take seconds
 	}
 	group.Wait()
 	m.projects = lo.PickByKeys(m.projects, dirs)
@@ -100,7 +113,7 @@ func (m *Monitor) project(dir string) (*watched, error) {
 	return m.projects[dir], nil
 }
 
-func (w *watched) look(ctx context.Context) ProjectView {
+func (w *watched) look(ctx context.Context, problem string) ProjectView {
 	view := ProjectView{Dir: w.app.Dir(), Name: w.app.Name()}
 	status, err := w.app.Status(ctx)
 	w.learnSecrets(ctx, status.Report)
@@ -111,22 +124,44 @@ func (w *watched) look(ctx context.Context) ProjectView {
 		view.Err = fmt.Errorf("%s", w.line(err.Error()))
 		return view
 	}
+	view.Ended = w.ended(ctx, status)
 	w.cleanReport(&status.Report)
 	view.Status, view.Events = status, w.events
+	if problem == "" && !status.Running && w.problem != nil {
+		problem = w.problem.Error()
+	}
+	view.Problem = w.line(problem)
 	return view
+}
+
+// ended looks at the runs themselves when no service does it.
+func (w *watched) ended(ctx context.Context, status Status) map[string]bool {
+	ended := map[string]bool{}
+	if status.Running {
+		return ended
+	}
+	for _, run := range status.Report.Active {
+		if alive, err := w.app.runner.Alive(ctx, run); err == nil && !alive {
+			ended[run.ID] = true
+		}
+	}
+	return ended
 }
 
 // learnSecrets reads the configuration only when it changed, because a variable can run a command.
 func (w *watched) learnSecrets(ctx context.Context, report model.Report) {
 	version := "config " + report.ConfigLoaded.String() + report.ConfigError
-	if w.version == version {
+	if w.version == version || w.tried == version && time.Now().Before(w.retry) {
 		return
 	}
-	project, _ := w.app.loader.Load(ctx, w.app.Dir()) // with a mistake it still has the secrets that could be read
+	project, err := w.app.loader.Load(ctx, w.app.Dir())
 	if ctx.Err() != nil {
 		return
 	}
-	w.version = version
+	w.problem, w.tried, w.retry = err, version, time.Now().Add(loadPause)
+	if err == nil {
+		w.version, w.known = version, true
+	}
 	w.hidden.Add(project.Secrets)
 	w.events, w.offset = nil, 0 // the older ones may have a new secret
 }
@@ -184,8 +219,11 @@ func (w *watched) line(text string) string { return w.hidden.Hide(Clean(w.hidden
 func (m *Monitor) Tail(ctx context.Context, dir, runID string) (string, error) {
 	m.mu.Lock()
 	project, err := m.project(dir)
-	if err == nil && project.version == "" {
+	if err == nil && project.tried == "" {
 		project.learnSecrets(ctx, model.Report{})
+	}
+	if err == nil && !project.known {
+		err = fmt.Errorf("the output stays hidden, because fabrk cannot find out which texts are secret: %w", project.problem)
 	}
 	m.mu.Unlock()
 	if err != nil {
@@ -208,7 +246,7 @@ func (m *Monitor) Tail(ctx context.Context, dir, runID string) (string, error) {
 		if text.Len() > 0 {
 			fmt.Fprintf(&text, "\n--- %s ---\n", output.Name)
 		}
-		text.WriteString(project.hidden.Hide(CleanLines(shown)))
+		text.WriteString(project.hidden.HideEnd(project.hidden.Hide(CleanLines(shown))))
 	}
 	return text.String(), nil
 }

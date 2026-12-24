@@ -99,6 +99,10 @@ func (s *Screen) window(body body) []string {
 		top := s.output.start(height)
 		return body.lines[top:min(len(body.lines), top+height)]
 	}
+	if s.page == pageHelp {
+		top := max(0, min(s.helpTop, len(body.lines)-height)) // the terminal can be higher now
+		return body.lines[top:]
+	}
 	list, isList := s.lists[s.page]
 	if !isList {
 		return body.lines
@@ -186,9 +190,18 @@ func (s *Screen) lastLine() string {
 		pageEvents: "enter item  w reasons  p project  i identity  / filter  : lists  ? help  q quit",
 		pageItem:   "enter output of a run  r retry  esc back  ? help  q quit",
 		pageOutput: "↑ ↓ scroll  G follow  esc back  q quit",
-		pageHelp:   "esc back  q quit",
+		pageHelp:   "↑ ↓ scroll  esc back  q quit",
 	}
-	return faint.Render(hints[s.page])
+	return faint.Render(hintsFor(hints[s.page], s.width))
+}
+
+// hintsFor leaves out what does not fit, but never the last two: they lead to all others and out.
+func hintsFor(text string, width int) string {
+	hints := strings.Split(text, "  ")
+	for len(hints) > 2 && lipgloss.Width(strings.Join(hints, "  ")) > width {
+		hints = slices.Delete(hints, len(hints)-3, len(hints)-2)
+	}
+	return strings.Join(hints, "  ")
 }
 
 func (s *Screen) body() body {
@@ -282,6 +295,13 @@ func (s *Screen) dirsBody() body {
 }
 
 func (s *Screen) eventsBody() body {
+	if s.changes == nil || s.changes.filter != s.filter || s.changes.width != s.width {
+		s.changes = &eventsPage{filter: s.filter, width: s.width, body: s.newEventsBody()}
+	}
+	return s.changes.body
+}
+
+func (s *Screen) newEventsBody() body {
 	events := s.events()
 	cells := lo.Map(events, func(event projectEvent, _ int) []string {
 		return []string{event.Time.Local().Format("2 Jan 15:04:05"), event.project, string(event.Type), event.Label(), event.Rule, event.Reason}

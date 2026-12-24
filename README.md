@@ -79,7 +79,12 @@ fabrk            # the screen: every item, what happens with it, and why
 
 The service notices `fabrk add` and `fabrk remove` while it works. A project with a mistake does not stop the others. To use a directory without adding it, name it: `fabrk validate .`
 
-`fabrk start` keeps the environment of the terminal it was started in. Under launchd, systemd or Docker use `fabrk start --foreground`, so that they can start it again.
+`fabrk start` keeps the environment of the terminal it was started in. Under launchd, systemd or Docker use `fabrk start --foreground`, so that they can start it again. Two of them end the running commands together with the service:
+
+- **systemd:** set `KillMode=process` in the unit, then the commands go on.
+- **Docker:** when the container stops, everything in it stops. The commands that ran count as failed and are tried again.
+
+After an upgrade run `fabrk stop` and `fabrk start`, because the service goes on with the old version until then.
 
 ## Sources
 
@@ -105,6 +110,7 @@ enter open  w waiting  p project  i identity  / filter  : lists  r retry  s serv
 - **`p`**, **`i`** and **`/`** filter by project, identity and text. **`:dirs`** and **`:events`** are two more lists.
 - **`r`** tries a stuck item again. **`s`** starts or stops the service. `?` shows all keys.
 - Closing the screen stops nothing, and stopping the service does not touch commands that run.
+- Secrets are shown as `***`. While the configuration has a mistake and fabrk cannot find out what is secret, the output of runs stays hidden.
 
 The log of the service is in `~/.fabrk/service.log`:
 

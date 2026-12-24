@@ -108,3 +108,55 @@ func TestStartShowsWhyItFailed(t *testing.T) {
 	assert.Contains(t, output, "is a directory")
 	assert.NotContains(t, output, "an old line")
 }
+
+func TestStartWithoutPs(t *testing.T) {
+	w := newWorld(t)
+	tools := filepath.Join(w.root, "tools")
+	require.NoError(t, os.Mkdir(tools, 0o700))
+	require.NoError(t, os.Symlink("/bin/bash", filepath.Join(tools, "bash")))
+	cmd := w.command(fabrk, "start")
+	cmd.Env[0] = "PATH=" + tools
+	output, err := cmd.CombinedOutput()
+	text, _ := os.ReadFile(filepath.Join(w.root, ".fabrk", "service.lock"))
+	first, _, _ := strings.Cut(string(text), "\n")
+	pid, convertErr := strconv.Atoi(first)
+	require.NoError(t, convertErr)
+	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGTERM) })
+	require.NoError(t, err, string(output))
+}
+
+func TestTwoStartsAtOnce(t *testing.T) {
+	w := newWorld(t)
+	t.Cleanup(func() { _ = w.command(fabrk, "stop").Run() })
+	answers := make(chan string, 4)
+	for range cap(answers) {
+		go func() {
+			output, _ := w.command(fabrk, "start").CombinedOutput()
+			answers <- string(output)
+		}()
+	}
+	started := 0
+	for range cap(answers) {
+		if answer := <-answers; strings.Contains(answer, "started") {
+			started++
+		} else {
+			assert.Equal(t, "fabrk is already running here\n", answer)
+		}
+	}
+	assert.Equal(t, 1, started)
+}
+
+func TestProblemOfAProjectIsSaved(t *testing.T) {
+	w := newWorld(t)
+	good := rule("work", "writer", claude("run"))
+	w.project("p", good+"\nwen = 1", `[]`)
+	w.fabrk("add", "p")
+	w.background()
+	problems := func() string {
+		text, _ := os.ReadFile(filepath.Join(w.root, ".fabrk", "problems.json"))
+		return string(text)
+	}
+	w.eventually(func() bool { return strings.Contains(problems(), "wen") })
+	w.project("p", good, `[]`)
+	w.eventually(func() bool { return !strings.Contains(problems(), "wen") })
+}

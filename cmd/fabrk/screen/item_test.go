@@ -111,7 +111,7 @@ func TestRetryKey(t *testing.T) {
 	assert.Empty(t, p.source.calls)
 	p.press("down", "r")
 	assert.Equal(t, []string{"retry /alpha review api#2"}, p.source.calls)
-	assert.Contains(t, p.sees(), "api#2 will be tried again")
+	assert.Contains(t, p.sees(), "api#2 will be tried again: review")
 	p.press("enter", "r")
 	assert.Len(t, p.source.calls, 2, "also on the page of the item")
 	p.source.err = errors.New("no\x1b[2J disk")
@@ -121,7 +121,7 @@ func TestRetryKey(t *testing.T) {
 	p.source.err = nil
 	p.look()
 	p.press("r")
-	assert.Contains(t, p.sees(), "will be tried again when fabrk runs")
+	assert.Contains(t, p.sees(), "will be tried again: review, when fabrk runs")
 }
 
 func TestServiceKey(t *testing.T) {
@@ -149,4 +149,22 @@ func TestServiceKey(t *testing.T) {
 	assert.NotNil(t, cmd)
 	_, again := p.screen.Update(keyOf("s"))
 	assert.Nil(t, again, "it starts already")
+}
+
+func TestRetryNamesEveryStuckRule(t *testing.T) {
+	view := busyItem(false)
+	view.Projects[1].Report.Verdicts = []model.Verdict{
+		verdict("review", "b#7", model.VerdictStuck, "x"), verdict("fix", "b#7", model.VerdictRunning, "run run3"), verdict("work", "b#7", model.VerdictStuck, "x"),
+	}
+	p := open(t, view)
+	p.press("r")
+	assert.Equal(t, []string{"retry /p review b#7", "retry /p work b#7"}, p.source.calls)
+	assert.Contains(t, p.sees(), "b#7 will be tried again: review, work")
+}
+
+func TestHeadOfAnItemWithoutHistory(t *testing.T) {
+	report := model.Report{Active: []model.Run{{ID: "r1", Rule: "fix", ItemID: "s3cret", ItemName: "***", Started: t0}}}
+	p := open(t, overview(project("p", report)))
+	p.press("enter")
+	assert.NotContains(t, p.sees(), "s3cret")
 }

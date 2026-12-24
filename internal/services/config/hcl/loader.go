@@ -77,7 +77,7 @@ func New(logger *slog.Logger, drivers map[string]core.Driver, cfg Config) *Loade
 	return &Loader{logger: logger.With("service", "config"), drivers: drivers, cfg: cfg}
 }
 
-// Load reports all mistakes at once, each with file and line.
+// Load reports all mistakes at once, each with file and line. With a mistake the result has only the secrets that could be read.
 func (l *Loader) Load(ctx context.Context, dir string) (model.Config, error) {
 	paths, err := filepath.Glob(filepath.Join(dir, "*.hcl"))
 	if err != nil {
@@ -94,19 +94,24 @@ func (l *Loader) Load(ctx context.Context, dir string) (model.Config, error) {
 	for _, path := range paths {
 		text, err := os.ReadFile(path)
 		if err != nil {
-			return model.Config{}, fmt.Errorf("read the configuration: %w", err)
+			project.report(hcl.Diagnostics{{Severity: hcl.DiagError, Summary: "read the configuration: " + err.Error()}})
+			continue
 		}
 		file, diags := parser.ParseHCL(text, filepath.Base(path))
 		project.report(diags)
 		files = append(files, file)
 	}
+	body := hcl.MergeFiles(files)
 	if err := project.err(); err != nil {
-		return model.Config{}, err
+		project.broken = true
+		_, blocks, _ := project.blocks(body)
+		project.variables = project.decodeVariables(ctx, blocks["variable"])
+		return model.Config{Secrets: project.possibleSecrets()}, err
 	}
 
-	cfg := project.decode(ctx, hcl.MergeFiles(files), parser.Sources())
+	cfg := project.decode(ctx, body, parser.Sources())
 	if err := project.err(); err != nil {
-		return model.Config{}, err
+		return model.Config{Secrets: project.possibleSecrets()}, err
 	}
 	l.logger.DebugContext(ctx, "configuration loaded", "dir", dir, "sources", len(cfg.Sources), "rules", len(cfg.Rules))
 	return cfg, nil
@@ -121,6 +126,8 @@ type project struct {
 	diags      hcl.Diagnostics
 	variables  map[string]variable
 	identities map[string]model.Identity
+	private    map[string]string // all of secret.vars
+	broken     bool              // the syntax is wrong, so parts of the configuration can be missing
 }
 
 func (p *project) report(diags hcl.Diagnostics) { p.diags = append(p.diags, diags...) }
@@ -151,13 +158,12 @@ func describe(diag *hcl.Diagnostic) string {
 	return fmt.Sprintf("%s:%d: %s", diag.Subject.Filename, diag.Subject.Start.Line, text)
 }
 
-func (p *project) decode(ctx context.Context, body hcl.Body, sources map[string][]byte) model.Config {
-	p.sources = sources
+// blocks returns the blocks by type, and the names of all as type.name.
+func (p *project) blocks(body hcl.Body) (content *hcl.BodyContent, blocks map[string]hcl.Blocks, names map[string]bool) {
 	content, diags := body.Content(rootSchema)
 	p.report(diags)
 
-	blocks := map[string]hcl.Blocks{}
-	names := map[string]bool{}
+	blocks, names = map[string]hcl.Blocks{}, map[string]bool{}
 	for _, block := range content.Blocks {
 		name := block.Labels[0]
 		if !namePattern.MatchString(name) {
@@ -169,7 +175,12 @@ func (p *project) decode(ctx context.Context, body hcl.Body, sources map[string]
 		names[block.Type+"."+name] = true
 		blocks[block.Type] = append(blocks[block.Type], block)
 	}
+	return content, blocks, names
+}
 
+func (p *project) decode(ctx context.Context, body hcl.Body, sources map[string][]byte) model.Config {
+	p.sources = sources
+	content, blocks, names := p.blocks(body)
 	p.variables = p.decodeVariables(ctx, blocks["variable"])
 	p.identities = map[string]model.Identity{}
 	for _, block := range blocks["identity"] {

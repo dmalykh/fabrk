@@ -115,6 +115,10 @@ func projectRows(project app.ProjectView, now time.Time) []Row {
 	running := map[string]bool{}
 	for _, run := range report.Active {
 		running[run.ItemID] = true
+		if project.Ended[run.ID] {
+			add(Row{ItemID: run.ItemID, Name: run.Label(), Rule: run.Rule, Identity: run.Identity, RunID: run.ID, Why: "its command ended, the next start counts it", State: Queued})
+			continue
+		}
 		why := "as " + run.Identity
 		if !project.Running {
 			why += ", last seen " + clock(report.Time, now)
@@ -224,7 +228,7 @@ func Projects(view app.Overview, now time.Time) []ProjectRow {
 		}
 		_, counts := Rows(app.Overview{Projects: []app.ProjectView{project}}, Filter{}, now)
 		row.Queued, row.Stuck = counts[Queued], counts[Stuck]
-		row.Runs = fmt.Sprintf("%d/%d", lo.CountBy(report.Active, func(run model.Run) bool { return !run.Interactive }), report.MaxParallel)
+		row.Runs = fmt.Sprintf("%d/%d", lo.CountBy(report.Active, func(run model.Run) bool { return !run.Interactive && !project.Ended[run.ID] }), report.MaxParallel)
 		row.Items = len(lo.Uniq(lo.FlatMap(report.Sources, func(source model.SourceReport, _ int) []string { return source.ItemIDs })))
 		if project.Running && len(report.Sources) > 0 {
 			next := slices.MinFunc(report.Sources, func(a, b model.SourceReport) int { return a.Next.Compare(b.Next) }).Next
@@ -243,10 +247,12 @@ func projectState(project app.ProjectView, now time.Time) (text string, problem 
 	switch {
 	case project.Err != nil:
 		return project.Err.Error(), true
+	case project.Running && report.ConfigError != "":
+		return "configuration error: " + report.ConfigError, true
+	case project.Problem != "":
+		return project.Problem, true
 	case report.Time.IsZero():
 		return "has not run yet", false
-	case report.ConfigError != "":
-		return "configuration error: " + report.ConfigError, true
 	case !project.Running:
 		return "not running, last seen " + clock(report.Time, now), false
 	case now.Sub(report.Time) > silence:

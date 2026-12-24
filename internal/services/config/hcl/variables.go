@@ -24,6 +24,7 @@ import (
 const (
 	secretFile      = "secret.vars"
 	variableTimeout = 10 * time.Second
+	minGuess        = 4 // letters of a text that is only maybe a secret; hiding shorter ones would make everything unreadable
 )
 
 var variableSchema = &hcl.BodySchema{Attributes: []hcl.AttributeSchema{{Name: "default"}, {Name: "command"}, {Name: "sensitive"}, {Name: "description"}}}
@@ -31,16 +32,19 @@ var variableSchema = &hcl.BodySchema{Attributes: []hcl.AttributeSchema{{Name: "d
 type variable struct {
 	value     cty.Value
 	sensitive bool
+	unsure    bool // a mistake can hide that it is sensitive
 }
 
 func (p *project) decodeVariables(ctx context.Context, blocks hcl.Blocks) map[string]variable {
 	values := p.readSecretFile()
+	p.private = maps.Clone(values)
 	variables := map[string]variable{}
 	for _, block := range blocks {
-		name := block.Labels[0]
+		name, before := block.Labels[0], len(p.diags)
 		content, diags := block.Body.Content(variableSchema)
 		p.report(diags)
 		current := variable{value: cty.NilVal, sensitive: p.flag(content.Attributes["sensitive"])}
+		current.unsure = p.broken || len(p.diags) > before
 
 		fromFile, inFile := values[name]
 		fromEnviron, inEnviron := lookupEnviron(p.environ, model.VariablePrefix+name)
@@ -95,7 +99,7 @@ func (p *project) runVariable(ctx context.Context, attr *hcl.Attribute) cty.Valu
 	return cty.NilVal
 }
 
-// readSecretFile returns the name = "value" lines of secret.vars.
+// readSecretFile returns the name = "value" lines of secret.vars, also when others have a mistake.
 func (p *project) readSecretFile() map[string]string {
 	path := filepath.Join(p.dir, secretFile)
 	problem := func(text string) {
@@ -111,7 +115,6 @@ func (p *project) readSecretFile() map[string]string {
 	}
 	if info.Mode().Perm()&0o077 != 0 {
 		problem("other users can read or change it, set its mode to 0600")
-		return nil
 	}
 	text, err := os.ReadFile(path)
 	if err != nil {
@@ -119,10 +122,7 @@ func (p *project) readSecretFile() map[string]string {
 		return nil
 	}
 	file, diags := hclparse.NewParser().ParseHCL(text, secretFile)
-	p.report(diags)
-	if diags.HasErrors() {
-		return nil
-	}
+	p.report(diags) // the lines without a mistake still have secrets to hide
 	attrs, diags := file.Body.JustAttributes()
 	p.report(diags)
 	values := map[string]string{}
@@ -161,6 +161,31 @@ func (p *project) secrets() []string {
 		}
 	}
 	return secrets
+}
+
+// possibleSecrets is for a configuration with mistakes: also the values that nothing says about if they are secret.
+func (p *project) possibleSecrets() []string {
+	secrets := p.secrets()
+	guess := func(name, value string) {
+		if current, known := p.variables[name]; known && !current.unsure || len(value) < minGuess {
+			return
+		}
+		secrets = append(secrets, value)
+	}
+	for name, value := range p.private {
+		guess(name, value)
+	}
+	for _, entry := range p.environ {
+		if name, value, _ := strings.Cut(entry, "="); strings.HasPrefix(name, model.VariablePrefix) {
+			guess(strings.TrimPrefix(name, model.VariablePrefix), value)
+		}
+	}
+	for name, current := range p.variables {
+		if current.value.Type() == cty.String && current.value.IsKnown() && !current.value.IsNull() {
+			guess(name, current.value.AsString())
+		}
+	}
+	return lo.Uniq(secrets)
 }
 
 // refuseSecrets: command lines are visible to other programs.

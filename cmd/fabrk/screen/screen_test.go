@@ -325,3 +325,27 @@ func TestCommands(t *testing.T) {
 	assert.False(t, quits(p, "q"))
 	assert.True(t, quits(p, "ctrl+c"))
 }
+
+func TestHelpFitsASmallScreen(t *testing.T) {
+	p := open(t, sample())
+	p.send(tea.WindowSizeMsg{Width: 80, Height: 24})
+	assert.Contains(t, p.sees(), "? help  q quit")
+	p.press("?")
+	assert.NotContains(t, p.sees(), "nothing to do")
+	p.press("G")
+	assert.Contains(t, p.sees(), "nothing to do")
+	p.press("enter", "esc").hasItems("api#1", "api#2", "api#3", "ui#9", "ui#48")
+}
+
+func TestEventsAreNewAfterALook(t *testing.T) {
+	view := sample()
+	view.Projects[0].Events = []model.Event{ended("work", "ui#1", "exit 0")}
+	p := open(t, view)
+	p.press(":").write("events").press("enter")
+	assert.Contains(t, p.sees(), "exit 0")
+	p.source.view.Projects[0].Events = append(p.source.view.Projects[0].Events, ended("fix", "ui#1", "exit 5"))
+	p.look()
+	assert.Contains(t, p.sees(), "exit 5")
+	p.press("/").write("exit 5")
+	assert.NotContains(t, p.sees(), "exit 0")
+}

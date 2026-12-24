@@ -2,18 +2,21 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/dmalykh/fabrk/internal/core"
 	"github.com/dmalykh/fabrk/pkg/flock"
+	"github.com/dmalykh/fabrk/pkg/jsonfile"
 	"github.com/dmalykh/fabrk/pkg/procs"
 )
 
@@ -36,6 +39,31 @@ func serviceLock(home string) string { return filepath.Join(home, dataDir, servi
 
 // ServiceRunning says if a service works on the added directories.
 func ServiceRunning(home string) (bool, error) { return flock.Held(serviceLock(home)) }
+
+func problemsFile(home string) string { return filepath.Join(home, dataDir, "problems.json") }
+
+// SaveProblems writes down why the service cannot work on some directories, for the screen.
+func SaveProblems(home string, problems map[string]string) error {
+	return jsonfile.Write(problemsFile(home), problems)
+}
+
+func loadProblems(home string) map[string]string {
+	problems := map[string]string{}
+	if text, err := os.ReadFile(problemsFile(home)); err == nil {
+		_ = json.Unmarshal(text, &problems) // without it the screen still has everything else
+	}
+	return problems
+}
+
+// startedAs says if the service that has the lock is this process.
+func startedAs(home string, pid int) bool {
+	text, err := os.ReadFile(serviceLock(home))
+	if first, _, complete := strings.Cut(string(text), "\n"); err != nil || !complete || first != strconv.Itoa(pid) {
+		return false
+	}
+	running, err := ServiceRunning(home)
+	return err == nil && running
+}
 
 // serviceProcess returns the process that has the lock. A service of an older version did not write it down.
 func serviceProcess(home string) (pid int, known bool) {
@@ -78,11 +106,14 @@ func StartService(ctx context.Context, exe, home string, environ []string) error
 		close(ended)
 	}()
 	for deadline := time.Now().Add(startWait); time.Now().Before(deadline); {
-		if pid, known := serviceProcess(home); known && pid == cmd.Process.Pid {
+		if startedAs(home, cmd.Process.Pid) {
 			return nil
 		}
 		select {
 		case <-ended:
+			if running, err := ServiceRunning(home); err == nil && running {
+				return core.ErrAlreadyRunning // somebody else was faster
+			}
 			return fmt.Errorf("the service did not start: %s", logAfter(log, before))
 		case <-ctx.Done():
 			return ctx.Err()
@@ -121,7 +152,7 @@ func StopService(ctx context.Context, home string) error {
 	}
 	pid, known := serviceProcess(home)
 	if !known {
-		return errors.New("fabrk is running, but it did not write down its process (an older version?); stop it with Ctrl+C where it runs")
+		return errors.New("fabrk is running, but its process cannot be identified (an older version?); stop it with Ctrl+C where it runs")
 	}
 	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil {
 		return fmt.Errorf("stop the service: %w", err)

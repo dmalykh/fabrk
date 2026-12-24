@@ -420,3 +420,24 @@ func TestTail(t *testing.T) {
 		assert.ErrorIs(t, err, core.ErrRunNotFound, id)
 	}
 }
+
+func TestStopErrorHasNoCutWord(t *testing.T) {
+	assert.Equal(t, "short text", lastWords("short text"))
+	got := lastWords("start " + strings.Repeat("s3cret-", 100) + " the end")
+	assert.Equal(t, "the end", got)
+}
+
+func TestAlive(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	runner := newRunner(dir)
+	run := newRun(dir, "a", "sleep 30")
+	start(t, runner, run)
+	alive, err := runner.Alive(t.Context(), run)
+	require.NoError(t, err)
+	assert.True(t, alive)
+	require.NoError(t, runner.Stop(t.Context(), run, model.Identity{}))
+	alive, err = runner.Alive(t.Context(), run)
+	require.NoError(t, err)
+	assert.False(t, alive)
+}

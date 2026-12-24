@@ -124,11 +124,11 @@ func (a *App) Out(out io.Writer) io.Writer {
 // Load reads the configuration.
 func (a *App) Load(ctx context.Context) error {
 	project, err := a.loader.Load(ctx, a.cfg.Dir)
+	a.out.Add(project.Secrets)
 	if err != nil {
 		return err
 	}
 	a.project = project
-	a.out.Add(project.Secrets)
 	return nil
 }
 

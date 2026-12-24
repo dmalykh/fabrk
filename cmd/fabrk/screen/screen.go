@@ -54,6 +54,8 @@ type Screen struct {
 	lists    map[page]*list
 	item     itemRef
 	output   output
+	helpTop  int
+	changes  *eventsPage // nil when it has to be made again
 
 	input    *input
 	question bool // stop the service?
@@ -112,6 +114,7 @@ func (s *Screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		s.width, s.height = msg.Width, msg.Height
 	case lookMsg:
 		s.view, s.at = msg.view, msg.at
+		s.changes = nil
 		s.all, s.dirs = allRows(s.view, s.at), Projects(s.view, s.at)
 		// The next look waits for the end of this one, so a slow disk never piles them up.
 		return s, tea.Batch(tea.Tick(lookPause, func(time.Time) tea.Msg { return tickMsg{} }), s.readOutput())
@@ -157,7 +160,7 @@ func (s *Screen) press(key tea.KeyPressMsg) tea.Cmd {
 	case "esc":
 		s.back()
 	case "?":
-		s.open(pageHelp)
+		s.help()
 	case ":", "/":
 		s.input = &input{prefix: name}
 		if name == "/" {
@@ -218,8 +221,12 @@ func (s *Screen) move(name string) {
 	if !known {
 		return
 	}
-	if s.page == pageOutput {
+	switch s.page {
+	case pageOutput:
 		s.output.scroll(step, s.bodyHeight())
+		return
+	case pageHelp:
+		s.helpTop = max(0, min(s.helpTop+step, len(s.body().lines)-s.bodyHeight()))
 		return
 	}
 	if current, ok := s.lists[s.page]; ok {
@@ -272,7 +279,7 @@ func (s *Screen) command(text string) tea.Cmd {
 	case "events":
 		s.goTo(pageEvents)
 	case "help":
-		s.open(pageHelp)
+		s.help()
 	case "q", "quit":
 		return tea.Quit
 	default:
@@ -290,6 +297,11 @@ func (s *Screen) open(page page) {
 		s.previous = append(s.previous, s.page)
 		s.page = page
 	}
+}
+
+func (s *Screen) help() {
+	s.helpTop = 0
+	s.open(pageHelp)
 }
 
 func (s *Screen) back() {
@@ -336,16 +348,21 @@ func (s *Screen) serve(during, after string, change func(context.Context) error)
 
 func (s *Screen) pressRetry() tea.Cmd {
 	row, found := s.current()
-	if !found || row.State != Stuck {
+	stuck := lo.FilterMap(s.project(row.Dir).Report.Verdicts, func(verdict model.Verdict, _ int) (string, bool) {
+		return verdict.Rule, verdict.ItemID == row.ItemID && verdict.State == model.VerdictStuck
+	})
+	if !found || len(stuck) == 0 {
 		s.notice, s.problem = "only a stuck item can be tried again", true
 		return nil
 	}
-	notice := row.Name + " will be tried again"
+	notice := row.Name + " will be tried again: " + strings.Join(stuck, ", ")
 	if !s.view.Running {
-		notice += " when fabrk runs"
+		notice += ", when fabrk runs"
 	}
 	return func() tea.Msg {
-		return doneMsg{notice: notice, err: s.source.Retry(s.ctx, row.Dir, row.Rule, row.ItemID)}
+		return doneMsg{notice: notice, err: errors.Join(lo.Map(stuck, func(rule string, _ int) error {
+			return s.source.Retry(s.ctx, row.Dir, rule, row.ItemID)
+		})...)}
 	}
 }
 
@@ -391,6 +408,13 @@ func (s *Screen) events() []projectEvent {
 	}
 	slices.SortStableFunc(events, func(a, b projectEvent) int { return b.Time.Compare(a.Time) })
 	return events
+}
+
+// eventsPage is kept until something changes: with a long history it takes too long for every key.
+type eventsPage struct {
+	filter Filter
+	width  int
+	body   body
 }
 
 type projectEvent struct {

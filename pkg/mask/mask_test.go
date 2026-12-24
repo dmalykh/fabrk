@@ -2,6 +2,7 @@ package mask
 
 import (
 	"bytes"
+	"io"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -22,4 +23,14 @@ func TestMask(t *testing.T) {
 	_, err = writer.Write([]byte(" new abc"))
 	require.NoError(t, err)
 	assert.Equal(t, "x *** *** y *** ***", out.String())
+}
+
+func TestHideEnd(t *testing.T) {
+	writer := NewWriter(io.Discard)
+	assert.Equal(t, "text", writer.HideEnd("text"))
+	writer.Add([]string{"s3cret-value"})
+	assert.Equal(t, "a ***", writer.HideEnd("a s3cret-va"))
+	assert.Equal(t, "a s3c", writer.HideEnd("a s3c"), "too short to say anything")
+	assert.Equal(t, "a s3cret-value b", writer.HideEnd("a s3cret-value b"))
+	assert.Equal(t, "", writer.HideEnd(""))
 }

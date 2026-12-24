@@ -71,7 +71,7 @@ func runsOf(project app.ProjectView, itemID string) []run {
 		if active.ItemID == itemID {
 			known := at(active.ID)
 			known.rule, known.identity, known.started = active.Rule, active.Identity, active.Started
-			known.interactive, known.active = active.Interactive, known.ended.IsZero()
+			known.interactive, known.active = active.Interactive, known.ended.IsZero() && !project.Ended[active.ID]
 		}
 	}
 	slices.Reverse(runs)
@@ -152,11 +152,13 @@ func (s *Screen) itemBody() body {
 }
 
 func (s *Screen) itemHead(project app.ProjectView) string {
-	name := app.Clean(s.item.id)
+	name := "" // an id can have a secret, so it is never shown itself
 	if verdict, ok := lo.Find(project.Report.Verdicts, func(verdict model.Verdict) bool { return verdict.ItemID == s.item.id }); ok {
 		name = verdict.Label()
 	} else if event, ok := lo.Find(project.Events, func(event model.Event) bool { return event.Item == s.item.id }); ok {
 		name = event.Label()
+	} else if run, ok := lo.Find(project.Report.Active, func(run model.Run) bool { return run.ItemID == s.item.id }); ok {
+		name = run.Label()
 	}
 	return strings.TrimSpace(name + "  " + project.Report.Titles[s.item.id])
 }
@@ -174,6 +176,8 @@ func (s *Screen) addRules(project app.ProjectView, add func(line string)) {
 		state := stateOf(verdict)
 		if state == Running && runs && active.Rule != verdict.Rule {
 			state = Waiting // for the rule that runs
+		} else if state == Running && project.Ended[active.ID] {
+			state = Queued
 		}
 		add("  " + bold.Render(verdict.Rule) + "  as " + identities[verdict.Rule] + "  " + colorOf(state).Render(state.String()))
 		reasons := verdict.Missing

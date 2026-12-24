@@ -167,3 +167,49 @@ func TestMonitorRetry(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []model.Request{{Rule: "work", ItemID: "a"}}, got)
 }
+
+// fresh is a monitor that never saw a correct configuration.
+func (l *look) fresh() *Monitor { return NewMonitor(l.monitor.cfg) }
+
+func TestBrokenConfigShowsNoSecret(t *testing.T) {
+	for name, text := range map[string]string{"syntax": "rule {{", "unknown": rules + "\nx = 1", "no value": "variable \"gone\" {\n  sensitive = true\n}\n" + rules} {
+		t.Run(name, func(t *testing.T) {
+			l := newLook(t)
+			app := l.project("p", model.Report{Time: time.Now(), Titles: map[string]string{"a": "has s3cret"}})
+			l.run(app, "r1", map[string]string{"stdout": "token s3cret"})
+			write(t, app.Dir(), "rules.hcl", text)
+			monitor := l.fresh()
+			project := monitor.Look(t.Context()).Projects[0]
+			assert.Equal(t, "has ***", project.Report.Titles["a"])
+			assert.Contains(t, project.Problem, "rules.hcl", "it says what is wrong")
+			got, err := monitor.Tail(t.Context(), app.Dir(), "r1")
+			assert.Empty(t, got)
+			require.ErrorContains(t, err, "which texts are secret")
+			require.ErrorContains(t, err, "rules.hcl")
+
+			write(t, app.Dir(), "rules.hcl", rules)
+			monitor.projects[app.Dir()].retry = time.Time{}
+			assert.Empty(t, monitor.Look(t.Context()).Projects[0].Problem)
+			got, err = monitor.Tail(t.Context(), app.Dir(), "r1")
+			require.NoError(t, err)
+			assert.Equal(t, "token ***", got)
+		})
+	}
+}
+
+func TestLookShowsProblemsOfTheService(t *testing.T) {
+	l := newLook(t)
+	app := l.project("p", model.Report{})
+	require.NoError(t, SaveProblems(l.home, map[string]string{app.Dir(): "x: s3cret\nbad"}))
+	assert.Empty(t, l.monitor.Look(t.Context()).Projects[0].Problem, "no service, so this is old")
+	release, err := LockService(l.home)
+	require.NoError(t, err)
+	defer release()
+	assert.Equal(t, "x: *** bad", l.monitor.Look(t.Context()).Projects[0].Problem)
+}
+
+func TestLookKnowsEndedRunsWithoutAService(t *testing.T) {
+	l := newLook(t)
+	l.project("p", model.Report{Time: time.Now(), Active: []model.Run{{ID: "r1", ItemID: "a"}}})
+	assert.True(t, l.monitor.Look(t.Context()).Projects[0].Ended["r1"])
+}

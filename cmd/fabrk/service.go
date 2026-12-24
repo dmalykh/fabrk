@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/dmalykh/fabrk/internal/app"
@@ -19,12 +21,15 @@ const (
 type service struct {
 	*program
 	projects map[string]*serviceProject
-	problem  string // the last one with the list of directories
+	problem  string            // the last one with the list of directories
+	saved    map[string]string // the problems of the projects that the screen can read
+	unsaved  string            // why it cannot
 }
 
 type serviceProject struct {
 	cancel  context.CancelFunc // nil while it does not run
 	ended   chan error
+	works   atomic.Bool
 	problem string // the last one, shown once
 	retry   time.Time
 }
@@ -73,6 +78,24 @@ func (s *service) update(ctx context.Context) {
 		}
 		s.keepRunning(ctx, dir, s.projects[dir])
 	}
+	s.saveProblems()
+}
+
+func (s *service) saveProblems() {
+	problems := map[string]string{}
+	for dir, project := range s.projects {
+		if project.problem != "" {
+			problems[dir] = project.problem
+		}
+	}
+	if s.saved != nil && maps.Equal(s.saved, problems) {
+		return
+	}
+	if err := app.SaveProblems(s.home(), problems); err != nil {
+		s.report(&s.unsaved, err.Error())
+		return
+	}
+	s.saved = problems
 }
 
 // keepRunning starts a project, and starts it again after a problem.
@@ -84,9 +107,15 @@ func (s *service) keepRunning(ctx context.Context, dir string, project *serviceP
 			project.cancel = nil
 			project.retry = time.Now().Add(retryPause)
 			if err != nil && ctx.Err() == nil {
-				s.report(&project.problem, dir+": "+err.Error())
+				if text := err.Error(); text != project.problem {
+					project.problem = text
+					s.say(dir + ": " + text)
+				}
 			}
 		default:
+			if project.works.Load() {
+				project.problem = ""
+			}
 		}
 		return
 	}
@@ -95,10 +124,11 @@ func (s *service) keepRunning(ctx context.Context, dir string, project *serviceP
 	}
 	projectCtx, cancel := context.WithCancel(ctx)
 	project.cancel, project.ended = cancel, make(chan error, 1)
-	go func() { project.ended <- s.runProject(projectCtx, dir) }()
+	project.works.Store(false)
+	go func() { project.ended <- s.runProject(projectCtx, dir, &project.works) }()
 }
 
-func (s *service) runProject(ctx context.Context, dir string) error {
+func (s *service) runProject(ctx context.Context, dir string, works *atomic.Bool) error {
 	apps, err := s.open([]string{dir})
 	if err != nil {
 		return err
@@ -113,6 +143,7 @@ func (s *service) runProject(ctx context.Context, dir string) error {
 	}
 	defer release()
 	s.printStart(project)
+	works.Store(true)
 	return project.Run(ctx)
 }
 

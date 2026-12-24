@@ -227,11 +227,23 @@ func (r *Runner) runStopCommand(ctx context.Context, run model.Run, identity mod
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = time.Second
 	if err := cmd.Run(); err != nil {
-		text := strings.TrimSpace(output.String())
-		return fmt.Errorf("stop command of run %s: %w: %s", run.ID, err, text[max(0, len(text)-maxErrorOutput):])
+		return fmt.Errorf("stop command of run %s: %w: %s", run.ID, err, lastWords(output.String()))
 	}
 	return nil
 }
+
+// lastWords is the end of a text. It begins with a whole word, because nobody finds a part of a secret later.
+func lastWords(text string) string {
+	text = strings.TrimSpace(text)
+	if len(text) <= maxErrorOutput {
+		return text
+	}
+	_, rest, _ := strings.Cut(text[len(text)-maxErrorOutput:], " ")
+	return rest
+}
+
+// Alive says if the command of a run still works. Unlike Status it changes nothing.
+func (r *Runner) Alive(_ context.Context, run model.Run) (bool, error) { return r.holdsLock(run) }
 
 func (r *Runner) waitEnd(ctx context.Context, run model.Run) (bool, error) {
 	for deadline := time.Now().Add(r.cfg.StopGrace); time.Now().Before(deadline); {
@@ -381,5 +393,6 @@ func (r *Runner) processGroup(runID string) (int, bool) {
 	if err != nil {
 		return 0, false
 	}
-	return procs.Parse(string(text))
+	group, ok := procs.Parse(string(text))
+	return group, ok && group > 1 // a signal to group 1 would reach everything
 }

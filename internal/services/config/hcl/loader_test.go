@@ -331,3 +331,61 @@ func TestSourceName(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, cfg.Sources[0].ItemName)
 }
+
+func TestSecretsAreKnownInSpiteOfMistakes(t *testing.T) {
+	const command = "variable \"printed\" {\n  sensitive = true\n  command = \"echo pr1nted\"\n}\n"
+	for name, mistake := range map[string]string{
+		"unknown field": "wen = 1\n", "wrong name": "source \"x\" {\n  identity = identity.nobody\n}\n", "syntax": "rule \"x\" {\n  when = = 1\n}\n", "open block": "rule \"x\" {\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			files := maps.Clone(minimal)
+			files["rules.hcl"] = command + files["rules.hcl"] + mistake
+			files["secret.vars"] += "\nundeclared = \"extra\"\n"
+			cfg, err := load(t, writeProject(t, files), "FABRK_VAR_other=environ")
+			require.Error(t, err)
+			assert.Subset(t, cfg.Secrets, []string{"s3cret", "extra", "environ", "pr1nted"})
+			assert.Empty(t, cfg.Rules)
+		})
+	}
+}
+
+func TestSecretsOfABrokenSecretFile(t *testing.T) {
+	files := maps.Clone(minimal)
+	files["secret.vars"] += "\nnext = \"open\nlast = \"value\"\n"
+	cfg, err := load(t, writeProject(t, files))
+	require.ErrorContains(t, err, "secret.vars")
+	assert.Contains(t, cfg.Secrets, "s3cret")
+}
+
+func TestSecretIsHiddenBeforeAValueIsCut(t *testing.T) {
+	when := &condition{hidden: hiding([]string{"s3cret", `with"quote`})}
+	for shift := range 10 {
+		text := when.shown(strings.Repeat("x", 195+shift) + "s3cret")
+		assert.NotContains(t, text, "s3", shift)
+	}
+	assert.NotContains(t, when.shown(`"with\"quote"`), "with")
+}
+
+func TestReasonHidesASecretThatWouldBeCut(t *testing.T) {
+	files := change(t, `workdir  = "~/work"`, "workdir  = \"~/work\"\n  when = item.title == \"x\"")
+	cfg, err := load(t, writeProject(t, files))
+	require.NoError(t, err)
+	raw, err := json.Marshal(map[string]string{"title": strings.Repeat("x", 197) + "s3cret"})
+	require.NoError(t, err)
+	parts := cfg.Rules[0].When.Explain(model.Item{Raw: raw})
+	require.Len(t, parts, 1)
+	assert.Contains(t, parts[0].Text, "item.title")
+	assert.NotContains(t, parts[0].Text, "xs")
+}
+
+func TestHalfAConfigurationIsNoCrash(t *testing.T) {
+	text := minimal["rules.hcl"] + "variable \"more\" {\n  sensitive = true\n  default = join(\"\", [for x in [\"a\"] : \"${x}\"])\n}\n"
+	files := maps.Clone(minimal)
+	for end := range len(text) {
+		files["rules.hcl"] = text[:end]
+		cfg, err := load(t, writeProject(t, files))
+		if err != nil {
+			require.Contains(t, cfg.Secrets, "s3cret", text[:end])
+		}
+	}
+}

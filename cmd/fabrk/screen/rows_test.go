@@ -99,6 +99,9 @@ func TestRunningRow(t *testing.T) {
 	stopped := project("p", report)
 	stopped.Running = false
 	assert.Equal(t, "as writer, last seen 18:00", one(t, app.Overview{Projects: []app.ProjectView{stopped}}).Why)
+	stopped.Ended = map[string]bool{"r1": true}
+	row = one(t, app.Overview{Projects: []app.ProjectView{stopped}})
+	assert.Equal(t, []string{"queued", "its command ended, the next start counts it"}, []string{row.StateText(), row.Why})
 }
 
 func TestStage(t *testing.T) {
@@ -185,4 +188,13 @@ func TestProjects(t *testing.T) {
 	}, rows[6])
 	assert.True(t, rows[1].Problem)
 	assert.False(t, rows[6].Problem)
+}
+
+func TestProblemOfAProject(t *testing.T) {
+	never := app.ProjectView{Dir: "/p", Name: "p", Problem: "rules.hcl:1: no"}
+	repaired := project("old", model.Report{ConfigError: "x"})
+	repaired.Running = false
+	rows := Projects(overview(never, repaired), t0)
+	assert.Equal(t, []string{"rules.hcl:1: no", "not running, last seen 18:00"}, []string{rows[0].State, rows[1].State})
+	assert.True(t, rows[0].Problem)
 }

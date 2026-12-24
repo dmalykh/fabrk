@@ -335,6 +335,7 @@ A running service notices `add` and `remove` within a second or two. With nothin
 ~/.fabrk/
   dirs.json            # the added directories
   service.log          # of `fabrk start`
+  problems.json        # why the service cannot work on a directory, for the screen
   service.lock         # only one service, and which process it is
   locks/               # shared by all configs on this computer
 ```
@@ -392,8 +393,10 @@ enter open  w waiting  p project  i identity  / filter  : lists  r retry  s serv
 - **Filters:** `p` project, `i` identity, `/` text. They work together, and `esc` clears them.
 - **`enter`** opens an item: all rules with all reasons, its runs and its history. `enter` on a run follows its output. For a run that ended and wrote `FABRK_OUTPUT`, it shows that file.
 - **`STAGE`** is the list of rules that already ran for the item, and the one that is next or running. There are no percentages, because fabrk cannot know how far a command is.
-- **`r`** tries a stuck item again. After `max_runs`, the count starts anew.
+- **`r`** tries a stuck item again, with every rule that gave up on it. After `max_runs`, the count starts anew.
 - **`s`** starts the service, or stops it after a question. Closing the screen stops nothing.
+
+**Secrets.** Everything on the screen is masked. A configuration with a mistake still gives the secrets that can be read: all of `secret.vars`, all `FABRK_VAR_*`, and the variables. Until the configuration was read once without a mistake, the output of runs is not shown, and the screen says why.
 
 **How it is built.** The screen only reads the files that fabrk writes anyway, so it also works while the service is stopped. The other way, a connection to the service, would show nothing then. `r` writes a small request file that the loop takes.
 

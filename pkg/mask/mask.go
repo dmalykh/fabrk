@@ -37,6 +37,23 @@ func (w *Writer) Hide(text string) string {
 	return w.hide(text)
 }
 
+// minHalf is how many letters of a secret say something about it.
+const minHalf = 4
+
+// HideEnd hides the beginning of a secret at the end of a text that is still being written.
+func (w *Writer) HideEnd(text string) string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, secret := range w.secrets {
+		for length := min(len(secret)-1, len(text)); length >= minHalf; length-- {
+			if strings.HasSuffix(text, secret[:length]) {
+				return text[:len(text)-length] + "***"
+			}
+		}
+	}
+	return text
+}
+
 // Longest is the length of the longest secret.
 func (w *Writer) Longest() int {
 	w.mu.Lock()
