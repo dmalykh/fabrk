@@ -443,8 +443,9 @@ func TestNeedsYouHasItsOwnColor(t *testing.T) {
 
 	view.Projects[0].Report.Attention["ui#2"] = true
 	view.Projects[1].Report.Verdicts = nil
+	view.Projects[0].Report.Verdicts = view.Projects[0].Report.Verdicts[2:]
 	p = open(t, view)
-	assert.Regexp(t, `Items: +1 running  2 queued  2 need you  0 waiting`, p.sees())
+	assert.Regexp(t, `Items: +1 running  2 need you  0 waiting`, p.sees())
 }
 
 func TestMouseWheel(t *testing.T) {

@@ -228,13 +228,16 @@ func (s *Screen) since() string {
 
 func (s *Screen) countText() string {
 	_, counts := pick(s.items(), s.filter)
-	parts := []string{
-		good.Render(fmt.Sprintf("%d running", counts[Running])), soon.Render(fmt.Sprintf("%d queued", counts[Queued])),
+	needed := counts[NeedsYou]
+	parts := []string{good.Render(fmt.Sprintf("%d running", counts[Running]))}
+	// There is only room for all of them when the zeros leave.
+	if needed == 0 || counts[Queued] > 0 {
+		parts = append(parts, soon.Render(fmt.Sprintf("%d queued", counts[Queued])))
 	}
-	if needed := counts[NeedsYou]; needed == 0 || counts[Stuck] > 0 {
+	if needed == 0 || counts[Stuck] > 0 {
 		parts = append(parts, paint(alarm, counts[Stuck], "stuck"))
 	}
-	if needed := counts[NeedsYou]; needed > 0 {
+	if needed > 0 {
 		parts = append(parts, paint(yours, needed, lo.Ternary(needed == 1, "needs you", "need you")))
 	}
 	parts = append(parts, faint.Render(fmt.Sprintf("%d waiting", counts[Waiting])))
