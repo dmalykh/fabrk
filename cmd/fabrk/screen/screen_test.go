@@ -505,11 +505,49 @@ func TestLinks(t *testing.T) {
 	assert.Empty(t, p.source.calls)
 }
 
+// hover moves the mouse to a text, and returns what the terminal is told.
+func (p *person) hover(text string) string {
+	p.t.Helper()
+	for y, line := range p.lines() {
+		if before, _, found := strings.Cut(line, text); found {
+			_, cmd := p.screen.Update(tea.MouseMotionMsg{X: lipgloss.Width(before) + 2, Y: y})
+			if cmd == nil {
+				return ""
+			}
+			raw, _ := cmd().(tea.RawMsg)
+			return fmt.Sprint(raw.Msg)
+		}
+	}
+	require.Fail(p.t, "not visible", text)
+	return ""
+}
+
+func TestPointerOverALink(t *testing.T) {
+	const hand, arrow, underlined = "\x1b]22;pointer\x07", "\x1b]22;default\x07", `\x1b\[(\d+;)*4[;m]`
+	p := open(t, withLinks())
+	p.press("enter")
+	assert.NotRegexp(t, underlined, p.screen.View().Content)
+	assert.Equal(t, hand, p.hover("https://example.com/7"))
+	assert.Regexp(t, underlined, p.screen.View().Content)
+	assert.Contains(t, p.sees(), "https://example.com/7", "its text stays")
+	assert.Empty(t, p.hover("example.com/7"), "it is a hand already")
+	assert.Equal(t, arrow, p.hover("RULES"))
+	assert.NotRegexp(t, underlined, p.screen.View().Content)
+	assert.Empty(t, p.hover("RUNS"))
+	assert.Empty(t, p.source.calls, "only a click opens it")
+
+	p.hover("https://example.com/7")
+	p.press("q")
+	assert.NotRegexp(t, underlined, p.screen.View().Content, "the link is gone")
+	assert.Equal(t, arrow, p.hover("ITEM"))
+}
+
 func TestCutLinkIsNotOpened(t *testing.T) {
 	view := withLinks()
 	view.Projects[0].Report.Verdicts[0].Missing = []string{"x   [https://example.com/" + strings.Repeat("a", 200) + "]"}
 	p := open(t, view)
 	p.press("enter")
+	assert.Empty(t, p.hover("https://example.com/aaa"), "no hand")
 	p.click("https://example.com/aaa")
 	assert.Empty(t, p.source.calls)
 	assert.Contains(t, p.sees(), "the link does not fit")
@@ -517,7 +555,7 @@ func TestCutLinkIsNotOpened(t *testing.T) {
 
 func TestMouseWheel(t *testing.T) {
 	p := open(t, many(100))
-	assert.Equal(t, tea.MouseModeCellMotion, p.screen.View().MouseMode)
+	assert.Equal(t, tea.MouseModeAllMotion, p.screen.View().MouseMode)
 	wheel := func(button tea.MouseButton) { p.send(tea.MouseWheelMsg{Button: button}) }
 	wheel(tea.MouseWheelDown)
 	wheel(tea.MouseWheelDown)

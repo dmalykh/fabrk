@@ -3,6 +3,7 @@ package screen
 import (
 	"context"
 	"errors"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -77,6 +78,11 @@ type Screen struct {
 	about    viewport.Model
 	changes  *eventsPage // nil when it has to be made again
 
+	shown []string     // the lines of the last picture
+	same  bool         // it can be shown again
+	mouse tea.Position // the last one
+	hand  bool         // the pointer is one
+
 	prompt   textinput.Model // it is open when it has the focus
 	question bool            // stop the service?
 	busy     bool            // it starts or stops
@@ -96,7 +102,11 @@ func New(ctx context.Context, source Source) *Screen {
 
 // Run shows the screen until a person leaves it.
 func Run(ctx context.Context, source Source) error {
-	_, err := tea.NewProgram(New(ctx, source), tea.WithContext(ctx)).Run()
+	screen := New(ctx, source)
+	_, err := tea.NewProgram(screen, tea.WithContext(ctx)).Run()
+	if screen.hand {
+		_, _ = os.Stdout.WriteString(pointer(false))
+	}
 	if ctx.Err() != nil || errors.Is(err, tea.ErrInterrupted) {
 		return nil
 	}
@@ -127,6 +137,7 @@ func (s *Screen) Init() tea.Cmd { return s.look }
 func (s *Screen) look() tea.Msg { return lookMsg{view: s.source.Look(s.ctx), at: time.Now()} }
 
 func (s *Screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	s.same = false
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		s.width, s.height = msg.Width, msg.Height
@@ -151,6 +162,8 @@ func (s *Screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if s.prompt.Focused() {
 			s.write(tea.PasteMsg{Content: app.Clean(msg.Content)})
 		}
+	case tea.MouseMotionMsg:
+		return s, s.hover(msg.X, msg.Y)
 	case tea.MouseClickMsg:
 		if msg.Button == tea.MouseLeft {
 			return s, s.click(msg.X, msg.Y)

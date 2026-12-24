@@ -66,9 +66,13 @@ func (s *Screen) layout() layout {
 }
 
 func (s *Screen) View() tea.View {
-	view := tea.NewView(s.text())
+	if !s.same || len(s.shown) == 0 {
+		s.shown = strings.Split(s.text(), "\n")
+		s.underline(s.shown)
+	}
+	view := tea.NewView(strings.Join(s.shown, "\n"))
 	view.AltScreen = true
-	view.MouseMode = tea.MouseModeCellMotion // for the wheel; terminals still select text with shift or option
+	view.MouseMode = tea.MouseModeAllMotion // for the wheel and for links; terminals still select text with shift or option
 	return view
 }
 
