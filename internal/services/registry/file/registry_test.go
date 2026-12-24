@@ -52,10 +52,10 @@ func TestAddListRemove(t *testing.T) {
 
 func TestAddAllOrNone(t *testing.T) {
 	registry, _ := setup(t)
-	for _, wrong := range []string{"empty", "missing"} {
+	require.ErrorIs(t, registry.Add(t.Context(), []string{"a", "empty"}), core.ErrNoProject)
+	for wrong, want := range map[string]string{"empty": "empty: no .hcl files", "missing": "missing: no such directory"} {
 		err := registry.Add(t.Context(), []string{"a", wrong})
-		require.ErrorIs(t, err, core.ErrNoProject)
-		assert.ErrorContains(t, err, wrong)
+		require.ErrorContains(t, err, want)
 		assert.Empty(t, list(t, registry))
 	}
 }

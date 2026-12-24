@@ -20,7 +20,7 @@ To use it:
 
 4. Replace the skill names (`/chris:do` and others) and the paths in `workdir` with your own.
 5. `implement` opens a terminal with Herdr (`hc`). For another terminal, change `run` and `stop`. The command in `run` must live as long as the session.
-6. Run `fabrk add --dir <the directory>`, then `fabrk check`, `fabrk dry` and `fabrk run`.
+6. Run `fabrk add <the directory>`, then `fabrk check`, `fabrk dry` and `fabrk run`.
 
 The PR must say `Closes #<issue>` and target the default branch, because GitHub links the two only then.
 

@@ -249,6 +249,50 @@ func TestAddThenRunFromElsewhere(t *testing.T) {
 	assert.NotContains(t, out, "two: ok")
 }
 
+func TestAddTakesPaths(t *testing.T) {
+	for name, args := range map[string][]string{
+		"path":                {"add", ".", "../two"},
+		"command with dashes": {"--add", ".", "../two"},
+		"flag":                {"add", "--dir", ".", "--dir=../two"},
+		"path before flag":    {"add", ".", "--dir", "../two"},
+		"flag before path":    {"add", "--dir", ".", "../two"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newTerminal(t)
+			one, two := c.project(".fabrk", rules), c.project("two", rules)
+			t.Chdir(one)
+			code, out, errOut := c.call(args...)
+			assert.Equal(t, 0, code, errOut)
+			assert.Contains(t, out, "2 directories added:\n  "+one+"\n  "+two+"\n")
+			code, out, errOut = c.call("remove", ".")
+			assert.Equal(t, 0, code, errOut)
+			assert.Contains(t, out, "1 directory added:\n  "+two+"\n")
+		})
+	}
+}
+
+func TestAddErrors(t *testing.T) {
+	c := newTerminal(t)
+	dir := c.project("one", rules)
+	empty := filepath.Join(c.root, "empty")
+	require.NoError(t, os.Mkdir(empty, 0o700))
+	for name, test := range map[string]struct {
+		args []string
+		want string
+	}{
+		"no directory": {[]string{"add"}, "fabrk: add needs a directory, for example: fabrk add .\n"},
+		"remove":       {[]string{"remove"}, "fabrk: remove needs a directory, for example: fabrk remove .\n"},
+		"missing":      {[]string{"add", dir + "/gone"}, dir + "/gone: no such directory\n"},
+		"file":         {[]string{"add", dir + "/rules.hcl"}, dir + "/rules.hcl: this is a file, not a directory\n"},
+		"no hcl files": {[]string{"add", empty}, empty + ": no .hcl files in the directory\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, _, errOut := c.call(test.args...)
+			assert.Equal(t, test.want, errOut)
+		})
+	}
+}
+
 func TestNothingAdded(t *testing.T) {
 	c := newTerminal(t)
 	t.Chdir(c.project("one", rules))
@@ -256,7 +300,7 @@ func TestNothingAdded(t *testing.T) {
 		code, _, errOut := c.call(command)
 		assert.Equal(t, 1, code, command)
 		assert.Contains(t, errOut, "no directories added", command)
-		assert.Contains(t, errOut, "fabrk add --dir", command)
+		assert.Contains(t, errOut, "fabrk add <dir>", command)
 	}
 	code, out, _ := c.call("check", ".")
 	assert.Equal(t, 0, code)
@@ -303,7 +347,7 @@ func TestOutputCommand(t *testing.T) {
 
 func TestUsage(t *testing.T) {
 	c := newTerminal(t)
-	for _, args := range [][]string{{"nope"}, {"add"}, {"add", "dir"}, {"output"}, {"run", "--nope"}} {
+	for _, args := range [][]string{{"nope"}, {"add"}, {"remove"}, {"add", "--nope", "dir"}, {"output"}, {"run", "--nope"}} {
 		code, _, errOut := c.call(args...)
 		assert.Equal(t, 2, code, args)
 		assert.NotEmpty(t, errOut, args)

@@ -44,6 +44,9 @@ func (r *Registry) Add(ctx context.Context, dirs []string) error {
 		if err != nil {
 			return err
 		}
+		if err := checkDir(path); err != nil {
+			return err
+		}
 		if files, _ := filepath.Glob(filepath.Join(path, "*.hcl")); len(files) == 0 {
 			return fmt.Errorf("%s: %w", path, core.ErrNoProject)
 		}
@@ -52,6 +55,19 @@ func (r *Registry) Add(ctx context.Context, dirs []string) error {
 		}
 	}
 	return r.save(ctx, added)
+}
+
+func checkDir(path string) error {
+	info, err := os.Stat(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return fmt.Errorf("%s: no such directory", path)
+	case err != nil:
+		return fmt.Errorf("add a directory: %w", err)
+	case !info.IsDir():
+		return fmt.Errorf("%s: this is a file, not a directory", path)
+	}
+	return nil
 }
 
 func (r *Registry) Remove(ctx context.Context, dirs []string) error {

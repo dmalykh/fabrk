@@ -44,6 +44,7 @@ func (p *program) printDirs(ctx context.Context) error {
 	return nil
 }
 
+// parseDirs takes directories as they are and with --dir, in any order.
 func parseDirs(name string, args []string) ([]string, error) {
 	var dirs []string
 	flags := flag.NewFlagSet(name, flag.ContinueOnError)
@@ -51,12 +52,19 @@ func parseDirs(name string, args []string) ([]string, error) {
 		dirs = append(dirs, dir)
 		return nil
 	})
-	rest, err := parse(flags, args)
-	if err != nil {
-		return nil, err
+	for {
+		rest, err := parse(flags, args)
+		if err != nil {
+			return nil, err
+		}
+		if len(rest) == 0 {
+			break
+		}
+		// flag stops at the first argument that is not a flag, but more flags can follow it.
+		dirs, args = append(dirs, rest[0]), rest[1:]
 	}
-	if len(dirs) == 0 || len(rest) > 0 {
-		return nil, fmt.Errorf("%w: %s needs --dir <dir>, one or more times", errUsage, name)
+	if len(dirs) == 0 {
+		return nil, noDirectoryError(name)
 	}
 	return dirs, nil
 }

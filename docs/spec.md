@@ -304,8 +304,8 @@ In version 1 no rule can use the output of another run. Section 9 says how this 
 
 | Command | What it does |
 |---|---|
-| `fabrk add --dir <dir> [--dir <dir>...]` | Remembers project directories in `~/.fabrk/dirs.json`. A directory without `*.hcl` files is refused; one that is already there is fine |
-| `fabrk remove --dir <dir> [--dir <dir>...]` | Forgets them. Touches nothing in the directory **[detail]** |
+| `fabrk add <dir>...` | Remembers project directories in `~/.fabrk/dirs.json`. `--dir <dir>` works too. A directory without `*.hcl` files is refused; one that is already there is fine |
+| `fabrk remove <dir>...` | Forgets them. Touches nothing in the directory **[detail]** |
 | `fabrk run` | Works on all added directories, from anywhere, and prints what happens (7.1). Only one such `fabrk run` works at a time |
 | `fabrk run <dir>...` | The same for exactly these directories. An error in any config stops the start. A directory that is already running is refused |
 | `fabrk check [dir...]` | Reads the config, the variables and the references, and prints the flow: each source with its rules. Starts nothing |

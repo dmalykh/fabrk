@@ -21,8 +21,8 @@ import (
 
 const usage = `fabrk polls sources, checks conditions and runs commands, all configured in HCL.
 
-  fabrk add --dir <dir> [--dir <dir>...]      remember project directories
-  fabrk remove --dir <dir> [--dir <dir>...]   forget them, nothing in them is touched
+  fabrk add <dir>...                          remember project directories, for example: fabrk add .
+  fabrk remove <dir>...                       forget them, nothing in them is touched
   fabrk run                                   work on all added directories until Ctrl+C; running commands go on
   fabrk ps [dir...]                           what happens with every item, and why
   fabrk check [dir...]                        read the configuration and show the flow
@@ -41,8 +41,15 @@ const (
 
 var (
 	errUsage        = errors.New("wrong usage") // a mistake in the arguments
-	errNothingAdded = errors.New("no directories added yet, add one with: fabrk add --dir <dir>")
+	errNothingAdded = errors.New("no directories added yet, add one with: fabrk add <dir>")
 )
+
+// noDirectoryError is the command that was called without a directory.
+type noDirectoryError string
+
+func (e noDirectoryError) Error() string {
+	return fmt.Sprintf("%s needs a directory, for example: fabrk %s .", string(e), string(e))
+}
 
 // program is one call of fabrk.
 type program struct {
@@ -85,12 +92,16 @@ func (p *program) run(ctx context.Context, args []string) int {
 		return codeUsage
 	}
 	err := command(ctx, args)
+	var noDirectory noDirectoryError
 	switch {
 	case err == nil:
 		return codeOK
 	case errors.Is(err, flag.ErrHelp):
 		_ = p.help(ctx, nil)
 		return codeOK
+	case errors.As(err, &noDirectory):
+		fmt.Fprintln(p.errOut, "fabrk:", noDirectory)
+		return codeUsage
 	case errors.Is(err, errUsage):
 		fmt.Fprintf(p.errOut, "fabrk: %s, see fabrk help\n", err)
 		return codeUsage

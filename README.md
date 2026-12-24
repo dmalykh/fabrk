@@ -70,7 +70,7 @@ rule "implement" {
 Add the directory once. After that all commands work from anywhere, for all added directories:
 
 ```bash
-fabrk add --dir ~/fabrk/my-flow
+fabrk add ~/fabrk/my-flow
 fabrk check   # is the configuration correct?
 fabrk dry     # what would start now? Starts nothing
 fabrk run     # work until Ctrl+C
