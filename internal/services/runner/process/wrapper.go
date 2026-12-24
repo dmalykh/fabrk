@@ -10,6 +10,7 @@ import (
 	"syscall"
 
 	"github.com/dmalykh/fabrk/internal/core/model"
+	"github.com/dmalykh/fabrk/pkg/procs"
 )
 
 const (
@@ -57,7 +58,7 @@ func wrap(runDir string) error {
 		fmt.Fprintln(stderr, "fabrk:", err)
 		return writeFile(runDir, exitFile, fmt.Sprintln(codeNotStarted))
 	}
-	pidErr := writeFile(runDir, pidFile, fmt.Sprintf("%d\n%s\n", cmd.Process.Pid, processStart(cmd.Process.Pid)))
+	pidErr := writeFile(runDir, pidFile, procs.Describe(cmd.Process.Pid))
 	return errors.Join(pidErr, writeFile(runDir, exitFile, fmt.Sprintln(exitCode(cmd.Wait()))))
 }
 

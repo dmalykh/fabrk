@@ -28,6 +28,7 @@ import (
 	"github.com/dmalykh/fabrk/internal/core/model"
 	"github.com/dmalykh/fabrk/pkg/flock"
 	"github.com/dmalykh/fabrk/pkg/jsonfile"
+	"github.com/dmalykh/fabrk/pkg/procs"
 )
 
 const (
@@ -348,27 +349,11 @@ func (r *Runner) holder(itemID string) string {
 	return fmt.Sprintf("run %s of rule %s in %s", lines[0], lines[1], lines[2])
 }
 
-// processGroup returns the group of the command. A process id can be used again by another program, so its start time must match.
+// processGroup returns the group of the command.
 func (r *Runner) processGroup(runID string) (int, bool) {
 	text, err := os.ReadFile(filepath.Join(r.runDir(runID), pidFile))
 	if err != nil {
 		return 0, false
 	}
-	first, started, _ := strings.Cut(strings.TrimSpace(string(text)), "\n")
-	group, err := strconv.Atoi(first)
-	if err != nil || group <= 1 || started == "" {
-		return 0, false
-	}
-	return group, processStart(group) == started
-}
-
-// processStart returns the start time of a process, or an empty text when it is gone.
-func processStart(pid int) string {
-	cmd := exec.Command("ps", "-o", "lstart=", "-p", strconv.Itoa(pid))
-	cmd.Env = append(os.Environ(), "LC_ALL=C", "TZ=UTC")
-	output, err := cmd.Output()
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(output))
+	return procs.Parse(string(text))
 }

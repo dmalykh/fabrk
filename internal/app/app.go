@@ -26,6 +26,7 @@ import (
 	statefile "github.com/dmalykh/fabrk/internal/services/state/file"
 	"github.com/dmalykh/fabrk/pkg/flock"
 	"github.com/dmalykh/fabrk/pkg/mask"
+	"github.com/dmalykh/fabrk/pkg/procs"
 )
 
 const (
@@ -33,6 +34,9 @@ const (
 	lockFile = "run.lock"
 
 	serviceLockFile = "service.lock" // another name, because the home folder can be a project too
+
+	lockTries = 10
+	lockPause = 20 * time.Millisecond
 )
 
 // Config has the settings of one project.
@@ -129,24 +133,47 @@ func (a *App) Load(ctx context.Context) error {
 }
 
 // Lock makes sure that only one fabrk works on the project.
-func (a *App) Lock() (release func(), err error) { return lockIn(a.cfg.Dir, lockFile) }
+func (a *App) Lock() (release func(), err error) {
+	lock, err := lockIn(a.cfg.Dir, lockFile)
+	if err != nil {
+		return nil, err
+	}
+	return func() { _ = lock.Close() }, nil
+}
 
-// LockService makes sure that only one fabrk works on the added directories.
-func LockService(home string) (release func(), err error) { return lockIn(home, serviceLockFile) }
+// LockService makes sure that only one fabrk works on the added directories, and writes down which process it is.
+func LockService(home string) (release func(), err error) {
+	lock, err := lockIn(home, serviceLockFile)
+	if err != nil {
+		return nil, err
+	}
+	err = lock.Truncate(0)
+	if err == nil {
+		_, err = lock.WriteAt([]byte(procs.Describe(os.Getpid())), 0)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("lock %s: %w", lock.Name(), errors.Join(err, lock.Close()))
+	}
+	return func() { _ = lock.Close() }, nil
+}
 
-func lockIn(parent, name string) (release func(), err error) {
+func lockIn(parent, name string) (*os.File, error) {
 	dir := filepath.Join(parent, dataDir)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("lock %s: %w", dir, err)
 	}
-	lock, ok, err := flock.Try(filepath.Join(dir, name))
-	if err != nil {
-		return nil, fmt.Errorf("lock %s: %w", dir, err)
+	// Who only looks if the lock is taken has it for a moment, so one refusal means nothing.
+	for range lockTries {
+		lock, ok, err := flock.Try(filepath.Join(dir, name))
+		if err != nil {
+			return nil, fmt.Errorf("lock %s: %w", dir, err)
+		}
+		if ok {
+			return lock, nil
+		}
+		time.Sleep(lockPause)
 	}
-	if !ok {
-		return nil, core.ErrAlreadyRunning
-	}
-	return func() { _ = lock.Close() }, nil
+	return nil, core.ErrAlreadyRunning
 }
 
 // Run works until ctx ends. The caller has the lock.

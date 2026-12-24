@@ -78,6 +78,7 @@ func main() {
 func (p *program) run(ctx context.Context, args []string) int {
 	commands := map[string]func(context.Context, []string) error{
 		"add": p.add, "remove": p.remove, "run": p.runLoop, "ps": p.ps, "check": p.check, "dry": p.dry, "output": p.output, "help": p.help,
+		"start": p.start, "stop": p.stop,
 	}
 	name := "help"
 	if len(args) > 0 {
