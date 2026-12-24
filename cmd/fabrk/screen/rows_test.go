@@ -1,0 +1,188 @@
+package screen
+
+import (
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/samber/lo"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/dmalykh/fabrk/internal/app"
+	"github.com/dmalykh/fabrk/internal/core/model"
+)
+
+var t0 = time.Date(2026, 12, 24, 18, 0, 0, 0, time.Local)
+
+func verdict(rule, item string, state model.VerdictState, why string, missing ...string) model.Verdict {
+	return model.Verdict{Rule: rule, ItemID: item, Name: item, State: state, Why: why, Missing: missing}
+}
+
+func ended(rule, item, reason string) model.Event {
+	return model.Event{Type: model.EventEnd, Rule: rule, Item: item, Name: item, RunID: "r-" + rule, Reason: reason, Time: t0.Add(-time.Hour)}
+}
+
+func project(name string, report model.Report, events ...model.Event) app.ProjectView {
+	report.Time, report.Started, report.MaxParallel = t0, t0.Add(-2*time.Hour), 3
+	report.Rules = []model.RuleReport{{Name: "work", Source: "issues", Identity: "writer", DoneWhen: true}, {Name: "review", Source: "prs", Identity: "reviewer"}, {Name: "fix", Source: "prs", Identity: "writer"}}
+	return app.ProjectView{Dir: "/" + name, Name: name, Status: app.Status{Report: report, Running: true}, Events: events}
+}
+
+func overview(projects ...app.ProjectView) app.Overview {
+	return app.Overview{Running: true, Projects: projects}
+}
+
+func all(view app.Overview) []Row {
+	rows, _ := Rows(view, Filter{Waiting: true}, t0)
+	return rows
+}
+
+func one(t *testing.T, view app.Overview) Row {
+	t.Helper()
+	rows := all(view)
+	require.Len(t, rows, 1)
+	return rows[0]
+}
+
+func names(rows []Row) []string {
+	return lo.Map(rows, func(row Row, _ int) string { return row.Name })
+}
+
+func TestStateAndWhy(t *testing.T) {
+	const waits, noMatch = model.VerdictWaits, model.VerdictNoMatch
+	for name, test := range map[string]struct {
+		verdicts []model.Verdict
+		state    State
+		rule     string
+		why      string
+	}{
+		"starts":          {[]model.Verdict{verdict("review", "a", waits, "x", "x"), verdict("fix", "a", model.VerdictStart, "")}, Queued, "fix", "starts now"},
+		"stuck first":     {[]model.Verdict{verdict("review", "a", model.VerdictSettling, "until 18:01"), verdict("fix", "a", model.VerdictStuck, "failed 4 times")}, Stuck, "fix", "failed 4 times"},
+		"mistake":         {[]model.Verdict{verdict("review", "a", model.VerdictError, "when: no field x"), verdict("fix", "a", waits, "x", "x")}, Mistake, "review", "when: no field x"},
+		"settles":         {[]model.Verdict{verdict("review", "a", model.VerdictSettling, "until 18:01")}, Queued, "review", "settles until 18:01"},
+		"no slot":         {[]model.Verdict{verdict("review", "a", model.VerdictLimit, "limit: 3 in total")}, Queued, "review", "no free slot, limit: 3 in total"},
+		"one missing":     {[]model.Verdict{verdict("review", "a", waits, "x", "x")}, Waiting, "review", "x"},
+		"three missing":   {[]model.Verdict{verdict("review", "a", waits, "x and y and z", "x", "y", "z")}, Waiting, "review", "x  +2"},
+		"closest rule":    {[]model.Verdict{verdict("review", "a", noMatch, "x and y", "x", "y"), verdict("fix", "a", noMatch, "z", "z")}, Waiting, "fix", "z"},
+		"partly true":     {[]model.Verdict{verdict("review", "a", noMatch, "x", "x"), verdict("fix", "a", waits, "y and z", "y", "z")}, Waiting, "fix", "y  +1"},
+		"locked":          {[]model.Verdict{verdict("review", "a", waits, "run r1 of rule work in /b")}, Waiting, "review", "run r1 of rule work in /b"},
+		"done":            {[]model.Verdict{verdict("review", "a", model.VerdictDone, "already done")}, Done, "review", "already done"},
+		"done and waits":  {[]model.Verdict{verdict("review", "a", model.VerdictDone, "already done"), verdict("fix", "a", noMatch, "z", "z")}, Waiting, "fix", "z"},
+		"waits for polls": {[]model.Verdict{verdict("review", "a", model.VerdictPoll, "waiting for a poll")}, Waiting, "review", "waiting for a poll"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			row := one(t, overview(project("p", model.Report{Verdicts: test.verdicts, Titles: map[string]string{"a": "Fix it"}})))
+			assert.Equal(t, test.state, row.State)
+			assert.Equal(t, test.rule, row.Rule)
+			assert.Equal(t, test.why, row.Why)
+			assert.Equal(t, "Fix it", row.Title)
+			assert.Equal(t, map[string]string{"work": "writer", "review": "reviewer", "fix": "writer"}[test.rule], row.Identity)
+		})
+	}
+}
+
+func TestRunningRow(t *testing.T) {
+	report := model.Report{
+		Verdicts: []model.Verdict{verdict("review", "a", model.VerdictRunning, "fix is running"), verdict("fix", "a", model.VerdictRunning, "run r1")},
+		Active:   []model.Run{{ID: "r1", Rule: "fix", Identity: "writer", ItemID: "a", ItemName: "a", Started: t0.Add(-4 * time.Minute)}},
+	}
+	row := one(t, overview(project("p", report)))
+	assert.Equal(t, Row{
+		Dir: "/p", Project: "p", ItemID: "a", Name: "a", Stage: "fix", Rule: "fix", Identity: "writer", RunID: "r1", Why: "as writer", State: Running, Since: 4 * time.Minute,
+	}, row)
+	assert.Equal(t, "running 4m", row.StateText())
+
+	report.Verdicts = nil
+	assert.Equal(t, Running, one(t, overview(project("p", report))).State, "its item left the source")
+
+	stopped := project("p", report)
+	stopped.Running = false
+	assert.Equal(t, "as writer, last seen 18:00", one(t, app.Overview{Projects: []app.ProjectView{stopped}}).Why)
+}
+
+func TestStage(t *testing.T) {
+	fixNext := []model.Verdict{verdict("fix", "a", model.VerdictStart, "")}
+	for name, test := range map[string]struct {
+		verdicts []model.Verdict
+		events   []model.Event
+		want     string
+	}{
+		"nothing ran":     {fixNext, nil, "fix"},
+		"one ran":         {fixNext, []model.Event{ended("review", "a", "exit 0")}, "review ✓ → fix"},
+		"a loop":          {[]model.Verdict{verdict("review", "a", model.VerdictStart, "")}, []model.Event{ended("review", "a", "exit 0"), ended("fix", "a", "exit 0"), ended("review", "a", "exit 0")}, "review ✓ → fix ✓ → review"},
+		"failed":          {fixNext, []model.Event{ended("review", "a", "exit 1"), ended("review", "b", "exit 0")}, "fix"},
+		"done_when":       {fixNext, []model.Event{ended("work", "a", "done_when is true")}, "work ✓ → fix"},
+		"done":            {[]model.Verdict{verdict("review", "a", model.VerdictDone, "already done")}, []model.Event{ended("review", "a", "exit 0")}, "review ✓"},
+		"ended too early": {[]model.Verdict{verdict("work", "a", model.VerdictStuck, "x")}, []model.Event{ended("work", "a", "exit 0")}, "work"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, test.want, one(t, overview(project("p", model.Report{Verdicts: test.verdicts}, test.events...))).Stage)
+		})
+	}
+}
+
+func sample() app.Overview {
+	return overview(
+		project("zeta", model.Report{Verdicts: []model.Verdict{
+			verdict("review", "ui#48", model.VerdictStart, ""), verdict("fix", "ui#9", model.VerdictStart, ""),
+			verdict("fix", "ui#1", model.VerdictWaits, "labels", "labels"), verdict("review", "ui#2", model.VerdictDone, "already done"),
+		}, Titles: map[string]string{"ui#48": "Show the Clock"}}),
+		project("alpha", model.Report{
+			Verdicts: []model.Verdict{verdict("review", "api#1", model.VerdictStart, ""), verdict("review", "api#2", model.VerdictStuck, "failed")},
+			Active:   []model.Run{{ID: "r1", Rule: "work", Identity: "writer", ItemID: "api#3", ItemName: "api#3", Started: t0}},
+		}),
+	)
+}
+
+func TestOrderAndCounts(t *testing.T) {
+	assert.Equal(t, []string{"api#3", "api#2", "api#1", "ui#9", "ui#48", "ui#1", "ui#2"}, names(all(sample())))
+	rows, counts := Rows(sample(), Filter{}, t0)
+	assert.Equal(t, []string{"api#3", "api#2", "api#1", "ui#9", "ui#48"}, names(rows))
+	assert.Equal(t, map[State]int{Running: 1, Stuck: 1, Queued: 3, Waiting: 1, Done: 1}, counts)
+}
+
+func TestFilters(t *testing.T) {
+	for name, test := range map[string]struct {
+		filter Filter
+		want   []string
+	}{
+		"project":  {Filter{Project: "/alpha"}, []string{"api#3", "api#2", "api#1"}},
+		"identity": {Filter{Identity: "writer"}, []string{"api#3", "ui#9"}},
+		"both":     {Filter{Project: "/alpha", Identity: "reviewer"}, []string{"api#2", "api#1"}},
+		"title":    {Filter{Text: "CLOCK"}, []string{"ui#48"}},
+		"rule":     {Filter{Text: "review"}, []string{"api#2", "api#1", "ui#48"}},
+		"why":      {Filter{Text: "failed"}, []string{"api#2"}},
+		"waiting":  {Filter{Text: "ui", Waiting: true}, []string{"ui#9", "ui#48", "ui#1", "ui#2"}},
+		"nothing":  {Filter{Text: "nope"}, []string{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rows, _ := Rows(sample(), test.filter, t0)
+			assert.Equal(t, test.want, names(rows))
+		})
+	}
+}
+
+func TestProjects(t *testing.T) {
+	never := app.ProjectView{Dir: "/never", Name: "never"}
+	damaged := app.ProjectView{Dir: "/bad", Name: "bad", Err: errors.New("report.json: broken")}
+	wrong := project("wrong", model.Report{ConfigError: "rules.hcl:1: x"})
+	offline := project("offline", model.Report{Sources: []model.SourceReport{{Name: "prs", Error: "no network", Next: t0.Add(time.Minute)}}})
+	stopped, silent := project("stopped", model.Report{}), project("silent", model.Report{})
+	stopped.Running = false
+	silent.Report.Time = t0.Add(-time.Hour)
+	good := sample().Projects[1]
+	good.Report.Sources = []model.SourceReport{{Name: "a", Next: t0.Add(3 * time.Minute), ItemIDs: []string{"1", "2"}}, {Name: "b", Next: t0.Add(40 * time.Second), ItemIDs: []string{"3"}}}
+	good.Events = []model.Event{ended("work", "api#7", "exit 0")}
+
+	rows := Projects(overview(never, damaged, wrong, offline, stopped, silent, good), t0)
+	assert.Equal(t, []string{
+		"has not run yet", "report.json: broken", "configuration error: rules.hcl:1: x", "last poll of prs failed: no network",
+		"not running, last seen 18:00", "silent since 17:00", "running since 16:00",
+	}, lo.Map(rows, func(row ProjectRow, _ int) string { return row.State }))
+	assert.Equal(t, ProjectRow{
+		Dir: "/alpha", Name: "alpha", State: "running since 16:00", Runs: "1/3", NextPoll: "40s", LastEvent: "17:00 end api#7", Items: 3, Queued: 1, Stuck: 1,
+	}, rows[6])
+	assert.True(t, rows[1].Problem)
+	assert.False(t, rows[6].Problem)
+}

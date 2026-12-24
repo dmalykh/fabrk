@@ -123,7 +123,7 @@ func (h *history) report(ctx context.Context, cfg model.Config, sources map[stri
 		Started: h.started, ConfigLoaded: h.configLoaded, ConfigError: h.configError, MaxParallel: cfg.MaxParallel, Active: slices.Clone(active),
 		Titles: maps.Clone(h.titles),
 		Rules: lo.Map(cfg.Rules, func(rule model.Rule, _ int) model.RuleReport {
-			return model.RuleReport{Name: rule.Name, Source: rule.Source, Identity: rule.Identity.Name}
+			return model.RuleReport{Name: rule.Name, Source: rule.Source, Identity: rule.Identity.Name, DoneWhen: rule.DoneWhen != nil}
 		}),
 	}
 	byRule := lo.GroupBy(verdicts, func(verdict model.Verdict) string { return verdict.Rule })

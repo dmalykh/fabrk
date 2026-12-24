@@ -1,0 +1,282 @@
+package screen
+
+import (
+	"errors"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/samber/lo"
+
+	"github.com/dmalykh/fabrk/internal/app"
+	"github.com/dmalykh/fabrk/internal/core"
+	"github.com/dmalykh/fabrk/internal/core/model"
+)
+
+// run is one start of a command for an item, from the history and from what runs now.
+type run struct {
+	id          string
+	rule        string
+	identity    string
+	started     time.Time // zero when the history begins later
+	ended       time.Time // zero while it runs
+	result      string
+	interactive bool
+	active      bool
+}
+
+func (r run) state(now time.Time) string {
+	switch {
+	case r.active && !r.started.IsZero():
+		return "running " + short(now.Sub(r.started))
+	case r.ended.IsZero():
+		return "end not seen"
+	case r.started.IsZero():
+		return r.result
+	default:
+		return r.result + " after " + short(r.ended.Sub(r.started))
+	}
+}
+
+func sameRun(id string) func(run) bool { return func(other run) bool { return other.id == id } }
+
+// runsOf returns the runs of an item, the newest first.
+func runsOf(project app.ProjectView, itemID string) []run {
+	var runs []run
+	at := func(id string) *run {
+		index := slices.IndexFunc(runs, sameRun(id))
+		if index < 0 {
+			runs = append(runs, run{id: id})
+			index = len(runs) - 1
+		}
+		return &runs[index]
+	}
+	for _, event := range project.Events {
+		if event.Item != itemID || event.RunID == "" {
+			continue
+		}
+		known := at(event.RunID)
+		known.rule, known.identity = event.Rule, event.Identity
+		switch event.Type {
+		case model.EventStart:
+			known.started = event.Time
+		case model.EventEnd:
+			known.ended, known.result = event.Time, event.Reason
+		}
+	}
+	for _, active := range project.Report.Active {
+		if active.ItemID == itemID {
+			known := at(active.ID)
+			known.rule, known.identity, known.started = active.Rule, active.Identity, active.Started
+			known.interactive, known.active = active.Interactive, known.ended.IsZero()
+		}
+	}
+	slices.Reverse(runs)
+	return runs
+}
+
+func (s *Screen) openItem(dir, itemID string) {
+	s.item = itemRef{dir: dir, id: itemID}
+	first := ""
+	if runs := runsOf(s.project(dir), itemID); len(runs) > 0 {
+		first = runs[0].id
+	}
+	s.lists[pageItem] = &list{key: first}
+	s.open(pageItem)
+}
+
+// itemBody shows the rules of one item with all reasons, its runs and its history.
+func (s *Screen) itemBody() body {
+	project := s.project(s.item.dir)
+	runs := runsOf(project, s.item.id)
+	var result body
+	runAt := map[int]run{}
+	add := func(key, line string) {
+		result.lines = append(result.lines, line)
+		result.keys = append(result.keys, lo.CoalesceOrEmpty(key, "line "+strconv.Itoa(len(result.lines))))
+	}
+	section := func(name string) {
+		if len(result.lines) > 0 {
+			add("", "")
+		}
+		add("", bold.Render(name))
+	}
+	table := func(columns []column, cells [][]string, keys []string) {
+		sizes := widths(columns, cells, s.width-2)
+		for index, row := range cells {
+			add(keys[index], "  "+tableLine(row, sizes))
+		}
+	}
+
+	section("RULES")
+	s.addRules(project, func(line string) { add("", line) })
+	section("RUNS")
+	if len(runs) == 0 {
+		add("", faint.Render("  none"))
+	}
+	for index, run := range runs {
+		runAt[len(result.lines)+index] = run
+	}
+	table([]column{{"", 5, 12, 3}, {"", 6, 30, 0}, {"", 6, 30, 2}, {"", 8, 60, 0}, {"", 12, 12, 1}}, lo.Map(runs, func(run run, _ int) []string {
+		started := "?"
+		if !run.started.IsZero() {
+			started = clock(run.started, s.at)
+		}
+		return []string{started, run.rule, "as " + run.identity, run.state(s.at), run.id}
+	}), lo.Map(runs, func(run run, _ int) string { return run.id }))
+
+	section("HISTORY")
+	events := lo.Filter(project.Events, func(event model.Event, _ int) bool { return event.Item == s.item.id })
+	slices.Reverse(events)
+	for _, event := range events {
+		head := "  " + event.Time.Local().Format("2 Jan 15:04:05") + "  " + strings.TrimSpace(string(event.Type)+"  "+event.Rule) + "  "
+		for index, line := range s.wrap(event.Reason, len(head)) {
+			add("", lo.Ternary(index == 0, head, strings.Repeat(" ", len(head)))+line)
+		}
+	}
+	if len(events) == 0 {
+		add("", faint.Render("  nothing yet"))
+	}
+
+	result.head = s.itemHead(project)
+	result.enter = func(index int) tea.Cmd {
+		if run, ok := runAt[index]; ok {
+			return s.openRun(run)
+		}
+		return nil
+	}
+	return result
+}
+
+func (s *Screen) itemHead(project app.ProjectView) string {
+	name := app.Clean(s.item.id)
+	if verdict, ok := lo.Find(project.Report.Verdicts, func(verdict model.Verdict) bool { return verdict.ItemID == s.item.id }); ok {
+		name = verdict.Label()
+	} else if event, ok := lo.Find(project.Events, func(event model.Event) bool { return event.Item == s.item.id }); ok {
+		name = event.Label()
+	}
+	return strings.TrimSpace(name + "  " + project.Report.Titles[s.item.id])
+}
+
+// addRules writes each rule of the item with its state, and every false condition in its own line.
+func (s *Screen) addRules(project app.ProjectView, add func(line string)) {
+	const indent = 6
+	identities := lo.SliceToMap(project.Report.Rules, func(rule model.RuleReport) (string, string) { return rule.Name, rule.Identity })
+	verdicts := lo.Filter(project.Report.Verdicts, func(verdict model.Verdict, _ int) bool { return verdict.ItemID == s.item.id })
+	if len(verdicts) == 0 {
+		add(faint.Render("  the item is not in a source now"))
+	}
+	for _, verdict := range verdicts {
+		state := stateOf(verdict)
+		add("  " + bold.Render(verdict.Rule) + "  as " + identities[verdict.Rule] + "  " + colorOf(state).Render(state.String()))
+		reasons := verdict.Missing
+		if len(reasons) == 0 {
+			reasons = []string{why(verdict)}
+		}
+		for _, reason := range reasons {
+			for _, line := range s.wrap(reason, indent) {
+				add(strings.Repeat(" ", indent) + line)
+			}
+		}
+	}
+}
+
+// wrap breaks a text into lines that fit after an indent.
+func (s *Screen) wrap(text string, indent int) []string {
+	const least = 10
+	return strings.Split(ansi.Wrap(text, max(least, s.width-indent), ""), "\n")
+}
+
+// output is the end of what one run printed.
+type output struct {
+	dir     string
+	run     run
+	text    string
+	err     error
+	read    bool // at least once
+	reading bool
+	lines   []string // of the text, for width
+	width   int
+	top     int
+	stay    bool // the person scrolled up, so new lines do not move the screen
+}
+
+const interactiveText = "This is an interactive session, it has no output here"
+
+// openRun is the one place that decides how a run is opened.
+func (s *Screen) openRun(run run) tea.Cmd {
+	s.output = output{dir: s.item.dir, run: run}
+	s.open(pageOutput)
+	return s.readOutput()
+}
+
+// readOutput reads it again while it is on the screen, one read at a time.
+func (s *Screen) readOutput() tea.Cmd {
+	if s.page != pageOutput || s.output.reading || s.output.run.interactive {
+		return nil
+	}
+	s.output.reading = true
+	dir, id := s.output.dir, s.output.run.id
+	return func() tea.Msg {
+		text, err := s.source.Tail(s.ctx, dir, id)
+		return outputMsg{runID: id, text: text, err: err}
+	}
+}
+
+func (s *Screen) takeOutput(msg outputMsg) {
+	if msg.runID != s.output.run.id {
+		return // of a run that was open before
+	}
+	s.output.text, s.output.err = msg.text, msg.err
+	s.output.read, s.output.reading, s.output.width = true, false, 0
+}
+
+func (s *Screen) outputBody() body {
+	run := s.output.run
+	if fresh, ok := lo.Find(runsOf(s.project(s.output.dir), s.item.id), sameRun(run.id)); ok {
+		run = fresh
+	}
+	result := body{head: strings.Join([]string{s.itemHead(s.project(s.output.dir)), run.rule, run.state(s.at), "run " + run.id}, "   ")}
+	switch {
+	case run.interactive:
+		result.empty = interactiveText
+	case errors.Is(s.output.err, core.ErrRunNotFound):
+		result.empty = "The folder of this run is gone. fabrk removes it after 30 days"
+	case s.output.err != nil:
+		result.empty = app.Clean(s.output.err.Error())
+	case !s.output.read:
+		result.empty = "reading…"
+	case strings.TrimSpace(s.output.text) == "":
+		result.empty = lo.Ternary(run.active, "it printed nothing yet", "it printed nothing")
+	default:
+		result.lines = s.output.wrapped(s.width)
+	}
+	return result
+}
+
+func (o *output) wrapped(width int) []string {
+	if o.width != width {
+		o.width = width
+		o.lines = strings.Split(ansi.Hardwrap(strings.TrimRight(o.text, "\n "), max(1, width), true), "\n")
+	}
+	return o.lines
+}
+
+// start is the first line on the screen.
+func (o *output) start(height int) int {
+	end := max(0, len(o.lines)-height)
+	if !o.stay {
+		o.top = end
+	}
+	o.top = min(o.top, end)
+	return o.top
+}
+
+func (o *output) scroll(step, height int) {
+	end := max(0, len(o.lines)-height)
+	o.top = max(0, min(o.start(height)+step, end))
+	o.stay = o.top < end
+}

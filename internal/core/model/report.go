@@ -50,7 +50,12 @@ type Report struct {
 }
 
 // RuleReport says where the items of a rule come from and who works on them.
-type RuleReport struct{ Name, Source, Identity string }
+type RuleReport struct {
+	Name     string
+	Source   string
+	Identity string
+	DoneWhen bool `json:",omitempty"` // the end of its command alone does not finish the work
+}
 
 // SourceReport is the current picture of a source.
 type SourceReport struct {

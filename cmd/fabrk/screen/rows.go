@@ -1,0 +1,297 @@
+// Package screen shows all items of all added directories in the terminal.
+package screen
+
+import (
+	"cmp"
+	"fmt"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/samber/lo"
+
+	"github.com/dmalykh/fabrk/internal/app"
+	"github.com/dmalykh/fabrk/internal/core/model"
+)
+
+const silence = 30 * time.Second // the loop saves its report more often
+
+// State is what happens with an item. An item has the first one that one of its rules has.
+type State int
+
+const (
+	Running State = iota
+	Stuck
+	Mistake
+	Queued
+	Waiting
+	Done
+)
+
+func (s State) String() string {
+	return [...]string{"running", "stuck", "mistake", "queued", "waiting", "done"}[s]
+}
+
+// Row is one item with the rule that matters most.
+type Row struct {
+	Dir      string
+	Project  string
+	ItemID   string // only to find it again, never shown
+	Name     string
+	Title    string
+	Stage    string
+	Rule     string
+	Identity string
+	RunID    string
+	Why      string
+	State    State
+	Since    time.Duration // of a run
+}
+
+func (r Row) key() string { return r.Dir + "\x00" + r.ItemID }
+
+// StateText is the state for people.
+func (r Row) StateText() string {
+	if r.State == Running {
+		return "running " + short(r.Since)
+	}
+	return r.State.String()
+}
+
+// Filter says which rows are shown. Empty fields fit everything.
+type Filter struct {
+	Project  string // its directory
+	Identity string
+	Text     string
+	Waiting  bool // also items that wait or are done
+}
+
+func (f Filter) fits(row Row) bool {
+	text := strings.ToLower(strings.Join([]string{row.Name, row.Title, row.Rule, row.Why}, "\n"))
+	return (f.Project == "" || f.Project == row.Dir) && (f.Identity == "" || f.Identity == row.Identity) && strings.Contains(text, strings.ToLower(f.Text))
+}
+
+// Rows returns the items that fit, and counts all of them, also the hidden ones that wait.
+func Rows(view app.Overview, filter Filter, now time.Time) (rows []Row, counts map[State]int) {
+	return pick(allRows(view, now), filter)
+}
+
+func allRows(view app.Overview, now time.Time) []Row {
+	rows := lo.FlatMap(view.Projects, func(project app.ProjectView, _ int) []Row { return projectRows(project, now) })
+	slices.SortStableFunc(rows, func(a, b Row) int {
+		return cmp.Or(cmp.Compare(a.State, b.State), natural(a.Project, b.Project), natural(a.Name, b.Name))
+	})
+	return rows
+}
+
+func pick(all []Row, filter Filter) (rows []Row, counts map[State]int) {
+	rows, counts = []Row{}, map[State]int{}
+	for _, row := range all {
+		if !filter.fits(row) {
+			continue
+		}
+		counts[row.State]++
+		if filter.Waiting || row.State < Waiting {
+			rows = append(rows, row)
+		}
+	}
+	return rows, counts
+}
+
+func projectRows(project app.ProjectView, now time.Time) []Row {
+	report := project.Report
+	rules := lo.KeyBy(report.Rules, func(rule model.RuleReport) string { return rule.Name })
+	events := lo.GroupBy(project.Events, func(event model.Event) string { return event.Item })
+	verdicts := lo.GroupBy(report.Verdicts, func(verdict model.Verdict) string { return verdict.ItemID })
+	var rows []Row
+	add := func(row Row) {
+		row.Dir, row.Project, row.Title = project.Dir, project.Name, report.Titles[row.ItemID]
+		row.Stage = stage(events[row.ItemID], rules[row.Rule], row)
+		rows = append(rows, row)
+	}
+
+	running := map[string]bool{}
+	for _, run := range report.Active {
+		running[run.ItemID] = true
+		why := "as " + run.Identity
+		if !project.Running {
+			why += ", last seen " + clock(report.Time, now)
+		}
+		add(Row{ItemID: run.ItemID, Name: run.Label(), Rule: run.Rule, Identity: run.Identity, RunID: run.ID, Why: why, State: Running, Since: now.Sub(run.Started)})
+	}
+	for _, id := range lo.Uniq(lo.Map(report.Verdicts, func(verdict model.Verdict, _ int) string { return verdict.ItemID })) {
+		if running[id] {
+			continue
+		}
+		main := slices.MinFunc(verdicts[id], func(a, b model.Verdict) int {
+			return cmp.Or(cmp.Compare(stateOf(a), stateOf(b)), cmp.Compare(distance(a), distance(b)))
+		})
+		add(Row{ItemID: id, Name: main.Label(), Rule: main.Rule, Identity: rules[main.Rule].Identity, Why: why(main), State: stateOf(main)})
+	}
+	return rows
+}
+
+func stateOf(verdict model.Verdict) State {
+	if _, queued := verdict.Queued(); queued {
+		return Queued
+	}
+	switch verdict.State {
+	case model.VerdictRunning:
+		return Running
+	case model.VerdictStuck:
+		return Stuck
+	case model.VerdictError:
+		return Mistake
+	case model.VerdictStart:
+		return Queued
+	case model.VerdictDone:
+		return Done
+	default:
+		return Waiting
+	}
+}
+
+// distance says how far a rule is from wanting its item. One with a true condition is always closer than one without.
+func distance(verdict model.Verdict) int {
+	if verdict.State == model.VerdictNoMatch {
+		return 1000 + len(verdict.Missing)
+	}
+	return len(verdict.Missing)
+}
+
+func why(verdict model.Verdict) string {
+	if reason, queued := verdict.Queued(); queued {
+		return reason
+	}
+	switch {
+	case verdict.State == model.VerdictStart:
+		return "starts now"
+	case len(verdict.Missing) > 1:
+		return fmt.Sprintf("%s  +%d", verdict.Missing[0], len(verdict.Missing)-1)
+	case len(verdict.Missing) == 1:
+		return verdict.Missing[0]
+	default:
+		return verdict.Why
+	}
+}
+
+const (
+	reasonExit = "exit 0"
+	reasonDone = "done_when is true"
+)
+
+// stage lists the rules that finished their work on an item, and the one that is next or running.
+func stage(events []model.Event, current model.RuleReport, row Row) string {
+	var steps []string
+	for _, event := range events {
+		// A command with done_when that ended by itself did not finish its work when its rule is still the current one.
+		finished := event.Reason == reasonDone || event.Reason == reasonExit && (!current.DoneWhen || event.Rule != current.Name || row.State == Done)
+		if event.Type == model.EventEnd && finished {
+			steps = append(steps, event.Rule+" ✓")
+		}
+	}
+	steps = lo.Uniq(steps)
+	if row.State != Done {
+		steps = append(steps, row.Rule)
+	}
+	return strings.Join(steps, " → ")
+}
+
+// ProjectRow is one added directory.
+type ProjectRow struct {
+	Dir       string
+	Name      string
+	State     string
+	Problem   bool // the state is one
+	Runs      string
+	NextPoll  string
+	LastEvent string
+	Items     int
+	Queued    int
+	Stuck     int
+}
+
+// Projects returns all directories in the order they were added.
+func Projects(view app.Overview, now time.Time) []ProjectRow {
+	return lo.Map(view.Projects, func(project app.ProjectView, _ int) ProjectRow {
+		report := project.Report
+		row := ProjectRow{Dir: project.Dir, Name: project.Name}
+		row.State, row.Problem = projectState(project, now)
+		if report.Time.IsZero() {
+			return row
+		}
+		_, counts := Rows(app.Overview{Projects: []app.ProjectView{project}}, Filter{}, now)
+		row.Queued, row.Stuck = counts[Queued], counts[Stuck]
+		row.Runs = fmt.Sprintf("%d/%d", lo.CountBy(report.Active, func(run model.Run) bool { return !run.Interactive }), report.MaxParallel)
+		row.Items = len(lo.Uniq(lo.FlatMap(report.Sources, func(source model.SourceReport, _ int) []string { return source.ItemIDs })))
+		if project.Running && len(report.Sources) > 0 {
+			next := slices.MinFunc(report.Sources, func(a, b model.SourceReport) int { return a.Next.Compare(b.Next) }).Next
+			row.NextPoll = short(max(0, next.Sub(now)))
+		}
+		if last, ok := lo.Last(project.Events); ok {
+			row.LastEvent = strings.TrimSpace(clock(last.Time, now) + " " + string(last.Type) + " " + last.Label())
+		}
+		return row
+	})
+}
+
+func projectState(project app.ProjectView, now time.Time) (text string, problem bool) {
+	report := project.Report
+	failed, anyFailed := lo.Find(report.Sources, func(source model.SourceReport) bool { return source.Error != "" })
+	switch {
+	case project.Err != nil:
+		return project.Err.Error(), true
+	case report.Time.IsZero():
+		return "has not run yet", false
+	case report.ConfigError != "":
+		return "configuration error: " + report.ConfigError, true
+	case !project.Running:
+		return "not running, last seen " + clock(report.Time, now), false
+	case now.Sub(report.Time) > silence:
+		return "silent since " + clock(report.Time, now), true
+	case anyFailed:
+		return "last poll of " + failed.Name + " failed: " + failed.Error, true
+	default:
+		return "running since " + clock(report.Started, now), false
+	}
+}
+
+var digits = regexp.MustCompile(`\d+|\D+`)
+
+// natural compares numbers in texts as numbers: ui#9 comes before ui#48.
+func natural(a, b string) int {
+	left, right := digits.FindAllString(a, -1), digits.FindAllString(b, -1)
+	return slices.CompareFunc(left, right, func(a, b string) int {
+		first, err := strconv.ParseUint(a, 10, 64)
+		second, otherErr := strconv.ParseUint(b, 10, 64)
+		if err == nil && otherErr == nil {
+			return cmp.Compare(first, second)
+		}
+		return cmp.Compare(a, b)
+	})
+}
+
+// short is a duration without small parts: 40s, 12m, 3h, 2d.
+func short(duration time.Duration) string {
+	switch {
+	case duration < time.Minute:
+		return fmt.Sprintf("%ds", int(max(0, duration).Seconds()))
+	case duration < time.Hour:
+		return fmt.Sprintf("%dm", int(duration.Minutes()))
+	case duration < 48*time.Hour:
+		return fmt.Sprintf("%dh", int(duration.Hours()))
+	default:
+		return fmt.Sprintf("%dd", int(duration.Hours()/24))
+	}
+}
+
+// clock is the time of a day, with the date when it is not today.
+func clock(at, now time.Time) string {
+	at, now = at.Local(), now.Local()
+	if at.Format(time.DateOnly) == now.Format(time.DateOnly) {
+		return at.Format("15:04")
+	}
+	return at.Format("2 Jan 15:04")
+}

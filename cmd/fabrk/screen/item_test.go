@@ -1,0 +1,151 @@
+package screen
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+
+	"github.com/dmalykh/fabrk/internal/app"
+	"github.com/dmalykh/fabrk/internal/core"
+	"github.com/dmalykh/fabrk/internal/core/model"
+)
+
+func history(minutes int, kind model.EventType, rule, id, reason string) model.Event {
+	return model.Event{Type: kind, Rule: rule, Identity: "me", Item: "b#7", Name: "b#7", RunID: id, Reason: reason, Time: t0.Add(time.Duration(-minutes) * time.Minute)}
+}
+
+func busyItem(interactive bool) app.Overview {
+	return overview(
+		project("other", model.Report{Verdicts: []model.Verdict{verdict("fix", "a#1", model.VerdictStart, "")}}),
+		project("p", model.Report{
+			Titles:   map[string]string{"b#7": "Fix it"},
+			Verdicts: []model.Verdict{verdict("review", "b#7", model.VerdictWaits, "x and y", "x is false", "y is false"), verdict("fix", "b#7", model.VerdictRunning, "run run3")},
+			Active:   []model.Run{{ID: "run3", Rule: "fix", Identity: "writer", ItemID: "b#7", ItemName: "b#7", Started: t0.Add(-2 * time.Minute), Interactive: interactive}},
+		},
+			history(90, model.EventSeen, "", "", ""),
+			history(80, model.EventStart, "review", "run1", "run run1 as me"), history(70, model.EventEnd, "review", "run1", "exit 0"),
+			history(60, model.EventStart, "fix", "run2", "run run2 as me"), history(30, model.EventEnd, "fix", "run2", "exit 1"),
+			history(2, model.EventStart, "fix", "run3", "run run3 as writer"),
+		),
+	)
+}
+
+func TestItemView(t *testing.T) {
+	p := open(t, busyItem(false))
+	assert.Contains(t, p.marked(), "b#7")
+	p.press("down", "up", "enter")
+	text := p.sees()
+	assert.Contains(t, text, "b#7  Fix it")
+	assert.Regexp(t, `(?s)review +as reviewer +waiting\n +x is false\n +y is false\n +fix +as writer +running`, text)
+	assert.Regexp(t, `(?s)17:58 +fix +as writer +running 2m +run3.*17:00 +fix +as me +exit 1 after 30m +run2.*16:40 +review +as me +exit 0 after 10m +run1`, text)
+	assert.Regexp(t, `(?s)HISTORY.*17:58:00 +start +fix.*16:30:00 +seen`, text)
+	assert.Contains(t, p.marked(), "run3", "the newest run can be opened at once")
+	p.press("esc")
+	assert.Contains(t, p.marked(), "b#7")
+	p.hasItems()
+}
+
+func numbered(count int) string {
+	var text strings.Builder
+	for index := range count {
+		fmt.Fprintf(&text, "line-%d\n", index+1)
+	}
+	return text.String()
+}
+
+func TestLiveOutput(t *testing.T) {
+	p := open(t, busyItem(false))
+	p.source.text = numbered(100)
+	p.press("enter", "enter")
+	assert.Equal(t, []string{"tail /p run3"}, p.source.calls)
+	assert.Contains(t, p.sees(), "running 2m   run run3")
+	assert.Contains(t, p.sees(), "line-100")
+	p.source.text = numbered(101)
+	p.look()
+	assert.Contains(t, p.sees(), "line-101", "it follows")
+
+	p.press("up", "up")
+	p.source.text = numbered(105)
+	p.look()
+	assert.NotContains(t, p.sees(), "line-100\n", "it stays where the person reads")
+	assert.Contains(t, p.sees(), "line-99")
+	p.press("G")
+	p.source.text = numbered(110)
+	p.look()
+	assert.Contains(t, p.sees(), "line-110")
+	p.press("g")
+	assert.Contains(t, p.sees(), "line-1\n")
+
+	p.press("esc")
+	assert.Contains(t, p.sees(), "HISTORY")
+	before := len(p.source.calls)
+	p.look()
+	assert.Len(t, p.source.calls, before, "nobody looks at it")
+
+	p.press("down")
+	p.source.text, p.source.err = "", core.ErrRunNotFound
+	p.press("enter")
+	assert.Equal(t, "tail /p run2", p.source.calls[before])
+	assert.Contains(t, p.sees(), "folder of this run is gone")
+	p.source.err = nil
+	p.look()
+	assert.Contains(t, p.sees(), "it printed nothing")
+}
+
+func TestInteractiveRunHasNoOutput(t *testing.T) {
+	p := open(t, busyItem(true))
+	p.press("enter", "enter")
+	assert.Contains(t, p.sees(), "This is an interactive session, it has no output here")
+	assert.Empty(t, p.source.calls)
+}
+
+func TestRetryKey(t *testing.T) {
+	p := open(t, sample())
+	p.press("r")
+	assert.Contains(t, p.sees(), "only a stuck item can be tried again")
+	assert.Empty(t, p.source.calls)
+	p.press("down", "r")
+	assert.Equal(t, []string{"retry /alpha review api#2"}, p.source.calls)
+	assert.Contains(t, p.sees(), "api#2 will be tried again")
+	p.press("enter", "r")
+	assert.Len(t, p.source.calls, 2, "also on the page of the item")
+	p.source.err = errors.New("no\x1b[2J disk")
+	p.press("r")
+	assert.Contains(t, p.sees(), "no disk")
+	p.source.view.Running = false
+	p.source.err = nil
+	p.look()
+	p.press("r")
+	assert.Contains(t, p.sees(), "will be tried again when fabrk runs")
+}
+
+func TestServiceKey(t *testing.T) {
+	p := open(t, sample())
+	p.press("s")
+	assert.Contains(t, p.sees(), "Stop the service? Running commands go on. y/n")
+	assert.Empty(t, p.source.calls)
+	p.press("n")
+	assert.NotContains(t, p.sees(), "y/n")
+	p.press("s", "enter", "s", "y")
+	assert.Equal(t, []string{"stop"}, p.source.calls)
+	assert.Contains(t, p.sees(), "fabrk stopped; running commands go on")
+
+	p.source.view.Running = false
+	p.look()
+	assert.Contains(t, p.sees(), "not running, s starts it")
+	p.press("s")
+	assert.Equal(t, []string{"stop", "start"}, p.source.calls)
+	assert.Contains(t, p.sees(), "fabrk started")
+	p.source.err = errors.New("no disk")
+	p.press("s")
+	assert.Contains(t, p.sees(), "no disk")
+
+	_, cmd := p.screen.Update(keyOf("s"))
+	assert.NotNil(t, cmd)
+	_, again := p.screen.Update(keyOf("s"))
+	assert.Nil(t, again, "it starts already")
+}

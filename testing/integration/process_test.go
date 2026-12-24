@@ -134,11 +134,22 @@ func (w *world) start(dirs ...string) *process {
 	p.Stdout, p.Stderr = p.out, p.out
 	require.NoError(w.t, p.Start())
 	w.t.Cleanup(func() {
-		_ = os.Remove(filepath.Join(w.fake, "hold")) // lets every fake claude end
 		_ = p.Process.Kill()
 		_ = p.Wait()
+		w.endRuns()
 	})
 	return p
+}
+
+// endRuns lets every fake claude end, and waits until its wrapper wrote the exit code. Nothing may write while the folder is deleted.
+func (w *world) endRuns() {
+	_ = os.Remove(filepath.Join(w.fake, "hold"))
+	for deadline := time.Now().Add(soon); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		runs, _ := filepath.Glob(filepath.Join(w.root, "*", ".fabrk", "runs", "*"))
+		if lo.EveryBy(runs, func(run string) bool { _, err := os.Stat(filepath.Join(run, "exit")); return err == nil }) {
+			return
+		}
+	}
 }
 
 func (w *world) hold() { w.write("fake/hold", "") }

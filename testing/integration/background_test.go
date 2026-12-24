@@ -29,8 +29,8 @@ func (w *world) fails(args ...string) string {
 func (w *world) background() {
 	w.t.Helper()
 	w.t.Cleanup(func() {
-		_ = os.Remove(filepath.Join(w.fake, "hold"))
 		_ = w.command(fabrk, "stop").Run()
+		w.endRuns()
 	})
 	assert.Contains(w.t, w.fabrk("start"), "started")
 }
