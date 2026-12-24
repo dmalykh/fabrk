@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -89,9 +88,9 @@ func (c *terminal) callFor(ctx context.Context, args ...string) (code int, stdou
 	return code, out.String(), errOut.String()
 }
 
-func TestCheckOK(t *testing.T) {
+func TestValidateOK(t *testing.T) {
 	c := newTerminal(t)
-	code, out, _ := c.call("check", c.project("one", rules))
+	code, out, _ := c.call("validate", c.project("one", rules))
 	assert.Equal(t, 0, code)
 	for _, want := range []string{"one: ok, 1 source, 2 rules", "issues", "every 5m", "implement", "as me", `when contains(item.labels, "ready") && length(item.blocked_by) == 0`, "always", "done when item.closed"} {
 		assert.Contains(t, out, want)
@@ -99,154 +98,38 @@ func TestCheckOK(t *testing.T) {
 	assert.NotContains(t, out, "s3cret")
 }
 
-func TestCheckPrintsAllErrors(t *testing.T) {
+func TestValidatePrintsAllErrors(t *testing.T) {
 	c := newTerminal(t)
-	code, _, errOut := c.call("check", c.project("one", strings.ReplaceAll(rules, "identity = identity.me\n  workdir", "identity = identity.you\n  workdir")+"wen = 1"), c.project("two", "x = 1"))
+	code, _, errOut := c.call("validate", c.project("one", strings.ReplaceAll(rules, "identity = identity.me\n  workdir", "identity = identity.you\n  workdir")+"wen = 1"), c.project("two", "x = 1"))
 	assert.Equal(t, 1, code)
 	for _, want := range []string{"one: ", "identity.you", "wen", "two: "} {
 		assert.Contains(t, errOut, want)
 	}
 }
 
-func TestRunRefusesBrokenConfig(t *testing.T) {
-	c := newTerminal(t)
-	good := c.project("good", rules)
-	code, _, errOut := c.call("run", good, c.project("bad", "x = 1"))
-	assert.Equal(t, 1, code)
-	assert.Contains(t, errOut, "bad: ")
-	assert.NoFileExists(t, filepath.Join(good, "polled"))
-}
-
-func TestRunTwiceSameDir(t *testing.T) {
+func TestPlanTable(t *testing.T) {
 	c := newTerminal(t)
 	dir := c.project("one", rules)
-	require.NoError(t, os.Symlink(dir, filepath.Join(c.root, "link")))
-	ctx, stop := context.WithCancel(t.Context())
-	type result struct {
-		code   int
-		stdout string
-	}
-	ended := make(chan result, 1)
-	go func() {
-		code, out, _ := c.callFor(ctx, "run", dir, filepath.Join(c.root, "link"))
-		ended <- result{code, out}
-	}()
-	require.Eventually(t, func() bool { _, err := os.Stat(filepath.Join(dir, "polled")); return err == nil }, 10*time.Second, 10*time.Millisecond)
-
-	code, _, errOut := c.call("run", dir)
-	assert.Equal(t, 1, code)
-	assert.Contains(t, errOut, dir+": fabrk is already running here")
-
-	require.Eventually(t, func() bool {
-		_, out, _ := c.call("ps", dir)
-		return strings.Contains(out, "a#2")
-	}, 10*time.Second, 50*time.Millisecond)
-	_, out, _ := c.call("ps", dir)
-	assert.Contains(t, out, "running since")
-	assert.Regexp(t, `source issues   2 items   polled \d+s ago   next in 4m`, out)
-	stop()
-	first := <-ended
-	assert.Equal(t, 0, first.code, "the link is the same directory")
-	assert.Contains(t, first.stdout, "2 items: 1 ")
-	assert.NotContains(t, first.stdout, "item.blocked_by", "reasons are in ps")
-}
-
-func TestDryTable(t *testing.T) {
-	c := newTerminal(t)
-	dir := c.project("one", rules)
-	code, out, _ := c.call("dry", dir)
+	code, out, _ := c.call("plan", dir)
 	assert.Equal(t, 0, code)
 	assert.Regexp(t, `implement +a#1 +a#1 +start`, out)
 	assert.Regexp(t, `implement +a#2 .*waits: length\(item.blocked_by\) == 0   \[item.blocked_by = \["a#1"\]\]`, out)
 	assert.NoDirExists(t, filepath.Join(dir, ".fabrk"))
 }
 
-func saveReport(t *testing.T, dir string, report model.Report) {
-	t.Helper()
-	text, err := json.Marshal(report)
-	require.NoError(t, err)
-	require.NoError(t, os.MkdirAll(filepath.Join(dir, ".fabrk"), 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, ".fabrk", "report.json"), text, 0o600))
-}
-
-func sampleReport() model.Report {
-	now := time.Now()
-	verdict := func(rule, item string, state model.VerdictState, why string) model.Verdict {
-		return model.Verdict{Rule: rule, ItemID: item, State: state, Why: why}
-	}
-	return model.Report{
-		Time: now, Started: now.Add(-time.Hour), ConfigLoaded: now.Add(-time.Minute), MaxParallel: 3,
-		Sources: []model.SourceReport{
-			{Name: "issues", Polled: now.Add(-time.Minute), Next: now.Add(4 * time.Minute), ItemIDs: []string{"p#1", "p#2", "p#3", "p#4\x1b[2J"}, Rules: []string{"implement", "close"}},
-			{Name: "prs", Error: "no network\x1b[2J"},
-		},
-		Verdicts: []model.Verdict{
-			verdict("implement", "p#1", model.VerdictRunning, "run k3m9x2p7q4ab, done when: item.pr"),
-			verdict("implement", "p#2", model.VerdictWaits, `length(item.blocked_by) == 0   [item.blocked_by = ["p#1"]]`),
-			{Rule: "implement", ItemID: "p#3", Name: "third", State: model.VerdictNoMatch, Why: "labels"},
-			verdict("implement", "p#4\x1b[2J", model.VerdictStuck, "failed 4 times"),
-			verdict("close", "p#1", model.VerdictRunning, "implement is running"),
-			verdict("close", "p#2", model.VerdictNoMatch, "merged"),
-			verdict("close", "p#3", model.VerdictNoMatch, "merged"),
-			verdict("close", "p#4\x1b[2J", model.VerdictDone, "already done"),
-		},
-		Active: []model.Run{
-			{ID: "k3m9x2p7q4ab", Rule: "implement", Identity: "writer", ItemID: "p#1", Started: now.Add(-12 * time.Minute)},
-			{ID: "goneitemrun1", Rule: "implement", Identity: "writer", ItemID: "p#9", ItemName: "ninth", Started: now.Add(-3 * time.Hour), Interactive: true},
-		},
-	}
-}
-
-func TestPs(t *testing.T) {
-	c := newTerminal(t)
-	dir := c.project("one", rules)
-	saveReport(t, dir, sampleReport())
-	code, out, errOut := c.call("ps", dir)
-	assert.Equal(t, 0, code, errOut)
-	assert.Contains(t, out, "one   not running")
-	assert.Contains(t, out, "1 of 3 runs, 1 interactive")
-	assert.Regexp(t, `source issues   4 items   polled 1m ago\n`, out, "without the next poll, because fabrk is not running")
-	assert.Regexp(t, `p#1 +implement +running 12m +run k3m9x2p7q4ab as writer, done when: item.pr`, out)
-	assert.Regexp(t, `p#2 +implement +waits +length\(item.blocked_by\) == 0`, out)
-	assert.Regexp(t, `third +- +no rule +implement: labels; close: merged`, out)
-	assert.Regexp(t, `p#4.* +implement +stuck +failed 4 times`, out)
-	assert.Regexp(t, `ninth +implement +running 3h +run goneitemrun1 as writer`, out)
-	assert.Contains(t, out, "last poll failed: no network")
-	assert.NotContains(t, out, "\x1b")
-}
-
-func TestPsNeverRan(t *testing.T) {
-	c := newTerminal(t)
-	code, out, _ := c.call("ps", c.project("one", rules))
-	assert.Equal(t, 0, code)
-	assert.Contains(t, out, "one   has not run yet")
-}
-
-func TestPsWithBrokenConfig(t *testing.T) {
-	c := newTerminal(t)
-	dir := c.project("one", "x = 1")
-	report := sampleReport()
-	report.ConfigError = "rules.hcl:1: x"
-	saveReport(t, dir, report)
-	code, out, _ := c.call("ps", dir)
-	assert.Equal(t, 0, code)
-	assert.Contains(t, out, "p#1")
-	assert.Contains(t, out, "configuration error: rules.hcl:1: x")
-}
-
-func TestAddThenRunFromElsewhere(t *testing.T) {
+func TestAddThenWorkFromElsewhere(t *testing.T) {
 	c := newTerminal(t)
 	one, two := c.project("one", rules), c.project("two", rules)
 	code, out, errOut := c.call("add", "--dir", one, "--dir", two)
 	assert.Equal(t, 0, code, errOut)
 	assert.Contains(t, out, one)
 	t.Chdir(t.TempDir())
-	code, out, _ = c.call("check")
+	code, out, _ = c.call("validate")
 	assert.Equal(t, 0, code)
 	assert.Contains(t, out, "one: ok")
 	assert.Contains(t, out, "two: ok")
 
-	_, out, _ = c.call("check", one)
+	_, out, _ = c.call("validate", one)
 	assert.NotContains(t, out, "two: ok")
 }
 
@@ -297,13 +180,13 @@ func TestAddErrors(t *testing.T) {
 func TestNothingAdded(t *testing.T) {
 	c := newTerminal(t)
 	t.Chdir(c.project("one", rules))
-	for _, command := range []string{"check", "dry", "ps"} {
+	for _, command := range []string{"validate", "plan"} {
 		code, _, errOut := c.call(command)
 		assert.Equal(t, 1, code, command)
 		assert.Contains(t, errOut, "no directories added", command)
 		assert.Contains(t, errOut, "fabrk add <dir>", command)
 	}
-	code, out, _ := c.call("check", ".")
+	code, out, _ := c.call("validate", ".")
 	assert.Equal(t, 0, code)
 	assert.Contains(t, out, "one: ok")
 }
@@ -324,40 +207,68 @@ func TestRemove(t *testing.T) {
 	c.call("add", "--dir", one, "--dir", two)
 	code, _, _ := c.call("remove", "--dir", one)
 	assert.Equal(t, 0, code)
-	_, out, _ := c.call("check")
+	_, out, _ := c.call("validate")
 	assert.NotContains(t, out, "one: ok")
 	assert.Contains(t, out, "two: ok")
 	assert.FileExists(t, filepath.Join(one, "rules.hcl"))
 }
 
-func TestOutputCommand(t *testing.T) {
+func TestPlanNamesALimitOnce(t *testing.T) {
+	assert.Equal(t, "limit: 3 in total", decision(model.Verdict{State: model.VerdictLimit, Why: "limit: 3 in total"}))
+	assert.Equal(t, "stuck: failed", decision(model.Verdict{State: model.VerdictStuck, Why: "failed"}))
+	assert.Equal(t, "start", decision(model.Verdict{State: model.VerdictStart}))
+}
+
+func TestForeground(t *testing.T) {
 	c := newTerminal(t)
 	dir := c.project("one", rules)
-	run := filepath.Join(dir, ".fabrk", "runs", "k3m9x2p7q4ab")
-	require.NoError(t, os.MkdirAll(run, 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(run, "run.json"), []byte("{}"), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(run, "stdout"), []byte("hello s3cret-value\n"), 0o600))
-	c.call("add", "--dir", dir)
-	code, out, _ := c.call("output", "k3m9x2p7q4ab")
-	assert.Equal(t, 0, code)
-	assert.Equal(t, "hello ***\n", out)
-	code, _, errOut := c.call("output", "nope")
+	c.call("add", dir)
+	ctx, stop := context.WithCancel(t.Context())
+	type result struct {
+		code   int
+		stdout string
+	}
+	ended := make(chan result, 1)
+	go func() {
+		code, out, _ := c.callFor(ctx, "start", "--foreground")
+		ended <- result{code, out}
+	}()
+	require.Eventually(t, func() bool {
+		text, _ := os.ReadFile(filepath.Join(dir, ".fabrk", "report.json"))
+		return strings.Contains(string(text), "a#2")
+	}, 10*time.Second, 10*time.Millisecond)
+
+	code, _, errOut := c.call("start", "--foreground")
 	assert.Equal(t, 1, code)
-	assert.Contains(t, errOut, "nope")
+	assert.Contains(t, errOut, "already running")
+	stop()
+	first := <-ended
+	assert.Equal(t, 0, first.code)
+	assert.Contains(t, first.stdout, "2 items: 1 ")
+	assert.NotContains(t, first.stdout, "item.blocked_by", "the log has no reasons")
 }
 
 func TestUsage(t *testing.T) {
 	c := newTerminal(t)
-	for _, args := range [][]string{{"nope"}, {"add"}, {"remove"}, {"add", "--nope", "dir"}, {"output"}, {"run", "--nope"}} {
+	for _, args := range [][]string{{"nope"}, {"-"}, {"add"}, {"remove"}, {"add", "--nope", "dir"}, {"start", "--nope"}, {"start", "."}, {"stop", "now"}} {
 		code, _, errOut := c.call(args...)
 		assert.Equal(t, 2, code, args)
 		assert.NotEmpty(t, errOut, args)
 	}
-	for _, args := range [][]string{{}, {"help"}, {"--help"}, {"run", "--help"}} {
+	for _, args := range [][]string{{}, {"help"}, {"--help"}, {"-h"}, {"start", "--help"}} {
 		code, out, _ := c.call(args...)
 		assert.Equal(t, 0, code, args)
-		assert.Contains(t, out, "fabrk run", args)
+		assert.Contains(t, out, "fabrk start", args)
 		assert.NotContains(t, out, "wrap", args)
+	}
+}
+
+func TestOldCommands(t *testing.T) {
+	c := newTerminal(t)
+	for old, want := range map[string]string{"run": "fabrk start", "ps": "use: fabrk\n", "output": "open the item", "check": "fabrk validate", "dry": "fabrk plan"} {
+		code, _, errOut := c.call(old, "x")
+		assert.Equal(t, 2, code, old)
+		assert.Contains(t, errOut, want, old)
 	}
 }
 

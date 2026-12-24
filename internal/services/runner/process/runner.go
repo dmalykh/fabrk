@@ -274,26 +274,6 @@ func (r *Runner) List(ctx context.Context) ([]model.Run, error) {
 	return runs, nil
 }
 
-// Output returns what the command wrote to FABRK_OUTPUT, or else its stdout.
-func (r *Runner) Output(_ context.Context, runID string) ([]byte, error) {
-	if !runIDPattern.MatchString(runID) {
-		return nil, core.ErrRunNotFound
-	}
-	if _, err := os.Stat(filepath.Join(r.runDir(runID), runFile)); err != nil {
-		return nil, core.ErrRunNotFound
-	}
-	for _, name := range []string{outputFile, stdoutFile} {
-		text, err := os.ReadFile(filepath.Join(r.runDir(runID), name))
-		if err == nil {
-			return text, nil
-		}
-		if !errors.Is(err, fs.ErrNotExist) {
-			return nil, fmt.Errorf("output of run %s: %w", runID, err)
-		}
-	}
-	return nil, nil
-}
-
 func (r *Runner) Tail(_ context.Context, runID string, limit int64) ([]model.Output, error) {
 	if !runIDPattern.MatchString(runID) {
 		return nil, core.ErrRunNotFound

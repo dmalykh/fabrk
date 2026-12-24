@@ -323,15 +323,12 @@ func TestOutput(t *testing.T) {
 		start(t, runner, run)
 		waitEnd(t, runner, run)
 	}
-	got, err := runner.Output(t.Context(), written.ID)
-	require.NoError(t, err)
-	assert.Equal(t, "result\n", string(got))
-	got, err = runner.Output(t.Context(), printed.ID)
-	require.NoError(t, err)
-	assert.Equal(t, "printed\n", string(got))
-	for _, id := range []string{model.NewRunID(), "../" + printed.ID, ""} {
-		_, err = runner.Output(t.Context(), id)
-		assert.ErrorIs(t, err, core.ErrRunNotFound, id)
+	for id, want := range map[string]model.Output{
+		written.ID: {Name: "output", Text: "result\n"}, printed.ID: {Name: "stdout", Text: "printed\n"},
+	} {
+		got, err := runner.Tail(t.Context(), id, 1000)
+		require.NoError(t, err)
+		assert.Equal(t, []model.Output{want}, got)
 	}
 }
 

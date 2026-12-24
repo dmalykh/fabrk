@@ -2,12 +2,15 @@ package integration
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/dmalykh/fabrk/pkg/flock"
 )
 
 func (w *world) fabrk(args ...string) string {
@@ -15,6 +18,12 @@ func (w *world) fabrk(args ...string) string {
 	output, err := w.command(fabrk, args...).CombinedOutput()
 	require.NoError(w.t, err, string(output))
 	return string(output)
+}
+
+func (w *world) worksOn(dir string) bool {
+	held, err := flock.Held(filepath.Join(w.root, dir, ".fabrk", "run.lock"))
+	require.NoError(w.t, err)
+	return held
 }
 
 func TestServiceNoticesAddAndRemove(t *testing.T) {
@@ -30,7 +39,7 @@ func TestServiceNoticesAddAndRemove(t *testing.T) {
 	w.eventually(func() bool { return len(w.log("end")) == 2 })
 
 	w.fabrk("remove", "--dir", "one")
-	w.eventually(func() bool { return strings.Contains(w.ps("one"), "not running") })
+	w.eventually(func() bool { return !w.worksOn("one") })
 	w.write("one/items.json", `[{"id":"a"},{"id":"c"}]`)
 	w.write("two/items.json", `[{"id":"b"},{"id":"d"}]`)
 	w.waitLog("end", 3)
@@ -65,7 +74,7 @@ func TestServiceRunsOnce(t *testing.T) {
 	w.fabrk("add", "--dir", "p")
 	w.start()
 	w.waitLog("end", 1)
-	output, err := w.command(fabrk, "run").CombinedOutput()
+	output, err := w.command(fabrk, "start", "--foreground").CombinedOutput()
 	require.Error(t, err)
 	assert.Contains(t, string(output), "already running")
 }

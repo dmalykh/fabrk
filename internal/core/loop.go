@@ -10,6 +10,6 @@ import (
 type Loop interface {
 	// Run returns nil when ctx ends. Running commands go on.
 	Run(ctx context.Context, cfg model.Config, reloads <-chan model.Reload) error
-	// Dry polls once and starts nothing.
-	Dry(ctx context.Context, cfg model.Config) ([]model.Verdict, error)
+	// Plan polls once and starts nothing.
+	Plan(ctx context.Context, cfg model.Config) ([]model.Verdict, error)
 }

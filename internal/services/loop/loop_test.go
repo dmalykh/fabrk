@@ -440,10 +440,10 @@ func TestHistoryAfterRestart(t *testing.T) {
 	assert.Equal(t, before, f.events())
 }
 
-func TestDryStartsNothing(t *testing.T) {
+func TestPlanStartsNothing(t *testing.T) {
 	f := newFixture(t, item("a", "key", "k1"), item("b", "key", "k1", "skip", "yes"))
 	f.cfg.Rules[0].When = mock.Condition(func(item model.Item) (bool, error) { return field(item, "skip") == "", nil })
-	verdicts, err := f.loop().Dry(t.Context(), f.cfg)
+	verdicts, err := f.loop().Plan(t.Context(), f.cfg)
 	require.NoError(t, err)
 	assert.Equal(t, []model.VerdictState{model.VerdictStart, model.VerdictNoMatch},
 		lo.Map(verdicts, func(verdict model.Verdict, _ int) model.VerdictState { return verdict.State }))
@@ -451,7 +451,7 @@ func TestDryStartsNothing(t *testing.T) {
 	assert.Empty(t, f.events())
 
 	f.answers.set(errors.New("no network"))
-	_, err = f.loop().Dry(t.Context(), f.cfg)
+	_, err = f.loop().Plan(t.Context(), f.cfg)
 	assert.ErrorContains(t, err, "no network")
 }
 

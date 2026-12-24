@@ -3,6 +3,7 @@ package integration
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -16,6 +17,8 @@ import (
 	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/dmalykh/fabrk/internal/core/model"
 )
 
 const (
@@ -128,9 +131,13 @@ type process struct {
 	out *bytes.Buffer
 }
 
+// start adds the directories and works in the foreground.
 func (w *world) start(dirs ...string) *process {
 	w.t.Helper()
-	p := &process{Cmd: w.command(fabrk, append([]string{"run"}, dirs...)...), out: &bytes.Buffer{}}
+	if len(dirs) > 0 {
+		w.fabrk(append([]string{"add"}, dirs...)...)
+	}
+	p := &process{Cmd: w.command(fabrk, "start", "--foreground"), out: &bytes.Buffer{}}
 	p.Stdout, p.Stderr = p.out, p.out
 	require.NoError(w.t, p.Start())
 	w.t.Cleanup(func() {
@@ -181,10 +188,18 @@ func (w *world) eventually(condition func() bool, args ...any) {
 	require.Eventually(w.t, condition, soon, 20*time.Millisecond, args...)
 }
 
-func (w *world) ps(dir string) string {
-	output, err := w.command(fabrk, "ps", dir).CombinedOutput()
-	assert.NoError(w.t, err, string(output))
-	return string(output)
+// status is what the last report says, one line per item and rule.
+func (w *world) status(dir string) string {
+	text, err := os.ReadFile(filepath.Join(w.root, dir, ".fabrk", "report.json"))
+	if err != nil {
+		return ""
+	}
+	var report model.Report
+	require.NoError(w.t, json.Unmarshal(text, &report))
+	lines := lo.Map(report.Verdicts, func(verdict model.Verdict, _ int) string {
+		return strings.Join([]string{verdict.ItemID, verdict.Rule, string(verdict.State), verdict.Why}, " ")
+	})
+	return "configuration error: " + report.ConfigError + "\n" + strings.Join(lines, "\n")
 }
 
 func (w *world) history(dir string) string {
@@ -279,7 +294,8 @@ func TestTwoRulesAndTwoConfigsOneItem(t *testing.T) {
 	if strings.Contains(w.log("start")[0], "third") {
 		other = "one"
 	}
-	assert.Regexp(t, `a +\w+ +waits +.*`+w.root, w.ps(other), "ps names who has the item")
+	w.eventually(func() bool { return strings.Contains(w.status(other), "waits") })
+	assert.Regexp(t, `a \w+ waits .*`+w.root, w.status(other), "it names who has the item")
 	w.letGo()
 	w.waitLog("end", 3)
 	w.noOverlap()
@@ -301,7 +317,7 @@ func TestKilledRunStartsAgain(t *testing.T) {
 	w.waitHistory("p", `"stuck"`)
 	time.Sleep(quiet)
 	assert.Len(t, w.log("start"), 2)
-	assert.Regexp(t, `a +work +stuck +failed 2 times`, w.ps("p"))
+	assert.Regexp(t, `a work stuck failed 2 times`, w.status("p"))
 }
 
 func TestInteractive(t *testing.T) {
@@ -350,11 +366,11 @@ func TestWaitingChain(t *testing.T) {
 	  {"id":"c","ready":true,"blocked_by":[]}, {"id":"d","ready":false,"blocked_by":["a"]}]`)
 	w.start("p")
 	w.waitLog("end", 1)
-	w.eventually(func() bool { return strings.Contains(w.ps("p"), "waits") })
-	table := w.ps("p")
-	assert.Regexp(t, `a +work +waits +length\(item.blocked_by\) == 0   \[item.blocked_by = \["b"\]\]`, table)
-	assert.Regexp(t, `b +work +waits +length\(item.blocked_by\) == 0   \[item.blocked_by = \["c"\]\]`, table)
-	assert.Regexp(t, `d +- +no rule`, table)
+	w.eventually(func() bool { return strings.Contains(w.status("p"), "waits") })
+	table := w.status("p")
+	assert.Regexp(t, `a work waits length\(item.blocked_by\) == 0   \[item.blocked_by = \["b"\]\]`, table)
+	assert.Regexp(t, `b work waits length\(item.blocked_by\) == 0   \[item.blocked_by = \["c"\]\]`, table)
+	assert.Regexp(t, `d work no match`, table)
 
 	w.write("p/items.json", `[{"id":"a","ready":true,"blocked_by":["b"]},{"id":"b","ready":true,"blocked_by":[]}]`)
 	w.waitLog("end", 2)
@@ -371,12 +387,12 @@ func TestReloadWhileRunning(t *testing.T) {
 	w.waitLog("start", 1)
 
 	w.write("p/rules.hcl", head+first+"\nwen = 1")
-	w.eventually(func() bool { return strings.Contains(w.ps("p"), "configuration error: rules.hcl:") })
+	w.eventually(func() bool { return strings.Contains(w.status("p"), "configuration error: rules.hcl:") })
 
 	w.write("p/rules.hcl", head+first+rule("second", "writer", claude("second")+"\nwhen = item.id == \"b\""))
 	w.waitLog("start", 2)
 	assert.Equal(t, []string{"start first-a", "start second-b"}, w.log(""), "the first run is not touched")
-	w.eventually(func() bool { return !strings.Contains(w.ps("p"), "configuration error") })
+	w.eventually(func() bool { return !strings.Contains(w.status("p"), "configuration error: rules") })
 }
 
 func TestCtrlCLeavesRuns(t *testing.T) {

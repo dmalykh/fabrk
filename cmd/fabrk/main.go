@@ -13,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/charmbracelet/x/term"
 	"github.com/samber/lo"
 
 	"github.com/dmalykh/fabrk/internal/app"
@@ -21,16 +22,17 @@ import (
 
 const usage = `fabrk polls sources, checks conditions and runs commands, all configured in HCL.
 
-  fabrk add <dir>...                          remember project directories, for example: fabrk add .
-  fabrk remove <dir>...                       forget them, nothing in them is touched
-  fabrk run                                   work on all added directories until Ctrl+C; running commands go on
-  fabrk ps [dir...]                           what happens with every item, and why
-  fabrk check [dir...]                        read the configuration and show the flow
-  fabrk dry [dir...]                          poll once and show what would start
-  fabrk output <run-id>                       print the result of a run
+  fabrk                       the screen: every item, what happens with it, and why
+  fabrk add <dir>...          remember project directories, for example: fabrk add .
+  fabrk remove <dir>...       forget them, nothing in them is touched
+  fabrk validate [dir...]     is the configuration correct? Shows the flow, asks nobody
+  fabrk plan [dir...]         poll once and show what would start now; starts nothing
+  fabrk start                 start the service in the background, for all added directories
+  fabrk start --foreground    the same in this terminal until Ctrl+C, for launchd, systemd or Docker
+  fabrk stop                  stop the service; running commands go on
 
 All commands work from anywhere. Without [dir...] they work on all added directories.
-fabrk run notices add and remove while it works. fabrk run <dir>... works on exactly these directories.
+The service notices add, remove and changed configurations while it works.
 `
 
 const (
@@ -43,6 +45,15 @@ var (
 	errUsage        = errors.New("wrong usage") // a mistake in the arguments
 	errNothingAdded = errors.New("no directories added yet, add one with: fabrk add <dir>")
 )
+
+// replaced are the commands of 0.1.
+var replaced = map[string]string{
+	"run":    "fabrk start (or in this terminal: fabrk start --foreground)",
+	"ps":     "fabrk",
+	"output": "fabrk, and open the item and then its run",
+	"check":  "fabrk validate",
+	"dry":    "fabrk plan",
+}
 
 // noDirectoryError is the command that was called without a directory.
 type noDirectoryError string
@@ -57,6 +68,8 @@ type program struct {
 	errOut  io.Writer
 	exe     string
 	environ []string
+	// terminal says if a person sees the output and can press keys.
+	terminal bool
 }
 
 func main() {
@@ -69,7 +82,7 @@ func main() {
 		os.Exit(codeError)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	p := &program{out: os.Stdout, errOut: os.Stderr, exe: exe, environ: os.Environ()}
+	p := &program{out: os.Stdout, errOut: os.Stderr, exe: exe, environ: os.Environ(), terminal: term.IsTerminal(os.Stdin.Fd()) && term.IsTerminal(os.Stdout.Fd())}
 	code := p.run(ctx, os.Args[1:])
 	stop()
 	os.Exit(code)
@@ -77,15 +90,19 @@ func main() {
 
 func (p *program) run(ctx context.Context, args []string) int {
 	commands := map[string]func(context.Context, []string) error{
-		"add": p.add, "remove": p.remove, "run": p.runLoop, "ps": p.ps, "check": p.check, "dry": p.dry, "output": p.output, "help": p.help,
-		"start": p.start, "stop": p.stop,
+		"add": p.add, "remove": p.remove, "validate": p.validate, "plan": p.plan, "start": p.start, "stop": p.stop, "help": p.help,
+		"": func(ctx context.Context, _ []string) error { return p.show(ctx) },
 	}
-	name := "help"
+	name := ""
 	if len(args) > 0 {
-		name, args = strings.TrimLeft(args[0], "-"), args[1:]
+		name, args = lo.CoalesceOrEmpty(strings.TrimLeft(args[0], "-"), args[0]), args[1:]
 	}
 	if name == "h" {
 		name = "help"
+	}
+	if instead, old := replaced[name]; old {
+		fmt.Fprintf(p.errOut, "fabrk: there is no %s any more, use: %s\n", name, instead)
+		return codeUsage
 	}
 	command, ok := commands[name]
 	if !ok {

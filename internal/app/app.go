@@ -205,8 +205,8 @@ func (a *App) reload(ctx context.Context, changes <-chan struct{}, reloads chan<
 	}
 }
 
-// Dry says what would start now.
-func (a *App) Dry(ctx context.Context) ([]model.Verdict, error) { return a.loop.Dry(ctx, a.project) }
+// Plan says what would start now.
+func (a *App) Plan(ctx context.Context) ([]model.Verdict, error) { return a.loop.Plan(ctx, a.project) }
 
 // Status is the last picture of the loop. Running says if fabrk works on the project now.
 type Status struct {
@@ -236,10 +236,6 @@ func (a *App) Running(ctx context.Context) (int, error) {
 		return status.State == model.RunRunning
 	})
 	return count, errors.Join(problems...)
-}
-
-func (a *App) Output(ctx context.Context, runID string) ([]byte, error) {
-	return a.runner.Output(ctx, runID)
 }
 
 // Retry asks the loop to try a stuck item again. Without a running loop it counts at the next start.

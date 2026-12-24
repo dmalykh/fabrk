@@ -79,7 +79,7 @@ func (l *Loop) Run(ctx context.Context, cfg model.Config, reloads <-chan model.R
 	}
 }
 
-func (l *Loop) Dry(ctx context.Context, cfg model.Config) ([]model.Verdict, error) {
+func (l *Loop) Plan(ctx context.Context, cfg model.Config) ([]model.Verdict, error) {
 	state, err := l.state.Load(ctx)
 	if err != nil {
 		return nil, err

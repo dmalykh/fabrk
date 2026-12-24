@@ -12,8 +12,8 @@ import (
 	"github.com/dmalykh/fabrk/internal/core/model"
 )
 
-func (p *program) check(ctx context.Context, args []string) error {
-	apps, err := p.apps(ctx, "check", args)
+func (p *program) validate(ctx context.Context, args []string) error {
+	apps, err := p.apps(ctx, "validate", args)
 	if err != nil {
 		return err
 	}
@@ -55,6 +55,13 @@ func conditions(rule model.Rule) string {
 		parts = append(parts, "done when "+rule.DoneWhenText)
 	}
 	return strings.Join(parts, "   ")
+}
+
+func count(number int, one, many string) string {
+	if number == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %s", number, many)
 }
 
 // interval is a duration as people write it: 5m, not 5m0s.

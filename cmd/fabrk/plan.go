@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"strings"
+	"text/tabwriter"
 
 	"github.com/samber/lo"
 
@@ -11,8 +14,8 @@ import (
 	"github.com/dmalykh/fabrk/internal/core/model"
 )
 
-func (p *program) dry(ctx context.Context, args []string) error {
-	apps, err := p.apps(ctx, "dry", args)
+func (p *program) plan(ctx context.Context, args []string) error {
+	apps, err := p.apps(ctx, "plan", args)
 	if err != nil {
 		return err
 	}
@@ -21,7 +24,7 @@ func (p *program) dry(ctx context.Context, args []string) error {
 	}
 	var problems []error
 	for _, project := range apps {
-		verdicts, err := project.Dry(ctx)
+		verdicts, err := project.Plan(ctx)
 		if err != nil {
 			problems = append(problems, inDir(project, err))
 			continue
@@ -38,8 +41,21 @@ func (p *program) dry(ctx context.Context, args []string) error {
 }
 
 func decision(verdict model.Verdict) string {
-	if verdict.Why == "" {
-		return string(verdict.State)
+	state, why := string(verdict.State), app.Clean(verdict.Why)
+	if why == "" || strings.HasPrefix(why, state+":") {
+		return lo.CoalesceOrEmpty(why, state)
 	}
-	return string(verdict.State) + ": " + app.Clean(verdict.Why)
+	return state + ": " + why
+}
+
+const columnGap = 3
+
+func printTable(out io.Writer, rows [][]string) {
+	var text strings.Builder
+	table := tabwriter.NewWriter(&text, 0, 0, columnGap, ' ', 0)
+	for _, row := range rows {
+		fmt.Fprintln(table, "  "+strings.Join(row, "\t"))
+	}
+	_ = table.Flush()
+	_, _ = io.WriteString(out, text.String()) // in one piece, so that secrets are found
 }
