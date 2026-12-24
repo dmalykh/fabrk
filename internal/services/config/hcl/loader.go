@@ -52,7 +52,7 @@ var (
 	}
 	identitySchema = &hcl.BodySchema{Attributes: []hcl.AttributeSchema{{Name: "env"}}}
 	sourceSchema   = &hcl.BodySchema{Attributes: []hcl.AttributeSchema{
-		{Name: "id"}, {Name: "name"}, {Name: "identity", Required: true}, {Name: "every", Required: true}, {Name: "command"}, {Name: "driver"},
+		{Name: "id"}, {Name: "name"}, {Name: "type"}, {Name: "identity", Required: true}, {Name: "every", Required: true}, {Name: "command"}, {Name: "driver"},
 	}}
 	ruleSchema = &hcl.BodySchema{Attributes: []hcl.AttributeSchema{
 		{Name: "source", Required: true}, {Name: "identity", Required: true}, {Name: "workdir", Required: true}, {Name: "run", Required: true},
@@ -243,6 +243,7 @@ func (p *project) decodeSource(block *hcl.Block) model.Source {
 		Identity: p.identity(attrs["identity"]),
 		ID:       p.template(attrs["id"], usage{item: true}),
 		ItemName: p.template(attrs["name"], usage{item: true}),
+		ItemType: p.template(attrs["type"], usage{item: true}),
 		Every:    p.duration(attrs["every"], 0, time.Nanosecond),
 	}
 	if attrs["driver"] != nil {
@@ -326,6 +327,10 @@ func (p *project) decodeRule(block *hcl.Block, names map[string]bool) model.Rule
 		MaxRuns:      p.number(attrs["max_runs"], 0, 1),
 		MaxParallel:  p.number(attrs["max_parallel"], defaultRuleMaxParallel, 1),
 		Interactive:  p.flag(attrs["interactive"]),
+		Text: model.RuleText{
+			When: p.partTexts(attrs["when"]), DoneWhen: p.partTexts(attrs["done_when"]), Key: p.sourceText(attrs["key"]), Workdir: p.sourceText(attrs["workdir"]),
+			Run: p.longText(attrs["run"]), Stop: p.longText(attrs["stop"]),
+		},
 	}
 	rule.Timeout = p.duration(attrs["timeout"], lo.Ternary(rule.Interactive, 0, defaultTimeout), time.Nanosecond)
 	if rule.Source != "" && !names["source."+rule.Source] {
@@ -466,6 +471,24 @@ func (p *project) sourceText(attr *hcl.Attribute) string {
 		return ""
 	}
 	return oneLine(attr.Expr.Range(), p.sources[attr.Expr.Range().Filename])
+}
+
+// partTexts are the parts of a condition between &&.
+func (p *project) partTexts(attr *hcl.Attribute) []string {
+	if attr == nil {
+		return nil
+	}
+	return lo.Map(splitAnd(attr.Expr), func(expr hcl.Expression, _ int) string {
+		return oneLine(expr.Range(), p.sources[expr.Range().Filename])
+	})
+}
+
+// longText keeps the lines of a command.
+func (p *project) longText(attr *hcl.Attribute) string {
+	if attr == nil {
+		return ""
+	}
+	return strings.TrimSpace(string(attr.Expr.Range().SliceBytes(p.sources[attr.Expr.Range().Filename])))
 }
 
 func oneLine(where hcl.Range, source []byte) string {

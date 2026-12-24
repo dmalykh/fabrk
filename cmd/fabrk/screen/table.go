@@ -1,6 +1,7 @@
 package screen
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 
@@ -33,7 +34,8 @@ type column struct {
 	title string
 	least int
 	most  int
-	order int // which column gets smaller first, and then leaves first; 0 = the last one to get smaller, and it never leaves
+	order int // which column gets smaller first; 0 = the last one
+	leave int // which column leaves first when that is not enough; 0 = it never leaves
 }
 
 // widths fits the columns into a width. A column that leaves has the width 0.
@@ -49,17 +51,19 @@ func widths(columns []column, rows [][]string, width int) []int {
 		shown := lo.CountBy(sizes, func(size int) bool { return size > 0 })
 		return lo.Sum(sizes) + columnGap*max(0, shown-1) - width
 	}
-	order := lo.Range(len(columns))
+	by := func(rank func(column) int) []int {
+		order := lo.Range(len(columns))
+		slices.SortStableFunc(order, func(a, b int) int { return rank(columns[a]) - rank(columns[b]) })
+		return order
+	}
 	never := len(columns) + 1
-	rank := func(index int) int { return lo.Ternary(columns[index].order == 0, never, columns[index].order) }
-	slices.SortStableFunc(order, func(a, b int) int { return rank(a) - rank(b) })
-	for _, index := range order {
+	for _, index := range by(func(column column) int { return cmp.Or(column.order, never) }) {
 		if over := tooWide(); over > 0 {
 			sizes[index] = max(min(sizes[index], columns[index].least), sizes[index]-over)
 		}
 	}
-	for _, index := range order {
-		if tooWide() > 0 && columns[index].order > 0 {
+	for _, index := range by(func(column column) int { return column.leave }) {
+		if tooWide() > 0 && columns[index].leave > 0 {
 			sizes[index] = 0
 		}
 	}

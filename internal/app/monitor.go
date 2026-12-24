@@ -185,19 +185,33 @@ func (w *watched) readEvents(ctx context.Context) error {
 }
 
 func (w *watched) cleanReport(report *model.Report) {
-	if report.Titles == nil {
-		report.Titles = map[string]string{}
-	}
+	report.Titles, report.Types = lo.Assign(report.Titles), lo.Assign(report.Types)
 	for index := range report.Active {
 		run := &report.Active[index]
 		if _, known := report.Titles[run.ItemID]; !known {
 			report.Titles[run.ItemID] = model.Item{Raw: run.Item}.Title() // the item can have left its source
 		}
+		if _, known := report.Types[run.ItemID]; !known {
+			report.Types[run.ItemID] = run.ItemType
+		}
+		run.ItemType = w.line(run.ItemType)
 		run.ItemName, run.Key, run.Item = w.line(run.Label()), w.line(run.Key), json.RawMessage(nil)
 		run.Command, run.Stop, run.Workdir = w.line(run.Command), w.line(run.Stop), w.line(run.Workdir)
 	}
 	for id, title := range report.Titles {
 		report.Titles[id] = w.line(title)
+	}
+	for id, kind := range report.Types {
+		report.Types[id] = w.line(kind)
+	}
+	for index := range report.Rules {
+		text := &report.Rules[index].Text
+		for _, parts := range [][]string{text.When, text.DoneWhen} {
+			for part := range parts {
+				parts[part] = w.line(parts[part])
+			}
+		}
+		text.Key, text.Workdir, text.Run, text.Stop = w.line(text.Key), w.line(text.Workdir), w.lines(text.Run), w.lines(text.Stop)
 	}
 	for index := range report.Verdicts {
 		verdict := &report.Verdicts[index]
@@ -214,6 +228,9 @@ func (w *watched) cleanReport(report *model.Report) {
 
 // line makes a text safe to show in one line. A secret can appear only after the escape codes are gone, so it is hidden twice.
 func (w *watched) line(text string) string { return w.hidden.Hide(Clean(w.hidden.Hide(text))) }
+
+// lines is the same for a text that keeps its lines.
+func (w *watched) lines(text string) string { return w.hidden.Hide(CleanLines(w.hidden.Hide(text))) }
 
 // Tail returns the end of what a run printed, or of its result.
 func (m *Monitor) Tail(ctx context.Context, dir, runID string) (string, error) {

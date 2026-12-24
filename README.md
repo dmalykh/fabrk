@@ -99,21 +99,23 @@ Project:  all                                          <:q>    Quit     <w> Wait
 Identity: all                                          <q>     Back     <s> Start/stop                  <2> ui
 Items:    1 running  2 queued  0 stuck  114 waiting    <enter> Open     </> Filter
 Problems: no problems                                  <l>     Output   <:> Command
-┌────────────────────────────────────────────────── Items(all)[3] ───────────────────────────────────────────────────┐
-│ ITEM         TITLE                 STAGE                      STATE       WHY                                      │
-│ backend#315  Add the health check  review ✓ → fix             running 4m  as writer                                │
-│ design#135   Design of the queue   review ✓ → fix ✓ → review  queued      settles until 18:34:57                   │
-│ ui#85        Show the clock        work                       queued      no free slot, limit: 3 in total          │
-└────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+┌────────────────────────────────────────────────────────── Items(all)[3] ───────────────────────────────────────────────────────────┐
+│ ITEM         TYPE   TITLE                 RULE    IDENTITY  STATE       FINISHED           WHY                                     │
+│ backend#315  pr     Add the health check  fix     writer    running 4m  review ✓           as writer                               │
+│ design#135   pr     Design of the queue   review  reviewer  queued      review ✓ → fix ✓   settles until 18:34:57                  │
+│ ui#85        issue  Show the clock        work    writer    queued      -                  no free slot, limit: 3 in total         │
+└────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 <items>
 ```
 
 - **Queued** items start by themselves. **Waiting** items have a condition that is still false: `w` shows them, with the first false condition and how many more there are.
+
 The keys are those of [k9s](https://k9scli.io) wherever both have the same thing.
 
 - **`q`** or **`esc`** goes back. **`:q`** or `ctrl-c` leaves the screen.
-- **`enter`** opens an item: all rules with all reasons, its runs and its history. `enter` on a run shows its output while it is written, and `l` opens the newest one at once.
-- **`0`** to **`9`**, **`i`** and **`/`** filter by project, identity and text. **`:dirs`** and **`:events`** are two more lists; `-` goes to the last one.
+- **`enter`** opens an item: every rule with its conditions (`✓` true, `✗` false, with the current value), its runs and its history. `enter` on a run shows its output while it is written, and `l` opens the newest one at once.
+- **`0`** to **`9`**, **`t`**, **`R`**, **`i`** and **`/`** filter by project, type (PR, issue, …), rule, identity and text.
+- **`:rules`** lists the rules with their conditions and how many items each one has. `enter` shows the items of a rule as this rule sees them, `d` all its settings. **`:dirs`** and **`:events`** are two more lists; `-` goes to the last one.
 - **`r`** tries a stuck item again. **`s`** starts or stops the service; in an output it switches autoscroll. `?` shows all keys.
 - Closing the screen stops nothing, and stopping the service does not touch commands that run.
 - Secrets are shown as `***`. While the configuration has a mistake and fabrk cannot find out what is secret, the output of runs stays hidden.

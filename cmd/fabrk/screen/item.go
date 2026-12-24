@@ -113,7 +113,7 @@ func (s *Screen) itemRows() *rows {
 	const wide = 1 << 16
 	result := &rows{
 		title:   "Item(" + s.itemName(project) + ")",
-		columns: []column{{lo.CoalesceOrEmpty(project.Report.Titles[s.item.id], "(no title)"), 1, wide, 0}},
+		columns: []column{{lo.CoalesceOrEmpty(project.Report.Titles[s.item.id], "(no title)"), 1, wide, 0, 0}},
 	}
 	runAt := map[int]run{}
 	add := func(key, line string) {
@@ -143,7 +143,7 @@ func (s *Screen) itemRows() *rows {
 	for index, run := range runs {
 		runAt[len(result.cells)+index] = run
 	}
-	table([]column{{"", 5, 12, 3}, {"", 6, 30, 0}, {"", 6, 30, 2}, {"", 8, 60, 0}, {"", 12, 12, 1}}, lo.Map(runs, func(run run, _ int) []string {
+	table([]column{{"", 5, 12, 3, 3}, {"", 6, 30, 0, 0}, {"", 6, 30, 2, 2}, {"", 8, 60, 0, 0}, {"", 12, 12, 1, 1}}, lo.Map(runs, func(run run, _ int) []string {
 		started := "?"
 		if !run.started.IsZero() {
 			started = clock(run.started, s.at)
@@ -188,7 +188,12 @@ func (s *Screen) itemName(project app.ProjectView) string {
 // addRules writes each rule of the item with its state, and every false condition in its own line.
 func (s *Screen) addRules(project app.ProjectView, add func(line string)) {
 	const indent = 6
-	identities := lo.SliceToMap(project.Report.Rules, func(rule model.RuleReport) (string, string) { return rule.Name, rule.Identity })
+	rules := lo.KeyBy(project.Report.Rules, func(rule model.RuleReport) string { return rule.Name })
+	write := func(mark, text string) {
+		for index, line := range s.wrap(text, indent+2) {
+			add(strings.Repeat(" ", indent) + lo.Ternary(index == 0, mark, " ") + " " + line)
+		}
+	}
 	verdicts := lo.Filter(project.Report.Verdicts, func(verdict model.Verdict, _ int) bool { return verdict.ItemID == s.item.id })
 	if len(verdicts) == 0 {
 		add(faint.Render("  the item is not in a source now"))
@@ -201,17 +206,44 @@ func (s *Screen) addRules(project app.ProjectView, add func(line string)) {
 		} else if state == Running && project.Ended[active.ID] {
 			state = Queued
 		}
-		add("  " + bold.Render(verdict.Rule) + "  as " + identities[verdict.Rule] + "  " + colorOf(state).Render(state.String()))
-		reasons := verdict.Missing
-		if len(reasons) == 0 {
-			reasons = []string{why(verdict)}
-		}
-		for _, reason := range reasons {
-			for _, line := range s.wrap(reason, indent) {
+		add("  " + bold.Render(verdict.Rule) + "  as " + rules[verdict.Rule].Identity + "  " + colorOf(state).Render(state.String()))
+		if len(verdict.Missing) == 0 {
+			for _, line := range s.wrap(why(verdict), indent) {
 				add(strings.Repeat(" ", indent) + line)
+			}
+			continue
+		}
+		conditions := conditionsOf(rules[verdict.Rule], verdict)
+		add(strings.Repeat(" ", indent) + fmt.Sprintf("does not start, %d of %d conditions false:", len(verdict.Missing), len(conditions)))
+		for _, condition := range conditions {
+			write(lo.Ternary(condition.ok, good.Render("✓"), alarm.Render("✗")), condition.text)
+			if condition.now != "" {
+				write(" ", "now "+condition.now)
 			}
 		}
 	}
+}
+
+// condition is one part of when for one item.
+type condition struct {
+	text string
+	now  string // the values of the item, only when it is false
+	ok   bool
+}
+
+// conditionsOf returns the whole when of a rule, or only what is false when the rule changed after the decision.
+func conditionsOf(rule model.RuleReport, verdict model.Verdict) []condition {
+	wrong := lo.Map(verdict.Missing, func(part string, _ int) condition {
+		text, now := splitPart(part)
+		return condition{text: text, now: now}
+	})
+	if !lo.EveryBy(wrong, func(part condition) bool { return slices.Contains(rule.Text.When, part.text) }) {
+		return wrong
+	}
+	return lo.Map(rule.Text.When, func(text string, _ int) condition {
+		found, isWrong := lo.Find(wrong, func(part condition) bool { return part.text == text })
+		return lo.Ternary(isWrong, found, condition{text: text, ok: true})
+	})
 }
 
 // textWidth is the room for one line in a list.

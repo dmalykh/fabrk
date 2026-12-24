@@ -156,8 +156,8 @@ func TestFirstLook(t *testing.T) {
 	for _, hint := range []string{"<?> Help", "<:q> Quit", "<enter> Open", "<l> Output", "<0> all", "<1> zeta", "<2> alpha"} {
 		assert.Regexp(t, strings.NewReplacer("?", `\?`, "> ", "> +").Replace(hint), strings.Join(p.lines()[:5], "\n"))
 	}
-	assert.Regexp(t, `ITEM +TITLE +STAGE +STATE +WHY`, p.sees())
-	assert.Regexp(t, `ui#48 +Show the Clock +review +queued +starts now`, p.sees())
+	assert.Regexp(t, `ITEM +TYPE +TITLE +RULE +IDENTITY +STATE +FINISHED +WHY`, p.sees())
+	assert.Regexp(t, `ui#48 +pr +Show the Clock +review +reviewer +queued +- +starts now`, p.sees())
 	p.hasItems("api#1", "api#2", "api#3", "ui#9", "ui#48")
 	p.press("w").hasItems("api#1", "api#2", "api#3", "ui#9", "ui#48", "ui#1", "ui#2")
 	p.press("w").hasItems("api#1", "api#2", "api#3", "ui#9", "ui#48")
@@ -241,7 +241,7 @@ func TestSizes(t *testing.T) {
 		check("item")
 		p.press("enter")
 		check("output")
-		for _, list := range []string{"dirs", "events", "help"} {
+		for _, list := range []string{"rules", "dirs", "events", "help"} {
 			p.press(":").write(list).press("enter")
 			check(list)
 		}

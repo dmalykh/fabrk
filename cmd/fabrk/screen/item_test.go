@@ -44,7 +44,7 @@ func TestItemView(t *testing.T) {
 	text := strings.Join(lo.Map(p.lines(), func(line string, _ int) string { return strings.TrimRight(strings.TrimPrefix(line, "│ "), "│ ") }), "\n")
 	assert.Contains(t, text, "Item(b#7)")
 	assert.Contains(t, text, "Fix it")
-	assert.Regexp(t, `(?s)review +as reviewer +waiting\n +x is false\n +y is false\n +fix +as writer +running`, text)
+	assert.Regexp(t, `(?s)review +as reviewer +waiting\n +does not start, 2 of 2 conditions false:\n +✗ x is false\n +✗ y is false\n +fix +as writer +running`, text)
 	assert.Regexp(t, `work +as writer +waiting\n +fix is running`, text)
 	assert.Regexp(t, `(?s)17:58 +fix +as writer +running 2m +run3.*17:00 +fix +as me +exit 1 after 30m +run2.*16:40 +review +as me +exit 0 after 10m +run1`, text)
 	assert.Regexp(t, `(?s)HISTORY.*17:58:00 +start +fix.*16:30:00 +seen`, text)
@@ -52,6 +52,23 @@ func TestItemView(t *testing.T) {
 	p.press("esc")
 	assert.Contains(t, p.marked(), "b#7")
 	p.hasItems()
+}
+
+func TestItemPageExplainsWhyNothingStarts(t *testing.T) {
+	view := overview(project("p", model.Report{Verdicts: []model.Verdict{
+		verdict("work", "a", model.VerdictWaits, "x", `item.sub_issues == 0   [item.sub_issues = 6]`),
+	}}))
+	view.Projects[0].Report.Rules[0].Text.When = []string{`contains(item.assignees, "bot")`, "item.sub_issues == 0"}
+	p := open(t, view)
+	p.press("w")
+	assert.Contains(t, p.sees(), "needs item.sub_issues == 0, now item.sub_issues = 6")
+	p.press("enter")
+	assert.Regexp(t, `does not start, 1 of 2 conditions false: +│\n│ +✓ contains\(item.assignees, "bot"\) +│\n│ +✗ item.sub_issues == 0 +│\n│ +now item.sub_issues = 6 `, p.sees())
+
+	p.source.view.Projects[0].Report.Rules[0].Text.When = []string{"another"}
+	p.look()
+	assert.Contains(t, p.sees(), "1 of 1 conditions false", "the rule changed after the decision")
+	assert.NotContains(t, p.sees(), "another")
 }
 
 func numbered(count int) string {

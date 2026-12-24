@@ -70,6 +70,7 @@ type Source struct {
 	Identity Identity
 	ID       Template // nil when not set: the driver knows it
 	ItemName Template // nil when not set: the driver knows it, or items have no name
+	ItemType Template // nil when not set: the driver knows it, or items have no type
 	Every    time.Duration
 }
 
@@ -92,6 +93,17 @@ type Rule struct {
 	MaxRuns      int // 0 = no limit
 	MaxParallel  int
 	Interactive  bool
+	Text         RuleText
+}
+
+// RuleText is a rule as written in the HCL, for people.
+type RuleText struct {
+	When     []string `json:",omitempty"` // the parts between && at the top level
+	DoneWhen []string `json:",omitempty"`
+	Key      string   `json:",omitempty"`
+	Workdir  string   `json:",omitempty"`
+	Run      string   `json:",omitempty"` // can have many lines
+	Stop     string   `json:",omitempty"` // too
 }
 
 // Reload is a changed configuration, or the reason why it cannot be used.

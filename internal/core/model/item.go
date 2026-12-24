@@ -10,6 +10,7 @@ import (
 type Item struct {
 	ID   string
 	Name string // for people, empty when the source knows none
+	Type string // for people, for example pr or issue; empty when the source knows none
 	Raw  json.RawMessage
 }
 

@@ -618,10 +618,16 @@ func TestReportHasTitlesAndRules(t *testing.T) {
 	number := model.Item{ID: "c", Raw: json.RawMessage(`{"title":7,"key":"k"}`)}
 	f := newFixture(t, item("a", "key", "k1", "title", "Fix it"), item("b", "key", "k1"), number)
 	f.cfg.Rules[0].Key = nil
+	f.cfg.Rules[0].Text = model.RuleText{When: []string{"item.ready"}, Run: "echo"}
+	f.cfg.Sources[0].ItemType = mock.Template(func(item model.Item, _ string) (string, error) { return "type " + item.ID, nil })
 	f.run(t)
 	eventually(t, func() bool { return len(f.report(t).Titles) > 0 })
+	assert.Equal(t, map[string]string{"a": "type a", "b": "type b", "c": "type c"}, f.report(t).Types)
+	assert.Regexp(t, "^type [abc]$", f.waitRuns(t, 3)[0].ItemType)
 	assert.Equal(t, map[string]string{"a": "Fix it"}, f.report(t).Titles)
-	assert.Equal(t, []model.RuleReport{{Name: "review", Source: "prs", Identity: "writer"}}, f.report(t).Rules)
+	assert.Equal(t, []model.RuleReport{{
+		Name: "review", Source: "prs", Identity: "writer", Text: f.cfg.Rules[0].Text, Timeout: time.Hour, Retries: 3, MaxParallel: 5,
+	}}, f.report(t).Rules)
 
 	f.answers.set(nil, item("b", "key", "k1", "title", "Later"))
 	eventually(t, func() bool { return f.report(t).Titles["b"] == "Later" && f.report(t).Titles["a"] == "" })

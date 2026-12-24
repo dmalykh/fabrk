@@ -376,4 +376,5 @@ func TestItemsHaveShortNames(t *testing.T) {
 	require.Len(t, items, 1)
 	assert.Equal(t, "https://github.com/o/r/pull/1", items[0].ID)
 	assert.Equal(t, "r#1", items[0].Name)
+	assert.Contains(t, []string{"pr", "issue"}, items[0].Type)
 }

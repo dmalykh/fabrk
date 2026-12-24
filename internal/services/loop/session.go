@@ -358,7 +358,7 @@ func (s *session) keep(ctx context.Context, state model.State) {
 func newRun(action model.Action) (model.Run, error) {
 	rule := action.Rule
 	run := model.Run{
-		ID: model.NewRunID(), Rule: rule.Name, Identity: rule.Identity.Name, ItemID: action.Item.ID, ItemName: action.Item.Name, Key: action.Key,
+		ID: model.NewRunID(), Rule: rule.Name, Identity: rule.Identity.Name, ItemID: action.Item.ID, ItemName: action.Item.Name, ItemType: action.Item.Type, Key: action.Key,
 		Interactive: rule.Interactive, Timeout: rule.Timeout, Started: now(), Item: action.Item.Raw,
 	}
 	for _, text := range []struct {

@@ -56,24 +56,27 @@ func plain(do func(*Screen)) func(*Screen) tea.Cmd {
 
 // newActions returns all actions in the order of the menu. The first one that is on a page wins.
 func newActions() []action {
-	filtered := []page{pageItems, pageEvents}
+	filtered, narrowed := []page{pageItems, pageEvents}, []page{pageItems, pageEvents, pageRules}
 	return []action{
 		{Binding: bind("?", "Help", "?"), menu: true, do: plain((*Screen).help)},
 		{Binding: bind(":q", "Quit", ":q"), about: "Leave the screen, everything goes on", menu: true}, // written in the prompt
 		{Binding: bind("q", "Back", "q", "esc"), about: "Back, or clear the filters; also esc", menu: true, do: plain((*Screen).back)},
 		{Binding: bind("enter", "Back", "enter"), pages: []page{pageHelp}, do: plain((*Screen).back)},
-		{Binding: bind("enter", "Open", "enter"), about: "Open an item, a directory or a run", pages: []page{pageItems, pageDirs, pageEvents, pageItem}, menu: true, do: (*Screen).enter},
+		{Binding: bind("enter", "Open", "enter"), about: "Open an item, a run, or the items of a rule", pages: []page{pageItems, pageRules, pageDirs, pageEvents, pageItem}, menu: true, do: (*Screen).enter},
 		{Binding: bind("d", "Describe", "d"), about: "Open an item", pages: filtered, do: (*Screen).enter},
+		{Binding: bind("d", "Describe", "d"), about: "In the rules: all settings of a rule", pages: []page{pageRules}, menu: true, do: (*Screen).describeRule},
 		{Binding: bind("l", "Output", "l"), about: "Output of the newest run", pages: []page{pageItems, pageItem}, menu: true, do: (*Screen).openNewest},
 		{Binding: bind("r", "Retry", "r"), about: "Try a stuck item again", pages: []page{pageItems, pageItem, pageOutput}, menu: true, do: (*Screen).pressRetry},
-		{Binding: bind("w", "Waiting", "w"), about: "Also items that wait or are done, and why reasons changed", pages: filtered, menu: true, do: plain(func(s *Screen) { s.filter.Waiting = !s.filter.Waiting })},
+		{Binding: bind("w", "Waiting", "w"), about: "Also show what waits or is done", pages: filtered, menu: true, do: plain(func(s *Screen) { s.filter.Waiting = !s.filter.Waiting })},
 		{Binding: bind("s", "Autoscroll", "s"), about: "In the output: follow it, or stay", pages: []page{pageOutput}, menu: true, do: plain(func(s *Screen) { s.output.stay = !s.output.stay })},
-		{Binding: bind("s", "Start/stop", "s"), about: "Elsewhere: start or stop the service", pages: []page{pageItems, pageDirs, pageEvents, pageItem}, menu: true, do: (*Screen).pressService},
-		{Binding: bind("/", "Filter", "/"), about: "Filter by text", pages: filtered, menu: true, do: plain(func(s *Screen) { s.ask("/", s.filter.Text) })},
-		{Binding: bind(":", "Command", ":"), about: "Command: items, dirs, events, help, q", menu: true, do: plain(func(s *Screen) { s.ask(":", "") })},
-		{Binding: bind("i", "Identity", "i"), about: "Next identity", pages: filtered, menu: true, do: plain(func(s *Screen) { s.filter.Identity = next(s.identities(), s.filter.Identity) })},
-		{Binding: bind("p", "Project", "p"), about: "Next project", pages: filtered, do: plain(func(s *Screen) { s.filter.Project = next(s.projectDirs(), s.filter.Project) })},
-		{Binding: bind("0-9", "Project", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"), about: "One project, 0 is all", pages: filtered},
+		{Binding: bind("s", "Start/stop", "s"), about: "Elsewhere: start or stop the service", pages: []page{pageItems, pageRules, pageDirs, pageEvents, pageItem}, menu: true, do: (*Screen).pressService},
+		{Binding: bind("/", "Filter", "/"), about: "Filter by text", pages: narrowed, menu: true, do: plain(func(s *Screen) { s.ask("/", s.filter.Text) })},
+		{Binding: bind(":", "Command", ":"), about: "Command: items, rules, dirs, events, help, q", menu: true, do: plain(func(s *Screen) { s.ask(":", "") })},
+		{Binding: bind("i", "Identity", "i"), about: "Next identity", pages: narrowed, menu: true, do: plain(func(s *Screen) { s.filter.Identity = next(s.identities(), s.filter.Identity) })},
+		{Binding: bind("t", "Type", "t"), about: "Next type: pr, issue, …", pages: filtered, menu: true, do: plain(func(s *Screen) { s.filter.Type = next(s.types(), s.filter.Type) })},
+		{Binding: bind("R", "Rule", "R"), about: "Next rule", pages: filtered, menu: true, do: plain(func(s *Screen) { s.filter.Rule = next(s.ruleNames(), s.filter.Rule) })},
+		{Binding: bind("p", "Project", "p"), about: "Next project", pages: narrowed, do: plain(func(s *Screen) { s.filter.Project = next(s.projectDirs(), s.filter.Project) })},
+		{Binding: bind("0-9", "Project", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"), about: "One project, 0 is all", pages: narrowed},
 		{Binding: bind("-", "Last view", "-"), about: "Last view", do: plain(func(s *Screen) { s.goTo(s.last) })},
 		{Binding: bind("[", "View back", "["), about: "View back", do: plain(func(s *Screen) { s.walk(-1) })},
 		{Binding: bind("]", "View forward", "]"), about: "View forward", do: plain(func(s *Screen) { s.walk(1) })},
@@ -89,6 +92,22 @@ func (s *Screen) menu() []key.Binding {
 
 func (s *Screen) projectDirs() []string {
 	return lo.Map(s.view.Projects, func(project app.ProjectView, _ int) string { return project.Dir })
+}
+
+// sorted returns the values that are in use, for a key that goes through them.
+func sorted(values []string) []string {
+	slices.Sort(values)
+	return lo.Without(slices.Compact(values), "")
+}
+
+func (s *Screen) types() []string {
+	return sorted(lo.FlatMap(s.view.Projects, func(project app.ProjectView, _ int) []string { return lo.Values(project.Report.Types) }))
+}
+
+func (s *Screen) ruleNames() []string {
+	return sorted(lo.FilterMap(s.rules, func(rule RuleRow, _ int) (string, bool) {
+		return rule.Name, s.filter.Project == "" || s.filter.Project == rule.Dir
+	}))
 }
 
 // pickProject is about the keys 0 to 9.

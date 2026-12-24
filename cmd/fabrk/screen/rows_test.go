@@ -62,13 +62,13 @@ func TestStateAndWhy(t *testing.T) {
 		"mistake":         {[]model.Verdict{verdict("review", "a", model.VerdictError, "when: no field x"), verdict("fix", "a", waits, "x", "x")}, Mistake, "review", "when: no field x"},
 		"settles":         {[]model.Verdict{verdict("review", "a", model.VerdictSettling, "until 18:01")}, Queued, "review", "settles until 18:01"},
 		"no slot":         {[]model.Verdict{verdict("review", "a", model.VerdictLimit, "limit: 3 in total")}, Queued, "review", "no free slot, limit: 3 in total"},
-		"one missing":     {[]model.Verdict{verdict("review", "a", waits, "x", "x")}, Waiting, "review", "x"},
-		"three missing":   {[]model.Verdict{verdict("review", "a", waits, "x and y and z", "x", "y", "z")}, Waiting, "review", "x  +2"},
-		"closest rule":    {[]model.Verdict{verdict("review", "a", noMatch, "x and y", "x", "y"), verdict("fix", "a", noMatch, "z", "z")}, Waiting, "fix", "z"},
-		"partly true":     {[]model.Verdict{verdict("review", "a", noMatch, "x", "x"), verdict("fix", "a", waits, "y and z", "y", "z")}, Waiting, "fix", "y  +1"},
+		"one missing":     {[]model.Verdict{verdict("review", "a", waits, "x", "x")}, Waiting, "review", "needs x"},
+		"three missing":   {[]model.Verdict{verdict("review", "a", waits, "x and y and z", "x", "y", "z")}, Waiting, "review", "needs x  +2 more"},
+		"closest rule":    {[]model.Verdict{verdict("review", "a", noMatch, "x and y", "x", "y"), verdict("fix", "a", noMatch, "z", "z")}, Waiting, "fix", "needs z"},
+		"partly true":     {[]model.Verdict{verdict("review", "a", noMatch, "x", "x"), verdict("fix", "a", waits, "y and z", "y", "z")}, Waiting, "fix", "needs y  +1 more"},
 		"locked":          {[]model.Verdict{verdict("review", "a", waits, "run r1 of rule work in /b")}, Waiting, "review", "run r1 of rule work in /b"},
 		"done":            {[]model.Verdict{verdict("review", "a", model.VerdictDone, "already done")}, Done, "review", "already done"},
-		"done and waits":  {[]model.Verdict{verdict("review", "a", model.VerdictDone, "already done"), verdict("fix", "a", noMatch, "z", "z")}, Waiting, "fix", "z"},
+		"done and waits":  {[]model.Verdict{verdict("review", "a", model.VerdictDone, "already done"), verdict("fix", "a", noMatch, "z", "z")}, Waiting, "fix", "needs z"},
 		"waits for polls": {[]model.Verdict{verdict("review", "a", model.VerdictPoll, "waiting for a poll")}, Waiting, "review", "waiting for a poll"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -89,7 +89,7 @@ func TestRunningRow(t *testing.T) {
 	}
 	row := one(t, overview(project("p", report)))
 	assert.Equal(t, Row{
-		Dir: "/p", Project: "p", ItemID: "a", Name: "a", Stage: "fix", Rule: "fix", Identity: "writer", RunID: "r1", Why: "as writer", State: Running, Since: 4 * time.Minute,
+		Dir: "/p", Project: "p", ItemID: "a", Name: "a", Rule: "fix", Identity: "writer", RunID: "r1", Why: "as writer", State: Running, Since: 4 * time.Minute,
 	}, row)
 	assert.Equal(t, "running 4m", row.StateText())
 
@@ -104,23 +104,23 @@ func TestRunningRow(t *testing.T) {
 	assert.Equal(t, []string{"queued", "its command ended, the next start counts it"}, []string{row.StateText(), row.Why})
 }
 
-func TestStage(t *testing.T) {
+func TestFinished(t *testing.T) {
 	fixNext := []model.Verdict{verdict("fix", "a", model.VerdictStart, "")}
 	for name, test := range map[string]struct {
 		verdicts []model.Verdict
 		events   []model.Event
 		want     string
 	}{
-		"nothing ran":     {fixNext, nil, "fix"},
-		"one ran":         {fixNext, []model.Event{ended("review", "a", "exit 0")}, "review ✓ → fix"},
-		"a loop":          {[]model.Verdict{verdict("review", "a", model.VerdictStart, "")}, []model.Event{ended("review", "a", "exit 0"), ended("fix", "a", "exit 0"), ended("review", "a", "exit 0")}, "review ✓ → fix ✓ → review"},
-		"failed":          {fixNext, []model.Event{ended("review", "a", "exit 1"), ended("review", "b", "exit 0")}, "fix"},
-		"done_when":       {fixNext, []model.Event{ended("work", "a", "done_when is true")}, "work ✓ → fix"},
+		"nothing ran":     {fixNext, nil, ""},
+		"one ran":         {fixNext, []model.Event{ended("review", "a", "exit 0")}, "review ✓"},
+		"a loop":          {[]model.Verdict{verdict("review", "a", model.VerdictStart, "")}, []model.Event{ended("review", "a", "exit 0"), ended("fix", "a", "exit 0"), ended("review", "a", "exit 0")}, "review ✓ → fix ✓"},
+		"failed":          {fixNext, []model.Event{ended("review", "a", "exit 1"), ended("review", "b", "exit 0")}, ""},
+		"done_when":       {fixNext, []model.Event{ended("work", "a", "done_when is true")}, "work ✓"},
 		"done":            {[]model.Verdict{verdict("review", "a", model.VerdictDone, "already done")}, []model.Event{ended("review", "a", "exit 0")}, "review ✓"},
-		"ended too early": {[]model.Verdict{verdict("work", "a", model.VerdictStuck, "x")}, []model.Event{ended("work", "a", "exit 0")}, "work"},
+		"ended too early": {[]model.Verdict{verdict("work", "a", model.VerdictStuck, "x")}, []model.Event{ended("work", "a", "exit 0")}, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
-			assert.Equal(t, test.want, one(t, overview(project("p", model.Report{Verdicts: test.verdicts}, test.events...))).Stage)
+			assert.Equal(t, test.want, one(t, overview(project("p", model.Report{Verdicts: test.verdicts}, test.events...))).Finished)
 		})
 	}
 }
@@ -130,7 +130,7 @@ func sample() app.Overview {
 		project("zeta", model.Report{Verdicts: []model.Verdict{
 			verdict("review", "ui#48", model.VerdictStart, ""), verdict("fix", "ui#9", model.VerdictStart, ""),
 			verdict("fix", "ui#1", model.VerdictWaits, "labels", "labels"), verdict("review", "ui#2", model.VerdictDone, "already done"),
-		}, Titles: map[string]string{"ui#48": "Show the Clock"}}),
+		}, Titles: map[string]string{"ui#48": "Show the Clock"}, Types: map[string]string{"ui#48": "pr", "ui#9": "issue"}}),
 		project("alpha", model.Report{
 			Verdicts: []model.Verdict{verdict("review", "api#1", model.VerdictStart, ""), verdict("review", "api#2", model.VerdictStuck, "failed")},
 			Active:   []model.Run{{ID: "r1", Rule: "work", Identity: "writer", ItemID: "api#3", ItemName: "api#3", Started: t0}},
@@ -154,6 +154,8 @@ func TestFilters(t *testing.T) {
 		"identity": {Filter{Identity: "writer"}, []string{"api#3", "ui#9"}},
 		"both":     {Filter{Project: "/alpha", Identity: "reviewer"}, []string{"api#2", "api#1"}},
 		"title":    {Filter{Text: "CLOCK"}, []string{"ui#48"}},
+		"type":     {Filter{Type: "pr"}, []string{"ui#48"}},
+		"one rule": {Filter{Rule: "fix", Waiting: true}, []string{"ui#9", "ui#1"}},
 		"rule":     {Filter{Text: "review"}, []string{"api#2", "api#1", "ui#48"}},
 		"why":      {Filter{Text: "failed"}, []string{"api#2"}},
 		"waiting":  {Filter{Text: "ui", Waiting: true}, []string{"ui#9", "ui#48", "ui#1", "ui#2"}},
@@ -164,6 +166,24 @@ func TestFilters(t *testing.T) {
 			assert.Equal(t, test.want, names(rows))
 		})
 	}
+}
+
+func TestRuleSeesItsOwnItems(t *testing.T) {
+	report := model.Report{
+		Verdicts: []model.Verdict{verdict("review", "a", model.VerdictRunning, "fix is running"), verdict("fix", "a", model.VerdictRunning, "run r1"), verdict("fix", "b", model.VerdictStuck, "failed")},
+		Active:   []model.Run{{ID: "r1", Rule: "fix", Identity: "writer", ItemID: "a", ItemName: "a", Started: t0}},
+	}
+	view := overview(project("p", report))
+	rows, _ := Rows(view, Filter{Rule: "review", Waiting: true}, t0)
+	require.Len(t, rows, 1)
+	assert.Equal(t, []any{Waiting, "review", "fix is running", "reviewer"}, []any{rows[0].State, rows[0].Rule, rows[0].Why, rows[0].Identity}, "another rule runs, not this one")
+
+	rules := Rules(view, t0)
+	assert.Equal(t, []string{"work", "review", "fix"}, lo.Map(rules, func(rule RuleRow, _ int) string { return rule.Name }))
+	assert.Equal(t, []map[State]int{{}, {Waiting: 1}, {Running: 1, Stuck: 1}}, lo.Map(rules, func(rule RuleRow, _ int) map[State]int { return rule.Counts }))
+	assert.Equal(t, "1", rules[2].Limit(), "an older service gives no limit")
+	rules[2].MaxParallel = 2
+	assert.Equal(t, "1/2", rules[2].Limit())
 }
 
 func TestProjects(t *testing.T) {

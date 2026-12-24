@@ -33,9 +33,9 @@ const (
 	statesText = `STATES
   running    its command runs
   stuck      fabrk gave up, r tries again
-  mistake    a condition cannot be read for this item
-  queued     all conditions are true, it starts by itself
-  waiting    a condition is false; the first one is shown, and how many more
+  mistake    a condition cannot be read
+  queued     it starts by itself
+  waiting    a condition is false
   done       nothing to do`
 )
 
@@ -109,6 +109,9 @@ func (s *Screen) body(size layout) (title string, lines []string) {
 		if title, empty = s.showOutput(size); empty == "" {
 			return title, strings.Split(s.output.text.View(), "\n")
 		}
+	case pageRule:
+		title = s.showRule(size)
+		return title, strings.Split(s.about.View(), "\n")
 	default:
 		rows := s.rows()
 		if title, empty = rows.title, rows.empty; len(rows.keys) > 0 {
@@ -163,7 +166,7 @@ func (s *Screen) head() []string {
 	for _, part := range lo.Chunk(menu, headLines) {
 		add(hintBlock(part), false)
 	}
-	if s.page == pageItems || s.page == pageEvents {
+	if slices.Contains([]page{pageItems, pageEvents, pageRules}, s.page) {
 		projects := [][2]string{{number.Render("<0>"), faint.Render("all")}}
 		for index, project := range s.view.Projects[:min(9, len(s.view.Projects))] {
 			projects = append(projects, [2]string{number.Render(fmt.Sprintf("<%d>", index+1)), faint.Render(project.Name)})
@@ -205,7 +208,7 @@ func (s *Screen) projectName() string {
 
 // crumbs is the way to this page.
 func (s *Screen) crumbs() string {
-	names := map[page]string{pageItems: "items", pageDirs: "dirs", pageEvents: "events", pageItem: s.itemName(s.project(s.item.dir)), pageOutput: "output", pageHelp: "help"}
+	names := map[page]string{pageItems: "items", pageRules: "rules", pageRule: s.rule.Name, pageDirs: "dirs", pageEvents: "events", pageItem: s.itemName(s.project(s.item.dir)), pageOutput: "output", pageHelp: "help"}
 	way := append(slices.Clone(s.previous), s.page)
 	return strings.Join(lo.Map(way, func(page page, index int) string {
 		return lo.Ternary(index == len(way)-1, header, accent).Render("<" + names[page] + ">")
@@ -223,7 +226,7 @@ func (s *Screen) since() string {
 }
 
 func (s *Screen) countText() string {
-	_, counts := pick(s.all, s.filter)
+	_, counts := pick(s.items(), s.filter)
 	parts := []string{
 		good.Render(fmt.Sprintf("%d running", counts[Running])), soon.Render(fmt.Sprintf("%d queued", counts[Queued])),
 		paint(alarm, counts[Stuck], "stuck"), faint.Render(fmt.Sprintf("%d waiting", counts[Waiting])),
@@ -235,7 +238,7 @@ func (s *Screen) problemText() string {
 	if s.view.Err != nil {
 		return alarm.Render(app.Clean(s.view.Err.Error()))
 	}
-	_, counts := pick(s.all, s.filter)
+	_, counts := pick(s.items(), s.filter)
 	var parts []string
 	if broken := lo.CountBy(s.dirs, func(row ProjectRow) bool { return row.Problem }); broken > 0 {
 		parts = append(parts, paint(alarm, broken, "with a problem, see :dirs"))
@@ -302,6 +305,8 @@ func (s *Screen) rows() *rows {
 		return &rows{title: "Items", empty: "no directories added yet, add one with: fabrk add <dir>"}
 	}
 	switch s.page {
+	case pageRules:
+		return s.ruleRows()
 	case pageDirs:
 		return s.dirRows()
 	case pageEvents:
@@ -315,7 +320,7 @@ func (s *Screen) rows() *rows {
 
 // listTitle is like in k9s: what, which of them, how many, and the filter.
 func (s *Screen) listTitle(name string, count int) string {
-	which := lo.CoalesceOrEmpty(strings.Join(lo.Compact([]string{s.projectName(), s.filter.Identity}), ", "), "all")
+	which := lo.CoalesceOrEmpty(strings.Join(lo.Compact([]string{s.projectName(), s.filter.Rule, s.filter.Identity, s.filter.Type}), ", "), "all")
 	title := fmt.Sprintf("%s(%s)[%d]", name, which, count)
 	if s.filter.Text != "" {
 		title += " </" + s.filter.Text + ">"
@@ -323,8 +328,10 @@ func (s *Screen) listTitle(name string, count int) string {
 	return title
 }
 
+func orDash(text string) string { return lo.CoalesceOrEmpty(text, "-") }
+
 func (s *Screen) itemsRows() *rows {
-	items, counts := pick(s.all, s.filter)
+	items, counts := pick(s.items(), s.filter)
 	empty := "no items"
 	if !s.view.Running && lo.EveryBy(s.view.Projects, func(project app.ProjectView) bool { return project.Report.Time.IsZero() }) {
 		empty = "fabrk did not work here yet, s starts it"
@@ -336,10 +343,13 @@ func (s *Screen) itemsRows() *rows {
 		empty = fmt.Sprintf("nothing runs or is queued; w shows %d waiting or done", hidden)
 	}
 	return &rows{
-		title:   s.listTitle("Items", len(items)),
-		columns: []column{{"ITEM", 10, 32, 0}, {"TITLE", 8, 50, 2}, {"STAGE", 10, 44, 3}, {"STATE", 7, 14, 0}, {"WHY", 24, 200, 1}},
+		title: s.listTitle("Items", len(items)),
+		columns: []column{
+			{"ITEM", 10, 32, 0, 0}, {"TYPE", 4, 12, 5, 3}, {"TITLE", 8, 50, 2, 4}, {"RULE", 6, 24, 6, 6}, {"IDENTITY", 8, 20, 4, 2},
+			{"STATE", 7, 14, 0, 0}, {"FINISHED", 8, 40, 3, 1}, {"WHY", 24, 200, 1, 5},
+		},
 		cells: lo.Map(items, func(row Row, _ int) []string {
-			return []string{row.Name, row.Title, row.Stage, row.StateText(), row.Why}
+			return []string{row.Name, orDash(row.Type), row.Title, row.Rule, orDash(row.Identity), row.StateText(), orDash(row.Finished), row.Why}
 		}),
 		keys:  lo.Map(items, func(row Row, _ int) string { return row.key() }),
 		color: func(index int) lipgloss.Style { return colorOf(items[index].State) },
@@ -359,7 +369,7 @@ func (s *Screen) dirRows() *rows {
 	count := func(count int) string { return lo.Ternary(count == 0, "-", strconv.Itoa(count)) }
 	return &rows{
 		title:   fmt.Sprintf("Dirs(all)[%d]", len(s.dirs)),
-		columns: []column{{"DIRECTORY", 10, 30, 0}, {"STATE", 12, 80, 0}, {"RUNS", 4, 8, 4}, {"ITEMS", 5, 6, 3}, {"QUEUED", 6, 6, 5}, {"STUCK", 5, 5, 6}, {"NEXT POLL", 9, 9, 2}, {"LAST EVENT", 10, 50, 1}},
+		columns: []column{{"DIRECTORY", 10, 30, 0, 0}, {"STATE", 12, 80, 0, 0}, {"RUNS", 4, 8, 4, 4}, {"ITEMS", 5, 6, 3, 3}, {"QUEUED", 6, 6, 5, 5}, {"STUCK", 5, 5, 6, 6}, {"NEXT POLL", 9, 9, 2, 2}, {"LAST EVENT", 10, 50, 1, 1}},
 		cells: lo.Map(s.dirs, func(row ProjectRow, _ int) []string {
 			return []string{row.Name, row.State, row.Runs, count(row.Items), count(row.Queued), count(row.Stuck), row.NextPoll, row.LastEvent}
 		}),
@@ -384,7 +394,7 @@ func (s *Screen) newEventRows() *rows {
 	events := s.events()
 	return &rows{
 		title:   s.listTitle("Events", len(events)),
-		columns: []column{{"TIME", 8, 15, 3}, {"PROJECT", 6, 20, 2}, {"EVENT", 6, 6, 0}, {"ITEM", 10, 32, 0}, {"RULE", 6, 24, 4}, {"REASON", 24, 200, 1}},
+		columns: []column{{"TIME", 8, 15, 3, 3}, {"PROJECT", 6, 20, 2, 2}, {"EVENT", 6, 6, 0, 0}, {"ITEM", 10, 32, 0, 0}, {"RULE", 6, 24, 4, 4}, {"REASON", 24, 200, 1, 1}},
 		cells: lo.Map(events, func(event projectEvent, _ int) []string {
 			return []string{event.Time.Local().Format("2 Jan 15:04:05"), event.project, string(event.Type), event.Label(), event.Rule, event.Reason}
 		}),

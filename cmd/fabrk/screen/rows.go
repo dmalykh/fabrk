@@ -40,8 +40,9 @@ type Row struct {
 	Project  string
 	ItemID   string // only to find it again, never shown
 	Name     string
+	Type     string // for example pr or issue
 	Title    string
-	Stage    string
+	Finished string // the rules that did their work
 	Rule     string
 	Identity string
 	RunID    string
@@ -64,22 +65,26 @@ func (r Row) StateText() string {
 type Filter struct {
 	Project  string // its directory
 	Identity string
+	Rule     string // then an item is shown as this rule sees it
+	Type     string
 	Text     string
 	Waiting  bool // also items that wait or are done
 }
 
 func (f Filter) fits(row Row) bool {
-	text := strings.ToLower(strings.Join([]string{row.Name, row.Title, row.Rule, row.Why}, "\n"))
-	return (f.Project == "" || f.Project == row.Dir) && (f.Identity == "" || f.Identity == row.Identity) && strings.Contains(text, strings.ToLower(f.Text))
+	text := strings.ToLower(strings.Join([]string{row.Name, row.Type, row.Title, row.Rule, row.Identity, row.Why}, "\n"))
+	fits := func(wanted, value string) bool { return wanted == "" || wanted == value }
+	return fits(f.Project, row.Dir) && fits(f.Identity, row.Identity) && fits(f.Rule, row.Rule) && fits(f.Type, row.Type) && strings.Contains(text, strings.ToLower(f.Text))
 }
 
 // Rows returns the items that fit, and counts all of them, also the hidden ones that wait.
 func Rows(view app.Overview, filter Filter, now time.Time) (rows []Row, counts map[State]int) {
-	return pick(allRows(view, now), filter)
+	return pick(allRows(view, filter.Rule, now), filter)
 }
 
-func allRows(view app.Overview, now time.Time) []Row {
-	rows := lo.FlatMap(view.Projects, func(project app.ProjectView, _ int) []Row { return projectRows(project, now) })
+// allRows shows each item once. With a rule it has only the items of this rule, as the rule sees them.
+func allRows(view app.Overview, rule string, now time.Time) []Row {
+	rows := lo.FlatMap(view.Projects, func(project app.ProjectView, _ int) []Row { return projectRows(project, rule, now) })
 	slices.SortStableFunc(rows, func(a, b Row) int {
 		return cmp.Or(cmp.Compare(a.State, b.State), natural(a.Project, b.Project), natural(a.Name, b.Name))
 	})
@@ -100,15 +105,19 @@ func pick(all []Row, filter Filter) (rows []Row, counts map[State]int) {
 	return rows, counts
 }
 
-func projectRows(project app.ProjectView, now time.Time) []Row {
+func projectRows(project app.ProjectView, only string, now time.Time) []Row {
 	report := project.Report
+	if only != "" {
+		report.Active = lo.Filter(report.Active, func(run model.Run, _ int) bool { return run.Rule == only })
+		report.Verdicts = lo.Filter(report.Verdicts, func(verdict model.Verdict, _ int) bool { return verdict.Rule == only })
+	}
 	rules := lo.KeyBy(report.Rules, func(rule model.RuleReport) string { return rule.Name })
 	events := lo.GroupBy(project.Events, func(event model.Event) string { return event.Item })
 	verdicts := lo.GroupBy(report.Verdicts, func(verdict model.Verdict) string { return verdict.ItemID })
 	var rows []Row
 	add := func(row Row) {
-		row.Dir, row.Project, row.Title = project.Dir, project.Name, report.Titles[row.ItemID]
-		row.Stage = stage(events[row.ItemID], rules[row.Rule], row)
+		row.Dir, row.Project, row.Title, row.Type = project.Dir, project.Name, report.Titles[row.ItemID], report.Types[row.ItemID]
+		row.Finished = finished(events[row.ItemID], rules[row.Rule], row)
 		rows = append(rows, row)
 	}
 
@@ -132,7 +141,11 @@ func projectRows(project app.ProjectView, now time.Time) []Row {
 		main := slices.MinFunc(verdicts[id], func(a, b model.Verdict) int {
 			return cmp.Or(cmp.Compare(stateOf(a), stateOf(b)), cmp.Compare(distance(a), distance(b)))
 		})
-		add(Row{ItemID: id, Name: main.Label(), Rule: main.Rule, Identity: rules[main.Rule].Identity, Why: why(main), State: stateOf(main)})
+		state := stateOf(main)
+		if only != "" && state == Running {
+			state = Waiting // for the run of another rule
+		}
+		add(Row{ItemID: id, Name: main.Label(), Rule: main.Rule, Identity: rules[main.Rule].Identity, Why: why(main), State: state})
 	}
 	return rows
 }
@@ -173,12 +186,27 @@ func why(verdict model.Verdict) string {
 	case verdict.State == model.VerdictStart:
 		return "starts now"
 	case len(verdict.Missing) > 1:
-		return fmt.Sprintf("%s  +%d", verdict.Missing[0], len(verdict.Missing)-1)
+		return fmt.Sprintf("%s  +%d more", needs(verdict.Missing[0]), len(verdict.Missing)-1)
 	case len(verdict.Missing) == 1:
-		return verdict.Missing[0]
+		return needs(verdict.Missing[0])
 	default:
 		return verdict.Why
 	}
+}
+
+// needs says a false condition as a sentence.
+func needs(part string) string {
+	condition, values := splitPart(part)
+	if values == "" {
+		return "needs " + condition
+	}
+	return "needs " + condition + ", now " + values
+}
+
+// splitPart divides a part of a condition as model.Part has it: the text, and the current values in brackets.
+func splitPart(part string) (condition, values string) {
+	condition, values, _ = strings.Cut(part, "   [")
+	return condition, strings.TrimSuffix(values, "]")
 }
 
 const (
@@ -186,21 +214,45 @@ const (
 	reasonDone = "done_when is true"
 )
 
-// stage lists the rules that finished their work on an item, and the one that is next or running.
-func stage(events []model.Event, current model.RuleReport, row Row) string {
+// finished lists the rules that did their work on an item.
+func finished(events []model.Event, current model.RuleReport, row Row) string {
 	var steps []string
 	for _, event := range events {
 		// A command with done_when that ended by itself did not finish its work when its rule is still the current one.
-		finished := event.Reason == reasonDone || event.Reason == reasonExit && (!current.DoneWhen || event.Rule != current.Name || row.State == Done)
-		if event.Type == model.EventEnd && finished {
+		worked := event.Reason == reasonDone || event.Reason == reasonExit && (!current.DoneWhen || event.Rule != current.Name || row.State == Done)
+		if event.Type == model.EventEnd && worked {
 			steps = append(steps, event.Rule+" ✓")
 		}
 	}
-	steps = lo.Uniq(steps)
-	if row.State != Done {
-		steps = append(steps, row.Rule)
+	return strings.Join(lo.Uniq(steps), " → ")
+}
+
+// RuleRow is one rule of one directory.
+type RuleRow struct {
+	model.RuleReport
+	Dir     string
+	Project string
+	Counts  map[State]int // of its items
+}
+
+func (r RuleRow) key() string { return r.Dir + "\x00" + r.Name }
+
+// Limit is how many commands run and how many may.
+func (r RuleRow) Limit() string {
+	if r.MaxParallel == 0 {
+		return strconv.Itoa(r.Counts[Running])
 	}
-	return strings.Join(steps, " → ")
+	return fmt.Sprintf("%d/%d", r.Counts[Running], r.MaxParallel)
+}
+
+// Rules returns the rules of all directories in the order of the configuration.
+func Rules(view app.Overview, now time.Time) []RuleRow {
+	return lo.FlatMap(view.Projects, func(project app.ProjectView, _ int) []RuleRow {
+		return lo.Map(project.Report.Rules, func(rule model.RuleReport, _ int) RuleRow {
+			counts := lo.CountValuesBy(projectRows(project, rule.Name, now), func(row Row) State { return row.State })
+			return RuleRow{RuleReport: rule, Dir: project.Dir, Project: project.Name, Counts: counts}
+		})
+	})
 }
 
 // ProjectRow is one added directory.

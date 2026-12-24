@@ -170,6 +170,7 @@ A project is a directory. All `*.hcl` files directly in it are read together as 
 | Attribute | Required | Meaning |
 |---|---|---|
 | `name` | no | A short name of an item, only for people (7.1) |
+| `type` | no | What kind of thing an item is, only for people (7.2). The `github` driver gives `pr` or `issue` |
 | `id` | with `command` | What identifies an item. The lock is named after it. A driver knows it |
 | `identity` | yes | Environment for the command |
 | `every` | yes | Time between polls, for example `"2m"` |
@@ -382,21 +383,22 @@ Project:  all                                          <:q>    Quit     <w> Wait
 Identity: all                                          <q>     Back     <s> Start/stop                  <2> ui
 Items:    1 running  2 queued  0 stuck  114 waiting    <enter> Open     </> Filter
 Problems: no problems                                  <l>     Output   <:> Command
-┌────────────────────────────────────────────────── Items(all)[3] ───────────────────────────────────────────────────┐
-│ ITEM         TITLE                 STAGE                      STATE       WHY                                      │
-│ backend#315  Add the health check  review ✓ → fix             running 4m  as writer                                │
-│ design#135   Design of the queue   review ✓ → fix ✓ → review  queued      settles until 18:34:57                   │
-│ ui#85        Show the clock        work                       queued      no free slot, limit: 3 in total          │
-└────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+┌────────────────────────────────────────────────────────── Items(all)[3] ───────────────────────────────────────────────────────────┐
+│ ITEM         TYPE   TITLE                 RULE    IDENTITY  STATE       FINISHED           WHY                                     │
+│ backend#315  pr     Add the health check  fix     writer    running 4m  review ✓           as writer                               │
+│ design#135   pr     Design of the queue   review  reviewer  queued      review ✓ → fix ✓   settles until 18:34:57                  │
+│ ui#85        issue  Show the clock        work    writer    queued      -                  no free slot, limit: 3 in total         │
+└────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 <items>
 ```
 
-- **Items** of all added directories are in one list. An item has one line, for the rule whose state comes first: running, stuck, mistake, queued, waiting, done. Waiting and done items are hidden until `w`. `WHY` shows the first false condition and how many more there are.
+- **Items** of all added directories are in one list. An item has one line, for the rule whose state comes first: running, stuck, mistake, queued, waiting, done. Waiting and done items are hidden until `w`. `WHY` shows the first false condition as `needs …, now …` and how many more there are.
 - **Directories** are a second list (`:dirs`), with state, runs, queued and stuck items, and configuration errors. `enter` shows the items of one. **Events** of all directories are a third one (`:events`).
 - **Keys** are those of k9s wherever both have the same thing. `q` and `esc` go back and never leave the screen; `:q`, `:quit` and `ctrl-c` leave it. `:` opens the prompt, `tab` completes a command, `-` is the last list, `[` and `]` go through the lists. `d` or `enter` opens an item, `l` the output of its newest run.
-- **Filters:** `0` to `9` or `p` project, `i` identity, `/` text. They work together, and `q` or `esc` clears them.
-- **`enter`** opens an item: all rules with all reasons, its runs and its history. `enter` on a run follows its output. For a run that ended and wrote `FABRK_OUTPUT`, it shows that file.
-- **`STAGE`** is the list of rules that already ran for the item, and the one that is next or running. There are no percentages, because fabrk cannot know how far a command is.
+- **Filters:** `0` to `9` or `p` project, `t` type, `R` rule, `i` identity, `/` text. They work together, and `q` or `esc` clears them.
+- **`enter`** opens an item: every rule with all its conditions, each with `✓` or `✗` and the current value of a false one, its runs and its history. `enter` on a run follows its output. For a run that ended and wrote `FABRK_OUTPUT`, it shows that file.
+- **Rules** are a list too (`:rules`): identity, source, running commands and their limit, queued, stuck and waiting items, and the condition. `enter` shows the items of a rule, `d` all its settings as written in the HCL. With a rule as filter, an item is shown as this rule sees it, also when another rule is running.
+- **`RULE`** and `IDENTITY` say which rule is next or running, and as whom. **`FINISHED`** is the list of rules that already did their work on the item. There are no percentages, because fabrk cannot know how far a command is.
 - **`r`** tries a stuck item again, with every rule that gave up on it. After `max_runs`, the count starts anew.
 - **`s`** starts the service, or stops it after a question. In an output it switches autoscroll, as in the logs of k9s. Closing the screen stops nothing.
 

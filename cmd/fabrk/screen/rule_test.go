@@ -1,0 +1,85 @@
+package screen
+
+import (
+	"testing"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/stretchr/testify/assert"
+
+	"github.com/dmalykh/fabrk/internal/app"
+	"github.com/dmalykh/fabrk/internal/core/model"
+)
+
+func withRules() app.Overview {
+	view := sample()
+	view.Projects[0].Report.Rules[1] = model.RuleReport{
+		Name: "review", Source: "prs", Identity: "reviewer", Settle: 2 * time.Minute, Timeout: 90 * time.Minute, Retries: 3, MaxParallel: 2,
+		Text: model.RuleText{When: []string{"item.ready", "!item.draft"}, DoneWhen: []string{"item.reviewed"}, Key: "item.head_sha", Workdir: `"~/work"`, Run: "<<-EOT\n  first\n  second\nEOT"},
+	}
+	return view
+}
+
+func TestTypeAndRuleKeys(t *testing.T) {
+	p := open(t, sample())
+	p.press("t").hasItems("ui#9")
+	assert.Contains(t, p.sees(), "Items(issue)[1]")
+	p.press("t").hasItems("ui#48")
+	p.press("t", "R").hasItems("ui#9")
+	assert.Contains(t, p.sees(), "Items(fix)[1]")
+	p.press("w").hasItems("ui#9", "ui#1")
+	p.press("w", "R").hasItems("api#1", "api#2", "ui#48")
+	p.press("q").hasItems("api#1", "api#2", "api#3", "ui#9", "ui#48")
+
+	p.press("/").write("reviewer").press("enter").hasItems("api#1", "api#2", "ui#48")
+}
+
+func TestRulesList(t *testing.T) {
+	p := open(t, withRules()).command("rules")
+	assert.Contains(t, p.sees(), "Rules(all)[6]")
+	assert.Regexp(t, `RULE +PROJECT +IDENTITY +SOURCE +RUNNING +QUEUED +STUCK +WAITING +WHEN`, p.sees())
+	assert.Regexp(t, `review +zeta +reviewer +prs +0/2 +1 +- +- +item.ready && !item.draft`, p.sees())
+	assert.Regexp(t, `work +alpha +writer +issues +1 +- +- +- +always`, p.sees())
+
+	p.press("i")
+	assert.Contains(t, p.sees(), "Rules(reviewer)[2]")
+	p.press("1")
+	assert.Contains(t, p.sees(), "Rules(zeta, reviewer)[1]")
+	p.press("enter").hasItems("ui#48", "ui#2")
+	assert.Contains(t, p.sees(), "Items(zeta, review)[2]", "also those that wait")
+
+	p = open(t, sample()).command("rules").press("/").write("draft").press("enter")
+	assert.Contains(t, p.sees(), "Rules(all)[0]")
+	p.press("d")
+	assert.Contains(t, p.sees(), "Rules(all)[0]", "nothing to open")
+}
+
+func TestRulePage(t *testing.T) {
+	p := open(t, withRules()).command("rules").press("down", "d")
+	for _, want := range []string{
+		`Rule\(zeta/review\)`, `Items +1 queued  1 done`, `Source +prs`, `Identity +reviewer`, `Workdir +"~/work"`, `Key +item.head_sha`, `Settle +2m`, `Timeout +1h30m`,
+		`Retries +3`, `Max runs +no limit`, `Max parallel +2`, `Interactive +no`,
+		`WHEN, all of +│\n│ +item.ready +│\n│ +!item.draft`, `DONE WHEN, all of +│\n│ +item.reviewed`, `<rules> <review>`,
+	} {
+		assert.Regexp(t, want, p.sees())
+	}
+	assert.NotContains(t, p.sees(), "STOP")
+	p.press("G")
+	assert.Regexp(t, `first +│\n│ +second`, p.sees())
+
+	p.source.view.Projects[0].Report.Rules[1].Retries = 9
+	p.look()
+	p.press("g")
+	assert.Regexp(t, `Retries +9`, p.sees(), "a changed configuration")
+	p.press("q")
+	assert.Contains(t, p.marked(), "review")
+
+	p = open(t, sample()).command("rules").press("d")
+	assert.Contains(t, p.sees(), "The service is older than this screen")
+}
+
+func TestNarrowTableKeepsTheRule(t *testing.T) {
+	p := open(t, sample())
+	p.send(tea.WindowSizeMsg{Width: 80, Height: 24})
+	assert.Regexp(t, `ITEM +.*RULE +.*STATE`, p.sees())
+}

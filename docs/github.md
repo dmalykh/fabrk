@@ -69,7 +69,7 @@ A PR where the reviewer wants a change and one comment waits for an answer:
 }
 ```
 
-Issues and PRs are shown as `repo#number`. Set `name` in the source for something else.
+Issues and PRs are shown as `repo#number`. Their type on the screen is `pr` or `issue`. Set `name` or `type` in the source for something else.
 
 ## Fields of an issue
 

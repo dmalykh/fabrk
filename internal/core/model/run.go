@@ -17,6 +17,7 @@ type Run struct {
 	Identity    string // name
 	ItemID      string
 	ItemName    string `json:",omitempty"` // for people
+	ItemType    string `json:",omitempty"` // for people
 	Key         string
 	Command     string
 	Stop        string

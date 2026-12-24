@@ -125,19 +125,23 @@ type pollResult struct {
 func (l *Loop) poll(ctx context.Context, source model.Source) pollResult {
 	result := pollResult{source: source.Name, started: now()}
 	result.items, result.err = l.source.Poll(ctx, source)
-	setNames(result.items, source.ItemName)
+	setLabels(result.items, source)
 	return result
 }
 
-// setNames: a name is only for people, so a mistake in it never stops the work.
-func setNames(items []model.Item, name model.Template) {
-	if name == nil {
-		return
+// setLabels: a name and a type are only for people, so a mistake in them never stops the work.
+func setLabels(items []model.Item, source model.Source) {
+	set := func(label *string, from model.Template, item model.Item) {
+		if from == nil {
+			return
+		}
+		if text, err := from.Render(item, ""); err == nil && text != "" {
+			*label = text
+		}
 	}
 	for index, item := range items {
-		if text, err := name.Render(item, ""); err == nil && text != "" {
-			items[index].Name = text
-		}
+		set(&items[index].Name, source.ItemName, item)
+		set(&items[index].Type, source.ItemType, item)
 	}
 }
 

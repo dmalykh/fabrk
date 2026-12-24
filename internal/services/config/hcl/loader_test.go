@@ -306,6 +306,25 @@ identity "writer"`)
 	assert.Equal(t, []string{"s3cret"}, cfg.Secrets)
 }
 
+func TestSourceType(t *testing.T) {
+	cfg, err := load(t, writeProject(t, change(t, `id       = item.url`, "id = item.url\n type = item.kind")))
+	require.NoError(t, err)
+	kind, err := cfg.Sources[0].ItemType.Render(model.Item{Raw: []byte(`{"kind":"ticket"}`)}, "")
+	require.NoError(t, err)
+	assert.Equal(t, "ticket", kind)
+}
+
+func TestRuleText(t *testing.T) {
+	cfg, err := load(t, writeProject(t, change(t, `run      = "echo ${item.url}"`, "when = (item.ready &&\n   (item.a || item.b) && !item.c)\n key = item.sha\n run = <<-EOT\n   first\n   second ${item.url}\n EOT\n")))
+	require.NoError(t, err)
+	text := cfg.Rules[0].Text
+	assert.Equal(t, []string{"item.ready", "item.a || item.b", "!item.c"}, lo.Map(text.When, func(part string, _ int) string { return strings.Trim(part, "()") }))
+	assert.Equal(t, "item.sha", text.Key)
+	assert.Equal(t, `"~/work"`, text.Workdir)
+	assert.Regexp(t, `first\n +second \$\{item.url\}`, text.Run)
+	assert.Empty(t, text.DoneWhen)
+}
+
 func TestFilesAreReadInNameOrder(t *testing.T) {
 	files := maps.Clone(minimal)
 	rule := func(name string) string {

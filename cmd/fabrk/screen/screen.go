@@ -33,9 +33,11 @@ type page int
 
 const (
 	pageItems page = iota
+	pageRules
 	pageDirs
 	pageEvents
 	pageItem
+	pageRule
 	pageOutput
 	pageHelp
 )
@@ -48,6 +50,9 @@ type Screen struct {
 	view   app.Overview
 	at     time.Time // of the view, zero before the first one
 	all    []Row     // of the view; with a long history they take too long for every key
+	seen   []Row     // by the rule of the filter, or all
+	seenBy string    // this rule
+	rules  []RuleRow
 	dirs   []ProjectRow
 	width  int
 	height int
@@ -63,6 +68,8 @@ type Screen struct {
 	item     itemRef
 	output   output
 	manual   viewport.Model
+	rule     RuleRow // on its page
+	about    viewport.Model
 	changes  *eventsPage // nil when it has to be made again
 
 	prompt   textinput.Model // it is open when it has the focus
@@ -77,8 +84,8 @@ type itemRef struct{ dir, id string }
 func New(ctx context.Context, source Source) *Screen {
 	return &Screen{
 		ctx: ctx, source: source, actions: newActions(), visited: []page{pageItems},
-		lists:  map[page]*list{pageItems: newList(), pageDirs: newList(), pageEvents: newList(), pageItem: newList()},
-		manual: newText(), prompt: newPrompt(),
+		lists:  map[page]*list{pageItems: newList(), pageRules: newList(), pageDirs: newList(), pageEvents: newList(), pageItem: newList()},
+		manual: newText(), about: newText(), prompt: newPrompt(),
 	}
 }
 
@@ -121,7 +128,8 @@ func (s *Screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case lookMsg:
 		s.view, s.at = msg.view, msg.at
 		s.changes = nil
-		s.all, s.dirs = allRows(s.view, s.at), Projects(s.view, s.at)
+		s.all, s.dirs, s.rules = allRows(s.view, "", s.at), Projects(s.view, s.at), Rules(s.view, s.at)
+		s.seen, s.seenBy = s.all, ""
 		// The next look waits for the end of this one, so a slow disk never piles them up.
 		return s, tea.Batch(tea.Tick(lookPause, func(time.Time) tea.Msg { return tickMsg{} }), s.readOutput())
 	case tickMsg:
@@ -190,8 +198,7 @@ func (s *Screen) identities() []string {
 			names = append(names, run.Identity)
 		}
 	}
-	slices.Sort(names)
-	return lo.Without(slices.Compact(names), "")
+	return sorted(names)
 }
 
 func (s *Screen) move(pressed tea.KeyPressMsg) {
@@ -204,6 +211,9 @@ func (s *Screen) move(pressed tea.KeyPressMsg) {
 	case pageHelp:
 		s.showHelp(size)
 		scroll(&s.manual, pressed)
+	case pageRule:
+		s.showRule(size)
+		scroll(&s.about, pressed)
 	default:
 		if rows := s.rows(); len(rows.keys) > 0 {
 			s.lists[s.page].show(rows, size.width, size.height) // the rows can be newer than the last picture
@@ -232,7 +242,7 @@ func newText() viewport.Model {
 func newPrompt() textinput.Model {
 	prompt := textinput.New()
 	prompt.KeyMap.Paste.SetEnabled(false) // the terminal does it, and then the text can be cleaned
-	prompt.SetSuggestions([]string{"items", "dirs", "events", "help", "quit"})
+	prompt.SetSuggestions([]string{"items", "rules", "dirs", "events", "help", "quit"})
 	styles := prompt.Styles()
 	styles.Cursor.Blink = false
 	styles.Focused.Prompt, styles.Focused.Text, styles.Focused.Suggestion = accent, lipgloss.NewStyle(), faint
@@ -283,6 +293,8 @@ func (s *Screen) command(text string) tea.Cmd {
 	case "":
 	case "items":
 		s.goTo(pageItems)
+	case "rules":
+		s.goTo(pageRules)
 	case "dirs":
 		s.goTo(pageDirs)
 	case "events":
@@ -400,12 +412,20 @@ func (s *Screen) current() (Row, bool) {
 			return Row{}, false
 		}
 		list.show(shown, size.width, size.height)
-		return lo.Find(s.all, func(row Row) bool { return row.key() == list.key })
+		return lo.Find(s.items(), func(row Row) bool { return row.key() == list.key })
 	case pageItem, pageOutput:
 		return lo.Find(s.all, func(row Row) bool { return row.Dir == s.item.dir && row.ItemID == s.item.id })
 	default:
 		return Row{}, false
 	}
+}
+
+// items returns all of them, as the rule of the filter sees them.
+func (s *Screen) items() []Row {
+	if s.seenBy != s.filter.Rule {
+		s.seen, s.seenBy = allRows(s.view, s.filter.Rule, s.at), s.filter.Rule
+	}
+	return s.seen
 }
 
 func (s *Screen) project(dir string) app.ProjectView {
@@ -421,7 +441,7 @@ func (s *Screen) events() []projectEvent {
 		for _, event := range project.Events {
 			fits := s.filter.fits(Row{
 				Dir: project.Dir, Name: event.Label(), Rule: event.Rule, Identity: lo.CoalesceOrEmpty(event.Identity, identities[event.Rule]),
-				Title: string(event.Type), Why: event.Reason,
+				Title: string(event.Type), Why: event.Reason, Type: project.Report.Types[event.Item],
 			})
 			if fits && (s.filter.Waiting || event.Type != model.EventReason) {
 				events = append(events, projectEvent{Event: event, dir: project.Dir, project: project.Name})

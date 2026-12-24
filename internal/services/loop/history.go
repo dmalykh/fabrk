@@ -25,6 +25,7 @@ type history struct {
 	last         model.Report
 	names        map[string]string // item id, name for people
 	titles       map[string]string // item id; only items that have one
+	types        map[string]string // too
 	queued       map[pair]string   // the version that the log has as queued
 	mistakes     map[string]bool   // already in the log
 }
@@ -34,10 +35,7 @@ type pair struct{ rule, item string }
 func newHistory(loop *Loop, last model.Report) *history {
 	h := &history{Loop: loop, started: now(), known: map[string][]string{}, reasons: map[pair]string{}, verdicts: map[string][]model.Verdict{}}
 	h.names, h.queued, h.mistakes = map[string]string{}, map[pair]string{}, map[string]bool{}
-	h.titles = maps.Clone(last.Titles)
-	if h.titles == nil {
-		h.titles = map[string]string{}
-	}
+	h.titles, h.types = lo.Assign(last.Titles), lo.Assign(last.Types)
 	for _, source := range last.Sources {
 		h.known[source.Name] = source.ItemIDs
 	}
@@ -63,11 +61,8 @@ func (h *history) items(ctx context.Context, source string, items []model.Item, 
 	ids := lo.Uniq(lo.Map(items, func(item model.Item, _ int) string { return item.ID }))
 	for _, item := range items {
 		h.names[item.ID] = item.Name
-		if title := item.Title(); title != "" {
-			h.titles[item.ID] = title
-		} else {
-			delete(h.titles, item.ID)
-		}
+		setOrDelete(h.titles, item.ID, item.Title())
+		setOrDelete(h.types, item.ID, item.Type)
 	}
 	gone, seen := lo.Difference(h.known[source], ids)
 	for _, id := range seen {
@@ -80,6 +75,7 @@ func (h *history) items(ctx context.Context, source string, items []model.Item, 
 		h.add(ctx, model.Event{Type: model.EventGone, Item: id, Name: h.names[id]})
 		delete(h.names, id)
 		delete(h.titles, id)
+		delete(h.types, id)
 		for known := range h.reasons {
 			if known.item == id {
 				delete(h.reasons, known)
@@ -87,6 +83,14 @@ func (h *history) items(ctx context.Context, source string, items []model.Item, 
 		}
 	}
 	h.known[source] = ids
+}
+
+func setOrDelete(texts map[string]string, id, text string) {
+	if text == "" {
+		delete(texts, id)
+		return
+	}
+	texts[id] = text
 }
 
 // hasReason: the other states change all the time or have their own event.
@@ -121,9 +125,12 @@ func (h *history) report(ctx context.Context, cfg model.Config, sources map[stri
 	h.tellQueued(ctx, cfg, sources, verdicts)
 	current := model.Report{
 		Started: h.started, ConfigLoaded: h.configLoaded, ConfigError: h.configError, MaxParallel: cfg.MaxParallel, Active: slices.Clone(active),
-		Titles: maps.Clone(h.titles),
+		Titles: maps.Clone(h.titles), Types: maps.Clone(h.types),
 		Rules: lo.Map(cfg.Rules, func(rule model.Rule, _ int) model.RuleReport {
-			return model.RuleReport{Name: rule.Name, Source: rule.Source, Identity: rule.Identity.Name, DoneWhen: rule.DoneWhen != nil}
+			return model.RuleReport{
+				Name: rule.Name, Source: rule.Source, Identity: rule.Identity.Name, DoneWhen: rule.DoneWhen != nil, Text: rule.Text, Settle: rule.Settle,
+				Timeout: rule.Timeout, Retries: rule.Retries, MaxRuns: rule.MaxRuns, MaxParallel: rule.MaxParallel, Interactive: rule.Interactive,
+			}
 		}),
 	}
 	byRule := lo.GroupBy(verdicts, func(verdict model.Verdict) string { return verdict.Rule })

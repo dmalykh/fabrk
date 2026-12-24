@@ -46,15 +46,24 @@ type Report struct {
 	Verdicts     []Verdict // every item with every rule of its source
 	Active       []Run
 	Titles       map[string]string `json:",omitempty"` // item id; only items that have one
+	Types        map[string]string `json:",omitempty"` // item id; only items that have one
 	Rules        []RuleReport      `json:",omitempty"`
 }
 
-// RuleReport says where the items of a rule come from and who works on them.
+// RuleReport is a rule as the loop uses it now.
 type RuleReport struct {
 	Name     string
 	Source   string
 	Identity string
 	DoneWhen bool `json:",omitempty"` // the end of its command alone does not finish the work
+
+	Text        RuleText
+	Settle      time.Duration `json:",omitempty"`
+	Timeout     time.Duration `json:",omitempty"` // 0 = none
+	Retries     int
+	MaxRuns     int  `json:",omitempty"` // 0 = no limit
+	MaxParallel int  // 0 in a report of an older version
+	Interactive bool `json:",omitempty"`
 }
 
 // SourceReport is the current picture of a source.

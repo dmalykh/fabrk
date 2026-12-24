@@ -35,6 +35,8 @@ func (r *rows) fit(width int) []int {
 type list struct {
 	table table.Model
 	key   string // of the selected row
+	width int
+	high  int
 }
 
 func newList() *list {
@@ -69,13 +71,20 @@ func (l *list) show(rows *rows, width, height int) {
 			shown[at] = lo.Map(rows.cells[at], func(cell string, _ int) string { return style.Render(cell) })
 		}
 	}
-	l.table.SetWidth(width)
-	l.table.SetHeight(height)
-	l.table.SetColumns(lo.Map(rows.columns, func(column column, at int) table.Column {
+	// The table draws itself after each of these calls.
+	if l.width != width || l.high != height {
+		l.width, l.high = width, height
+		l.table.SetWidth(width)
+		l.table.SetHeight(height)
+	}
+	columns := lo.Map(rows.columns, func(column column, at int) table.Column {
 		return table.Column{Title: column.title, Width: rows.fit(width)[at]}
-	}))
+	})
+	if !slices.Equal(l.table.Columns(), columns) {
+		l.table.SetColumns(columns)
+	}
 	l.table.SetRows(shown)
-	if len(shown) > 0 {
+	if len(shown) > 0 && l.table.Cursor() != index {
 		l.table.SetCursor(index)
 	}
 }
