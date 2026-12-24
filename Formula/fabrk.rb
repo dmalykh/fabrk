@@ -3,8 +3,8 @@ class Fabrk < Formula
   homepage "https://github.com/dmalykh/fabrk"
   url "https://github.com/dmalykh/fabrk.git",
       using:    :git,
-      tag:      "v0.1.3",
-      revision: "75ccbdf8f4e31d346ba0a4d9c422f23c2355e083"
+      tag:      "v0.2.0",
+      revision: "87e4f42b951cf923693f41809cf28ac3e738a42c"
   license "MIT"
   head "https://github.com/dmalykh/fabrk.git", using: :git, branch: "main"
 
@@ -30,6 +30,6 @@ class Fabrk < Formula
         run      = "true"
       }
     HCL
-    assert_match "1 run would start", shell_output("#{bin}/fabrk dry #{testpath}")
+    assert_match "1 run would start", shell_output("#{bin}/fabrk plan #{testpath}")
   end
 end
