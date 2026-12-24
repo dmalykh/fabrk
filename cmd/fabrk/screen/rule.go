@@ -28,7 +28,7 @@ func (s *Screen) ruleRows() *rows {
 		cells: lo.Map(rules, func(rule RuleRow, _ int) []string {
 			return []string{
 				rule.Name, rule.Project, rule.Identity, rule.Source, rule.Limit(), numberOrDash(rule.Counts[Queued]), numberOrDash(rule.Counts[Stuck]),
-				numberOrDash(rule.Counts[Waiting]), whenOf(rule),
+				numberOrDash(rule.Counts[Waiting] + rule.Counts[NeedsYou]), whenOf(rule),
 			}
 		}),
 		keys: lo.Map(rules, func(rule RuleRow, _ int) string { return rule.key() }),
@@ -36,6 +36,8 @@ func (s *Screen) ruleRows() *rows {
 			switch counts := rules[index].Counts; {
 			case counts[Stuck]+counts[Mistake] > 0:
 				return alarm
+			case counts[NeedsYou] > 0:
+				return yours
 			case counts[Running] > 0:
 				return good
 			case counts[Queued] > 0:
@@ -95,7 +97,7 @@ func (s *Screen) showRule(size layout) (title string) {
 		}
 	}
 
-	counts := lo.FilterMap([]State{Running, Stuck, Mistake, Queued, Waiting, Done}, func(state State, _ int) (string, bool) {
+	counts := lo.FilterMap([]State{Running, Stuck, Mistake, NeedsYou, Queued, Waiting, Done}, func(state State, _ int) (string, bool) {
 		return fmt.Sprintf("%d %s", rule.Counts[state], state), rule.Counts[state] > 0
 	})
 	fact("Items", lo.CoalesceOrEmpty(strings.Join(counts, "  "), "none"))
@@ -112,11 +114,7 @@ func (s *Screen) showRule(size layout) (title string) {
 		fact("Max runs", lo.Ternary(rule.MaxRuns == 0, "no limit", strconv.Itoa(rule.MaxRuns)))
 		fact("Max parallel", strconv.Itoa(rule.MaxParallel))
 		fact("Interactive", lo.Ternary(rule.Interactive, "yes", "no"))
-		when := rule.Text.When
-		if len(when) == 0 {
-			when = []string{"always"}
-		}
-		section("WHEN, all of", when...)
+		section("WHEN, all of", rule.whenLines()...)
 		section("DONE WHEN, all of", rule.Text.DoneWhen...)
 		section("RUN", rule.Text.Run)
 		section("STOP", rule.Text.Stop)
@@ -125,6 +123,23 @@ func (s *Screen) showRule(size layout) (title string) {
 	s.about.SetHeight(size.height)
 	s.about.SetContentLines(lines)
 	return title
+}
+
+// whenLines are the conditions, each with how many items it holds back.
+func (r RuleRow) whenLines() []string {
+	if len(r.Text.When) == 0 {
+		return []string{"always"}
+	}
+	notes := lo.Map(r.Text.When, func(part string, _ int) string {
+		return lo.Ternary(r.False[part] == 0, "", fmt.Sprintf("false for %d of %d", r.False[part], r.Total))
+	})
+	widest := lo.Max(lo.Map(notes, func(note string, _ int) int { return len(note) }))
+	return lo.Map(r.Text.When, func(part string, index int) string {
+		if widest == 0 {
+			return part
+		}
+		return soon.Render(fit(notes[index], widest)) + "  " + part
+	})
 }
 
 // long is a duration as people write it: 1h30m, not 1h30m0s.

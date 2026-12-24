@@ -614,6 +614,27 @@ func TestItemName(t *testing.T) {
 	assert.Equal(t, "short", f.report(t).Verdicts[0].Label())
 }
 
+func TestReportHasItemsThatNeedAPerson(t *testing.T) {
+	log := &lines{}
+	f := newFixture(t, item("a", "key", "k"), item("b", "key", "k"), item("c", "key", "k"))
+	f.log = log
+	f.cfg.Sources[0].Attention = mock.Condition(func(item model.Item) (bool, error) {
+		if item.ID == "c" {
+			return false, errors.New("no field x")
+		}
+		return item.ID == "a", nil
+	})
+	f.run(t)
+	eventually(t, func() bool { return len(f.report(t).Attention) > 0 })
+	assert.Equal(t, map[string]bool{"a": true}, f.report(t).Attention)
+	f.waitRuns(t, 3)
+	time.Sleep(quiet)
+	assert.Equal(t, 1, lo.CountBy(log.all(), func(line string) bool { return strings.Contains(line, "no field x") }), "once, not for every poll")
+
+	f.answers.set(nil, item("b", "key", "k"))
+	eventually(t, func() bool { return len(f.report(t).Attention) == 0 })
+}
+
 func TestReportHasTitlesAndRules(t *testing.T) {
 	number := model.Item{ID: "c", Raw: json.RawMessage(`{"title":7,"key":"k"}`)}
 	f := newFixture(t, item("a", "key", "k1", "title", "Fix it"), item("b", "key", "k1"), number)

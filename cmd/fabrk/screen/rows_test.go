@@ -145,6 +145,28 @@ func TestOrderAndCounts(t *testing.T) {
 	assert.Equal(t, map[State]int{Running: 1, Stuck: 1, Queued: 3, Waiting: 1, Done: 1}, counts)
 }
 
+func TestItemsThatNeedAPerson(t *testing.T) {
+	report := model.Report{
+		Verdicts: []model.Verdict{
+			verdict("fix", "waits", model.VerdictWaits, "x", "x"), verdict("fix", "done", model.VerdictDone, "done"), verdict("fix", "starts", model.VerdictStart, ""),
+			verdict("fix", "stuck", model.VerdictStuck, "x"), verdict("fix", "other", model.VerdictWaits, "x", "x"),
+		},
+		Attention: map[string]bool{"waits": true, "done": true, "starts": true, "stuck": true},
+	}
+	rows, counts := Rows(overview(project("p", report)), Filter{}, t0)
+	assert.Equal(t, []string{"stuck", "done", "waits", "starts"}, names(rows), "shown without w, before what starts by itself")
+	assert.Equal(t, []State{Stuck, NeedsYou, NeedsYou, Queued}, lo.Map(rows, func(row Row, _ int) State { return row.State }))
+	assert.Equal(t, map[State]int{Stuck: 1, NeedsYou: 2, Queued: 1, Waiting: 1}, counts)
+	assert.Equal(t, "needs you", rows[1].StateText())
+}
+
+func TestClosestItemsFirst(t *testing.T) {
+	report := model.Report{Verdicts: []model.Verdict{
+		verdict("fix", "a", model.VerdictNoMatch, "x", "x"), verdict("fix", "b", model.VerdictWaits, "x", "x", "y"), verdict("fix", "c", model.VerdictWaits, "x", "x"),
+	}}
+	assert.Equal(t, []string{"c", "b", "a"}, names(all(overview(project("p", report)))))
+}
+
 func TestFilters(t *testing.T) {
 	for name, test := range map[string]struct {
 		filter Filter

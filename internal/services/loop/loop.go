@@ -2,6 +2,7 @@
 package loop
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -120,17 +121,18 @@ type pollResult struct {
 	generation int // of the configuration
 	items      []model.Item
 	err        error
+	mistake    error // in attention, the items can be used
 }
 
 func (l *Loop) poll(ctx context.Context, source model.Source) pollResult {
 	result := pollResult{source: source.Name, started: now()}
 	result.items, result.err = l.source.Poll(ctx, source)
-	setLabels(result.items, source)
+	result.mistake = setLabels(result.items, source)
 	return result
 }
 
-// setLabels: a name and a type are only for people, so a mistake in them never stops the work.
-func setLabels(items []model.Item, source model.Source) {
+// setLabels writes what is only for people, so a mistake in it never stops the work.
+func setLabels(items []model.Item, source model.Source) (mistake error) {
 	set := func(label *string, from model.Template, item model.Item) {
 		if from == nil {
 			return
@@ -142,7 +144,13 @@ func setLabels(items []model.Item, source model.Source) {
 	for index, item := range items {
 		set(&items[index].Name, source.ItemName, item)
 		set(&items[index].Type, source.ItemType, item)
+		if source.Attention != nil {
+			wanted, err := source.Attention.Match(item)
+			items[index].Attention = wanted && err == nil
+			mistake = cmp.Or(mistake, err)
+		}
 	}
+	return mistake
 }
 
 // now has no monotonic clock, so the time that the computer sleeps counts.

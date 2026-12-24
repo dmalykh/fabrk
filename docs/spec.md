@@ -170,6 +170,7 @@ A project is a directory. All `*.hcl` files directly in it are read together as 
 | Attribute | Required | Meaning |
 |---|---|---|
 | `name` | no | A short name of an item, only for people (7.1) |
+| `attention` | no | A condition: the item waits for a person. Only for the screen (7.2) |
 | `type` | no | What kind of thing an item is, only for people (7.2). The `github` driver gives `pr` or `issue` |
 | `id` | with `command` | What identifies an item. The lock is named after it. A driver knows it |
 | `identity` | yes | Environment for the command |
@@ -392,13 +393,14 @@ Problems: no problems                                  <l>     Output   <:> Comm
 <items>
 ```
 
-- **Items** of all added directories are in one list. An item has one line, for the rule whose state comes first: running, stuck, mistake, queued, waiting, done. Waiting and done items are hidden until `w`. `WHY` shows the first false condition as `needs …, now …` and how many more there are.
+- **Items** of all added directories are in one list. An item has one line, for the rule whose state comes first: running, stuck, mistake, needs you, queued, waiting, done. Waiting and done items are hidden until `w`. Of the waiting ones, those with the fewest false conditions come first. `WHY` shows the first false condition as `needs …, now …` and how many more there are.
+- **Needs you** is an item that waits or is done while `attention` of its source is true. fabrk cannot know by itself what a person has to do, so the configuration says it.
 - **Directories** are a second list (`:dirs`), with state, runs, queued and stuck items, and configuration errors. `enter` shows the items of one. **Events** of all directories are a third one (`:events`).
 - **Keys** are those of k9s wherever both have the same thing. `q` and `esc` go back and never leave the screen; `:q`, `:quit` and `ctrl-c` leave it. `:` opens the prompt, which shows the commands that fit what is written; `tab` completes one, `-` is the last list, `[` and `]` go through the lists. `d` or `enter` opens an item, `l` the output of its newest run.
 - **Moving:** arrows, `j`, `k`, `g`, `G`, `ctrl-f`, `ctrl-b` and the mouse wheel.
 - **Filters:** `0` to `9` or `p` project, `t` type, `R` rule, `i` identity, `/` text. They work together, and `q` or `esc` clears them.
 - **`enter`** opens an item: every rule with all its conditions, each with `✓` or `✗` and the current value of a false one, its runs and its history. `enter` on a run follows its output. For a run that ended and wrote `FABRK_OUTPUT`, it shows that file.
-- **Rules** are a list too (`:rules`): identity, source, running commands and their limit, queued, stuck and waiting items, and the condition. `enter` shows the items of a rule, `d` all its settings as written in the HCL. With a rule as filter, an item is shown as this rule sees it, also when another rule is running.
+- **Rules** are a list too (`:rules`): identity, source, running commands and their limit, queued, stuck and waiting items, and the condition. `enter` shows the items of a rule, `d` all its settings as written in the HCL, and for each condition how many items it holds back. With a rule as filter, an item is shown as this rule sees it, also when another rule is running.
 - **`RULE`** and `IDENTITY` say which rule is next or running, and as whom. **`FINISHED`** is the list of rules that already did their work on the item. There are no percentages, because fabrk cannot know how far a command is.
 - **`r`** tries a stuck item again, with every rule that gave up on it. After `max_runs`, the count starts anew.
 - **`s`** starts the service, or stops it after a question. In an output it switches autoscroll, as in the logs of k9s. Closing the screen stops nothing.

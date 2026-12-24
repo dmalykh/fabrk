@@ -108,14 +108,15 @@ Problems: no problems                                  <l>     Output   <:> Comm
 <items>
 ```
 
-- **Queued** items start by themselves. **Waiting** items have a condition that is still false: `w` shows them, with the first false condition and how many more there are.
+- **Queued** items start by themselves. **Waiting** items have a condition that is still false: `w` shows them, with the first false condition and how many more there are. Those closest to starting come first.
+- **Items that need you** have their own color and show at once. You say which ones with [`attention`](docs/configuration.md#source) in a source, for example `attention = contains(item.labels, "needs-owner")`.
 
 The keys are those of [k9s](https://k9scli.io) wherever both have the same thing.
 
 - **`q`** or **`esc`** goes back. **`:q`** or `ctrl-c` leaves the screen.
 - **`enter`** opens an item: every rule with its conditions (`✓` true, `✗` false, with the current value), its runs and its history. `enter` on a run shows its output while it is written, and `l` opens the newest one at once.
 - **`0`** to **`9`**, **`t`**, **`R`**, **`i`** and **`/`** filter by project, type (PR, issue, …), rule, identity and text.
-- **`:rules`** lists the rules with their conditions and how many items each one has. `enter` shows the items of a rule as this rule sees them, `d` all its settings. **`:dirs`** and **`:events`** are two more lists; `-` goes to the last one. `:` shows all commands, and `tab` completes one.
+- **`:rules`** lists the rules with their conditions and how many items each one has. `enter` shows the items of a rule as this rule sees them, `d` all its settings and how many items each condition holds back. **`:dirs`** and **`:events`** are two more lists; `-` goes to the last one. `:` shows all commands, and `tab` completes one.
 - **`r`** tries a stuck item again. **`s`** starts or stops the service; in an output it switches autoscroll. `?` shows all keys.
 - **`g`** goes to the top, **`G`** to the bottom, `ctrl-f` and `ctrl-b` move by a page, and the mouse wheel scrolls. To select text with the mouse, hold `option` (iTerm2) or `shift` (most others).
 - Closing the screen stops nothing, and stopping the service does not touch commands that run.

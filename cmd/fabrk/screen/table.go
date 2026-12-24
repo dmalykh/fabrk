@@ -23,6 +23,7 @@ var (
 	good     = lipgloss.NewStyle().Foreground(lipgloss.Green)
 	alarm    = lipgloss.NewStyle().Foreground(lipgloss.Red)
 	soon     = lipgloss.NewStyle().Foreground(lipgloss.Yellow)
+	yours    = lipgloss.NewStyle().Foreground(lipgloss.Magenta).Bold(true)
 	accent   = lipgloss.NewStyle().Foreground(lipgloss.Cyan)
 	hintKey  = lipgloss.NewStyle().Foreground(lipgloss.Blue).Bold(true)
 	number   = lipgloss.NewStyle().Foreground(lipgloss.Magenta).Bold(true)

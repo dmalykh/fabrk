@@ -23,7 +23,7 @@ const (
 	tallHeight = 18 // a lower or narrower screen has a short head and no crumbs
 	tallWidth  = 60
 	frameLines = 12 // a lower one has no frame
-	infoWidth  = 52
+	infoWidth  = 56
 	blockGap   = 3
 	logo       = `
   __      _        _
@@ -34,6 +34,7 @@ const (
   running    its command runs
   stuck      fabrk gave up, r tries again
   mistake    a condition cannot be read
+  needs you  attention of its source is true
   queued     it starts by itself
   waiting    a condition is false
   done       nothing to do`
@@ -229,8 +230,14 @@ func (s *Screen) countText() string {
 	_, counts := pick(s.items(), s.filter)
 	parts := []string{
 		good.Render(fmt.Sprintf("%d running", counts[Running])), soon.Render(fmt.Sprintf("%d queued", counts[Queued])),
-		paint(alarm, counts[Stuck], "stuck"), faint.Render(fmt.Sprintf("%d waiting", counts[Waiting])),
 	}
+	if needed := counts[NeedsYou]; needed == 0 || counts[Stuck] > 0 {
+		parts = append(parts, paint(alarm, counts[Stuck], "stuck"))
+	}
+	if needed := counts[NeedsYou]; needed > 0 {
+		parts = append(parts, paint(yours, needed, lo.Ternary(needed == 1, "needs you", "need you")))
+	}
+	parts = append(parts, faint.Render(fmt.Sprintf("%d waiting", counts[Waiting])))
 	return strings.Join(parts, "  ")
 }
 
@@ -379,7 +386,7 @@ func (s *Screen) itemsRows() *rows {
 }
 
 func colorOf(state State) lipgloss.Style {
-	return [...]lipgloss.Style{good, alarm, alarm, soon, faint, faint}[state]
+	return [...]lipgloss.Style{good, alarm, alarm, yours, soon, faint, faint}[state]
 }
 
 func (s *Screen) dirRows() *rows {

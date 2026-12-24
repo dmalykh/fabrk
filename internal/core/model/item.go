@@ -12,6 +12,8 @@ type Item struct {
 	Name string // for people, empty when the source knows none
 	Type string // for people, for example pr or issue; empty when the source knows none
 	Raw  json.RawMessage
+
+	Attention bool // it waits for a person, only for the screen
 }
 
 // Label is what people see: the name, or else the id.

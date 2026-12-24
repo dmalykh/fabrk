@@ -52,7 +52,7 @@ var (
 	}
 	identitySchema = &hcl.BodySchema{Attributes: []hcl.AttributeSchema{{Name: "env"}}}
 	sourceSchema   = &hcl.BodySchema{Attributes: []hcl.AttributeSchema{
-		{Name: "id"}, {Name: "name"}, {Name: "type"}, {Name: "identity", Required: true}, {Name: "every", Required: true}, {Name: "command"}, {Name: "driver"},
+		{Name: "id"}, {Name: "name"}, {Name: "type"}, {Name: "attention"}, {Name: "identity", Required: true}, {Name: "every", Required: true}, {Name: "command"}, {Name: "driver"},
 	}}
 	ruleSchema = &hcl.BodySchema{Attributes: []hcl.AttributeSchema{
 		{Name: "source", Required: true}, {Name: "identity", Required: true}, {Name: "workdir", Required: true}, {Name: "run", Required: true},
@@ -238,13 +238,14 @@ func (p *project) decodeSource(block *hcl.Block) model.Source {
 	others, diags := rest.JustAttributes()
 	p.report(diags)
 	source := model.Source{
-		Name:     block.Labels[0],
-		Dir:      p.dir,
-		Identity: p.identity(attrs["identity"]),
-		ID:       p.template(attrs["id"], usage{item: true}),
-		ItemName: p.template(attrs["name"], usage{item: true}),
-		ItemType: p.template(attrs["type"], usage{item: true}),
-		Every:    p.duration(attrs["every"], 0, time.Nanosecond),
+		Name:      block.Labels[0],
+		Dir:       p.dir,
+		Identity:  p.identity(attrs["identity"]),
+		ID:        p.template(attrs["id"], usage{item: true}),
+		ItemName:  p.template(attrs["name"], usage{item: true}),
+		ItemType:  p.template(attrs["type"], usage{item: true}),
+		Attention: p.condition(attrs["attention"]),
+		Every:     p.duration(attrs["every"], 0, time.Nanosecond),
 	}
 	if attrs["driver"] != nil {
 		p.decodeDriver(block, &source, attrs, others)

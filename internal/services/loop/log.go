@@ -22,6 +22,14 @@ func (h *history) tell(ctx context.Context, what, item, rule, reason string) {
 	h.logger.InfoContext(ctx, what, attrs...)
 }
 
+// tellMistake writes a mistake in a source once.
+func (h *history) tellMistake(ctx context.Context, source, mistake string) {
+	if key := source + ": " + mistake; !h.mistakes[key] {
+		h.mistakes[key] = true
+		h.logger.WarnContext(ctx, "a mistake in the source", "source", source, "error", mistake)
+	}
+}
+
 func (h *history) tellEnd(ctx context.Context, event model.Event, end ending) {
 	ended := end.status.Ended
 	if ended.IsZero() {

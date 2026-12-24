@@ -431,6 +431,22 @@ func TestPrompt(t *testing.T) {
 	assert.Contains(t, p.sees(), "Items(", "backspace leaves an empty prompt")
 }
 
+func TestNeedsYouHasItsOwnColor(t *testing.T) {
+	view := sample()
+	view.Projects[0].Report.Attention = map[string]bool{"ui#1": true}
+	p := open(t, view)
+	p.hasItems("api#1", "api#2", "api#3", "ui#9", "ui#48", "ui#1")
+	assert.Regexp(t, `Items: +1 running  3 queued  1 stuck  1 needs you`, p.sees())
+	line, found := lo.Find(strings.Split(p.screen.View().Content, "\n"), func(line string) bool { return strings.Contains(line, "needs you") && strings.Contains(line, "ui#1") })
+	require.True(t, found)
+	assert.Contains(t, line, "\x1b[1;35m", "bold magenta")
+
+	view.Projects[0].Report.Attention["ui#2"] = true
+	view.Projects[1].Report.Verdicts = nil
+	p = open(t, view)
+	assert.Regexp(t, `Items: +1 running  2 queued  2 need you  0 waiting`, p.sees())
+}
+
 func TestMouseWheel(t *testing.T) {
 	p := open(t, many(100))
 	assert.Equal(t, tea.MouseModeCellMotion, p.screen.View().MouseMode)

@@ -25,13 +25,14 @@ const (
 	Running State = iota
 	Stuck
 	Mistake
+	NeedsYou // attention of its source is true, and nothing goes on by itself
 	Queued
 	Waiting
 	Done
 )
 
 func (s State) String() string {
-	return [...]string{"running", "stuck", "mistake", "queued", "waiting", "done"}[s]
+	return [...]string{"running", "stuck", "mistake", "needs you", "queued", "waiting", "done"}[s]
 }
 
 // Row is one item with the rule that matters most.
@@ -49,6 +50,7 @@ type Row struct {
 	Why      string
 	State    State
 	Since    time.Duration // of a run
+	away     int           // how far its rule is from starting
 }
 
 func (r Row) key() string { return r.Dir + "\x00" + r.ItemID }
@@ -86,7 +88,7 @@ func Rows(view app.Overview, filter Filter, now time.Time) (rows []Row, counts m
 func allRows(view app.Overview, rule string, now time.Time) []Row {
 	rows := lo.FlatMap(view.Projects, func(project app.ProjectView, _ int) []Row { return projectRows(project, rule, now) })
 	slices.SortStableFunc(rows, func(a, b Row) int {
-		return cmp.Or(cmp.Compare(a.State, b.State), natural(a.Project, b.Project), natural(a.Name, b.Name))
+		return cmp.Or(cmp.Compare(a.State, b.State), cmp.Compare(a.away, b.away), natural(a.Project, b.Project), natural(a.Name, b.Name))
 	})
 	return rows
 }
@@ -145,7 +147,11 @@ func projectRows(project app.ProjectView, only string, now time.Time) []Row {
 		if only != "" && state == Running {
 			state = Waiting // for the run of another rule
 		}
-		add(Row{ItemID: id, Name: main.Label(), Rule: main.Rule, Identity: rules[main.Rule].Identity, Why: why(main), State: state})
+		if state >= Waiting && report.Attention[id] {
+			state = NeedsYou
+		}
+		away := lo.Ternary(state == Waiting, distance(main), 0)
+		add(Row{ItemID: id, Name: main.Label(), Rule: main.Rule, Identity: rules[main.Rule].Identity, Why: why(main), State: state, away: away})
 	}
 	return rows
 }
@@ -233,6 +239,8 @@ type RuleRow struct {
 	Dir     string
 	Project string
 	Counts  map[State]int // of its items
+	Total   int
+	False   map[string]int // part of when, items for which it is false
 }
 
 func (r RuleRow) key() string { return r.Dir + "\x00" + r.Name }
@@ -250,7 +258,18 @@ func Rules(view app.Overview, now time.Time) []RuleRow {
 	return lo.FlatMap(view.Projects, func(project app.ProjectView, _ int) []RuleRow {
 		return lo.Map(project.Report.Rules, func(rule model.RuleReport, _ int) RuleRow {
 			counts := lo.CountValuesBy(projectRows(project, rule.Name, now), func(row Row) State { return row.State })
-			return RuleRow{RuleReport: rule, Dir: project.Dir, Project: project.Name, Counts: counts}
+			row := RuleRow{RuleReport: rule, Dir: project.Dir, Project: project.Name, Counts: counts, False: map[string]int{}}
+			for _, verdict := range project.Report.Verdicts {
+				if verdict.Rule != rule.Name {
+					continue
+				}
+				row.Total++
+				for _, part := range verdict.Missing {
+					text, _ := splitPart(part)
+					row.False[text]++
+				}
+			}
+			return row
 		})
 	})
 }

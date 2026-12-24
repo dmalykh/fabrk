@@ -78,6 +78,20 @@ func TestRulePage(t *testing.T) {
 	assert.Contains(t, p.sees(), "The service is older than this screen")
 }
 
+func TestRulePageCountsWhatIsFalse(t *testing.T) {
+	view := withRules()
+	view.Projects[0].Report.Verdicts = []model.Verdict{
+		verdict("review", "a", model.VerdictWaits, "", "item.ready   [item.ready = false]"), verdict("review", "b", model.VerdictNoMatch, "", "item.ready   [item.ready = false]", "!item.draft"),
+		verdict("review", "c", model.VerdictDone, "done"), verdict("fix", "d", model.VerdictWaits, "", "item.ready"),
+	}
+	view.Projects[0].Report.Attention = map[string]bool{"a": true}
+	p := open(t, view).command("rules")
+	assert.Regexp(t, `review +zeta +reviewer +prs +0/2 +- +- +2 `, p.sees(), "an item that needs you waits too")
+	p.press("down", "d")
+	assert.Regexp(t, `Items +1 needs you  1 waiting  1 done`, p.sees())
+	assert.Regexp(t, `false for 2 of 3 +item.ready +│\n│ +false for 1 of 3 +!item.draft `, p.sees())
+}
+
 func TestNarrowTableKeepsTheRule(t *testing.T) {
 	p := open(t, sample())
 	p.send(tea.WindowSizeMsg{Width: 80, Height: 24})

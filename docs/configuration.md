@@ -175,7 +175,22 @@ Where items come from. Several rules can use one source, and it is polled once f
 | `command` | this or `driver` | A command that prints the items as JSON. It runs in the project directory |
 | `id` | with `command` | What identifies an item. Only one run per `id` works at a time. A driver knows it |
 | `type` | no | What kind of thing an item is, for the screen: a column and a filter. For example `"ticket"` or `item.kind`. Without it: the type that the driver gives |
+| `attention` | no | A condition: the item waits for a person. Then the screen shows it as "needs you", in its own color and near the top. For example `contains(item.labels, "needs-owner")`. It never starts or stops anything |
 | `name` | no | A short name for people, for example `"${item.repo}#${item.number}"`. It is only shown, never used to decide. Without it: the name that the driver gives, or else the `id` |
+
+To see such items, the source must give them. So do not take them out in the query, but in `when` of the rules:
+
+```hcl
+source "prs" {
+  # …
+  attention = contains(item.labels, "needs-owner")
+}
+
+rule "review" {
+  # …
+  when = item.needs_review && !contains(item.labels, "needs-owner")
+}
+```
 
 ### With a driver
 

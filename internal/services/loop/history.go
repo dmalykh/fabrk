@@ -26,6 +26,7 @@ type history struct {
 	names        map[string]string // item id, name for people
 	titles       map[string]string // item id; only items that have one
 	types        map[string]string // too
+	attention    map[string]bool   // too
 	queued       map[pair]string   // the version that the log has as queued
 	mistakes     map[string]bool   // already in the log
 }
@@ -35,7 +36,7 @@ type pair struct{ rule, item string }
 func newHistory(loop *Loop, last model.Report) *history {
 	h := &history{Loop: loop, started: now(), known: map[string][]string{}, reasons: map[pair]string{}, verdicts: map[string][]model.Verdict{}}
 	h.names, h.queued, h.mistakes = map[string]string{}, map[pair]string{}, map[string]bool{}
-	h.titles, h.types = lo.Assign(last.Titles), lo.Assign(last.Types)
+	h.titles, h.types, h.attention = lo.Assign(last.Titles), lo.Assign(last.Types), lo.Assign(last.Attention)
 	for _, source := range last.Sources {
 		h.known[source.Name] = source.ItemIDs
 	}
@@ -63,6 +64,11 @@ func (h *history) items(ctx context.Context, source string, items []model.Item, 
 		h.names[item.ID] = item.Name
 		setOrDelete(h.titles, item.ID, item.Title())
 		setOrDelete(h.types, item.ID, item.Type)
+		if item.Attention {
+			h.attention[item.ID] = true
+		} else {
+			delete(h.attention, item.ID)
+		}
 	}
 	gone, seen := lo.Difference(h.known[source], ids)
 	for _, id := range seen {
@@ -76,6 +82,7 @@ func (h *history) items(ctx context.Context, source string, items []model.Item, 
 		delete(h.names, id)
 		delete(h.titles, id)
 		delete(h.types, id)
+		delete(h.attention, id)
 		for known := range h.reasons {
 			if known.item == id {
 				delete(h.reasons, known)
@@ -125,7 +132,7 @@ func (h *history) report(ctx context.Context, cfg model.Config, sources map[stri
 	h.tellQueued(ctx, cfg, sources, verdicts)
 	current := model.Report{
 		Started: h.started, ConfigLoaded: h.configLoaded, ConfigError: h.configError, MaxParallel: cfg.MaxParallel, Active: slices.Clone(active),
-		Titles: maps.Clone(h.titles), Types: maps.Clone(h.types),
+		Titles: maps.Clone(h.titles), Types: maps.Clone(h.types), Attention: maps.Clone(h.attention),
 		Rules: lo.Map(cfg.Rules, func(rule model.Rule, _ int) model.RuleReport {
 			return model.RuleReport{
 				Name: rule.Name, Source: rule.Source, Identity: rule.Identity.Name, DoneWhen: rule.DoneWhen != nil, Text: rule.Text, Settle: rule.Settle,

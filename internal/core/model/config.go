@@ -62,16 +62,17 @@ func (i Identity) Environ(base []string) []string {
 
 // Source is a command that prints items, or a driver that knows how to get them.
 type Source struct {
-	Name     string
-	Command  string          // empty with a driver
-	Driver   string          // empty with a command
-	Settings json.RawMessage // of the driver, an object
-	Dir      string
-	Identity Identity
-	ID       Template // nil when not set: the driver knows it
-	ItemName Template // nil when not set: the driver knows it, or items have no name
-	ItemType Template // nil when not set: the driver knows it, or items have no type
-	Every    time.Duration
+	Name      string
+	Command   string          // empty with a driver
+	Driver    string          // empty with a command
+	Settings  json.RawMessage // of the driver, an object
+	Dir       string
+	Identity  Identity
+	ID        Template  // nil when not set: the driver knows it
+	ItemName  Template  // nil when not set: the driver knows it, or items have no name
+	ItemType  Template  // nil when not set: the driver knows it, or items have no type
+	Attention Condition // nil when not set: fabrk does not know which items wait for a person
+	Every     time.Duration
 }
 
 // Rule says which command runs for which items.

@@ -314,6 +314,17 @@ func TestSourceType(t *testing.T) {
 	assert.Equal(t, "ticket", kind)
 }
 
+func TestSourceAttention(t *testing.T) {
+	cfg, err := load(t, writeProject(t, change(t, `id       = item.url`, "id = item.url\n attention = contains(item.labels, \"owner\")")))
+	require.NoError(t, err)
+	wanted, err := cfg.Sources[0].Attention.Match(model.Item{Raw: []byte(`{"labels":["owner"]}`)})
+	require.NoError(t, err)
+	assert.True(t, wanted)
+
+	_, err = load(t, writeProject(t, change(t, `id       = item.url`, "id = item.url\n attention = [1]")))
+	assert.Error(t, err)
+}
+
 func TestRuleText(t *testing.T) {
 	cfg, err := load(t, writeProject(t, change(t, `run      = "echo ${item.url}"`, "when = (item.ready &&\n   (item.a || item.b) && !item.c)\n key = item.sha\n run = <<-EOT\n   first\n   second ${item.url}\n EOT\n")))
 	require.NoError(t, err)
