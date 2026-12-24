@@ -613,3 +613,16 @@ func TestItemName(t *testing.T) {
 	eventually(t, func() bool { return len(f.report(t).Verdicts) == 2 })
 	assert.Equal(t, "short", f.report(t).Verdicts[0].Label())
 }
+
+func TestReportHasTitlesAndRules(t *testing.T) {
+	number := model.Item{ID: "c", Raw: json.RawMessage(`{"title":7,"key":"k"}`)}
+	f := newFixture(t, item("a", "key", "k1", "title", "Fix it"), item("b", "key", "k1"), number)
+	f.cfg.Rules[0].Key = nil
+	f.run(t)
+	eventually(t, func() bool { return len(f.report(t).Titles) > 0 })
+	assert.Equal(t, map[string]string{"a": "Fix it"}, f.report(t).Titles)
+	assert.Equal(t, []model.RuleReport{{Name: "review", Source: "prs", Identity: "writer"}}, f.report(t).Rules)
+
+	f.answers.set(nil, item("b", "key", "k1", "title", "Later"))
+	eventually(t, func() bool { return f.report(t).Titles["b"] == "Later" && f.report(t).Titles["a"] == "" })
+}

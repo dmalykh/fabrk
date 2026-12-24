@@ -3,6 +3,8 @@ package loop
 import (
 	"cmp"
 	"context"
+	"encoding/json"
+	"maps"
 	"reflect"
 	"slices"
 	"time"
@@ -23,6 +25,7 @@ type history struct {
 	verdicts     map[string][]model.Verdict // rule name; from the last report until the first poll
 	last         model.Report
 	names        map[string]string // item id, name for people
+	titles       map[string]string // item id; only items that have one
 	queued       map[pair]string   // the version that the log has as queued
 	mistakes     map[string]bool   // already in the log
 }
@@ -32,6 +35,10 @@ type pair struct{ rule, item string }
 func newHistory(loop *Loop, last model.Report) *history {
 	h := &history{Loop: loop, started: now(), known: map[string][]string{}, reasons: map[pair]string{}, verdicts: map[string][]model.Verdict{}}
 	h.names, h.queued, h.mistakes = map[string]string{}, map[pair]string{}, map[string]bool{}
+	h.titles = maps.Clone(last.Titles)
+	if h.titles == nil {
+		h.titles = map[string]string{}
+	}
 	for _, source := range last.Sources {
 		h.known[source.Name] = source.ItemIDs
 	}
@@ -57,6 +64,11 @@ func (h *history) items(ctx context.Context, source string, items []model.Item, 
 	ids := lo.Uniq(lo.Map(items, func(item model.Item, _ int) string { return item.ID }))
 	for _, item := range items {
 		h.names[item.ID] = item.Name
+		if title := titleOf(item); title != "" {
+			h.titles[item.ID] = title
+		} else {
+			delete(h.titles, item.ID)
+		}
 	}
 	gone, seen := lo.Difference(h.known[source], ids)
 	for _, id := range seen {
@@ -68,6 +80,7 @@ func (h *history) items(ctx context.Context, source string, items []model.Item, 
 	for _, id := range gone {
 		h.add(ctx, model.Event{Type: model.EventGone, Item: id, Name: h.names[id]})
 		delete(h.names, id)
+		delete(h.titles, id)
 		for known := range h.reasons {
 			if known.item == id {
 				delete(h.reasons, known)
@@ -75,6 +88,16 @@ func (h *history) items(ctx context.Context, source string, items []model.Item, 
 		}
 	}
 	h.known[source] = ids
+}
+
+// titleOf returns the field title of an item when it is a text.
+func titleOf(item model.Item) string {
+	var fields struct{ Title any }
+	if err := json.Unmarshal(item.Raw, &fields); err != nil {
+		return ""
+	}
+	title, _ := fields.Title.(string)
+	return title
 }
 
 // hasReason: the other states change all the time or have their own event.
@@ -109,6 +132,10 @@ func (h *history) report(ctx context.Context, cfg model.Config, sources map[stri
 	h.tellQueued(ctx, cfg, sources, verdicts)
 	current := model.Report{
 		Started: h.started, ConfigLoaded: h.configLoaded, ConfigError: h.configError, MaxParallel: cfg.MaxParallel, Active: slices.Clone(active),
+		Titles: maps.Clone(h.titles),
+		Rules: lo.Map(cfg.Rules, func(rule model.Rule, _ int) model.RuleReport {
+			return model.RuleReport{Name: rule.Name, Source: rule.Source, Identity: rule.Identity.Name}
+		}),
 	}
 	byRule := lo.GroupBy(verdicts, func(verdict model.Verdict) string { return verdict.Rule })
 	for _, rule := range cfg.Rules {

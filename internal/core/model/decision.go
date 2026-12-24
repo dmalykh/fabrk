@@ -58,6 +58,8 @@ type Verdict struct {
 	Key    string
 	State  VerdictState
 	Why    string
+	// Missing are the false parts of when, as written, with the current values.
+	Missing []string `json:",omitempty"`
 }
 
 // Label is the item as people see it.

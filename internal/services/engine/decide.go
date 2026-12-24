@@ -126,8 +126,10 @@ func (d *decision) decideItem(rule model.Rule, poll model.Poll, item model.Item,
 	}
 	if !wanted {
 		d.forgetUnwanted(rule, item.ID)
-		why, someTrue := missing(rule.When, item)
-		return verdict(lo.Ternary(someTrue, model.VerdictWaits, model.VerdictNoMatch), "%s", why)
+		parts, someTrue := missing(rule.When, item)
+		result := verdict(lo.Ternary(someTrue, model.VerdictWaits, model.VerdictNoMatch), "%s", joined(parts))
+		result.Missing = parts
+		return result
 	}
 	if rule.DoneWhen != nil {
 		done, err := rule.DoneWhen.Match(item)
@@ -146,8 +148,8 @@ func (d *decision) decideItem(rule model.Rule, poll model.Poll, item model.Item,
 
 func whyRunning(rule model.Rule, run model.Run, item model.Item) string {
 	why := "run " + run.ID
-	if text, _ := missing(rule.DoneWhen, item); text != "" {
-		why += ", done when: " + text
+	if parts, _ := missing(rule.DoneWhen, item); len(parts) > 0 {
+		why += ", done when: " + joined(parts)
 	}
 	return why
 }

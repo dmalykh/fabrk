@@ -38,7 +38,12 @@ type Report struct {
 	Sources      []SourceReport
 	Verdicts     []Verdict // every item with every rule of its source
 	Active       []Run
+	Titles       map[string]string `json:",omitempty"` // item id; only items that have one
+	Rules        []RuleReport      `json:",omitempty"`
 }
+
+// RuleReport says where the items of a rule come from and who works on them.
+type RuleReport struct{ Name, Source, Identity string }
 
 // SourceReport is the current picture of a source.
 type SourceReport struct {

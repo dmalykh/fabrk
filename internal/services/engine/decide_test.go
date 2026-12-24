@@ -290,8 +290,8 @@ func TestWaitsAndNoMatch(t *testing.T) {
 		return []model.Part{{OK: read(item).When, Text: "labeled"}, {Text: "not blocked"}, {Text: "open"}}
 	})
 	decision := newWorld(parts).poll(wanted("a", "1"), item("b", fields{})).decide()
-	assert.Equal(t, model.Verdict{Rule: "first", ItemID: "a", State: model.VerdictWaits, Why: "not blocked and open"}, verdict(t, decision, "first", "a"))
-	assert.Equal(t, model.Verdict{Rule: "first", ItemID: "b", State: model.VerdictNoMatch, Why: "labeled and not blocked and open"}, verdict(t, decision, "first", "b"))
+	assert.Equal(t, model.Verdict{Rule: "first", ItemID: "a", State: model.VerdictWaits, Why: "not blocked and open", Missing: []string{"not blocked", "open"}}, verdict(t, decision, "first", "a"))
+	assert.Equal(t, model.Verdict{Rule: "first", ItemID: "b", State: model.VerdictNoMatch, Why: "labeled and not blocked and open", Missing: []string{"labeled", "not blocked", "open"}}, verdict(t, decision, "first", "b"))
 }
 
 func TestEveryPairHasAVerdict(t *testing.T) {
@@ -326,4 +326,31 @@ func TestOldEndsAreForgotten(t *testing.T) {
 	w := newWorld(rule("first")).poll(wanted("a", "1"))
 	w.State.LastEnd = map[string]time.Time{"x": w.Now.Add(-time.Hour), "a": w.Now.Add(time.Second)}
 	assert.Equal(t, map[string]time.Time{"a": w.Now.Add(time.Second)}, w.decide().State.LastEnd)
+}
+
+func TestVerdictNamesMissingParts(t *testing.T) {
+	parts := func(a, b, c bool) mock.Parts {
+		return func(model.Item) []model.Part {
+			return []model.Part{{OK: a, Text: "a"}, {OK: b, Text: "b"}, {OK: c, Text: "c"}}
+		}
+	}
+	for name, test := range map[string]struct {
+		when    mock.Parts
+		state   model.VerdictState
+		why     string
+		missing []string
+	}{
+		"waits":    {parts(true, false, false), model.VerdictWaits, "b and c", []string{"b", "c"}},
+		"no match": {parts(false, false, false), model.VerdictNoMatch, "a and b and c", []string{"a", "b", "c"}},
+		"start":    {parts(true, true, true), model.VerdictStart, "", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := rule("review")
+			r.When = test.when
+			got := verdict(t, newWorld(r).poll(wanted("a", "k1")).decide(), "review", "a")
+			assert.Equal(t, test.state, got.State)
+			assert.Equal(t, test.why, got.Why)
+			assert.Equal(t, test.missing, got.Missing)
+		})
+	}
 }

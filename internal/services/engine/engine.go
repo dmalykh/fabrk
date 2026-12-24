@@ -54,11 +54,13 @@ func match(condition model.Condition, item model.Item) (bool, error) {
 }
 
 // missing returns the false parts of a condition, and if some other part is true.
-func missing(condition model.Condition, item model.Item) (text string, someTrue bool) {
+func missing(condition model.Condition, item model.Item) (texts []string, someTrue bool) {
 	if condition == nil {
-		return "", true
+		return nil, true
 	}
 	parts := condition.Explain(item)
 	someTrue = slices.ContainsFunc(parts, func(part model.Part) bool { return part.OK })
-	return strings.Join(lo.FilterMap(parts, func(part model.Part, _ int) (string, bool) { return part.Text, !part.OK }), " and "), someTrue
+	return lo.FilterMap(parts, func(part model.Part, _ int) (string, bool) { return part.Text, !part.OK }), someTrue
 }
+
+func joined(parts []string) string { return strings.Join(parts, " and ") }
