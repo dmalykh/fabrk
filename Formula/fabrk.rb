@@ -3,8 +3,8 @@ class Fabrk < Formula
   homepage "https://github.com/dmalykh/fabrk"
   url "https://github.com/dmalykh/fabrk.git",
       using:    :git,
-      tag:      "v0.3.0",
-      revision: "8f95704bb263e489a82beb3334af81544c4ad513"
+      tag:      "v0.4.0",
+      revision: "171bc1e121614218325a76bb0e5ec7148027355a"
   license "MIT"
   head "https://github.com/dmalykh/fabrk.git", using: :git, branch: "main"
 
