@@ -121,7 +121,10 @@ func TestStartWithoutPs(t *testing.T) {
 	first, _, _ := strings.Cut(string(text), "\n")
 	pid, convertErr := strconv.Atoi(first)
 	require.NoError(t, convertErr)
-	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGTERM) })
+	t.Cleanup(func() {
+		_ = syscall.Kill(pid, syscall.SIGTERM)
+		assert.Eventually(t, func() bool { return syscall.Kill(pid, 0) != nil }, 10*time.Second, 20*time.Millisecond, "it writes into the folder until it ends")
+	})
 	require.NoError(t, err, string(output))
 }
 

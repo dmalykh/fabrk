@@ -411,8 +411,11 @@ func (s *Screen) pressRetry() tea.Cmd {
 	stuck := lo.FilterMap(s.project(row.Dir).Report.Verdicts, func(verdict model.Verdict, _ int) (string, bool) {
 		return verdict.Rule, verdict.ItemID == row.ItemID && verdict.State == model.VerdictStuck
 	})
-	if !found || len(stuck) == 0 {
-		s.notice, s.problem = "only a stuck item can be tried again", true
+	if !found {
+		return nil
+	}
+	if len(stuck) == 0 {
+		s.notice, s.problem = noRetry(row, s.project(row.Dir).Report.Verdicts), true
 		return nil
 	}
 	notice := row.Name + " will be tried again: " + strings.Join(stuck, ", ")

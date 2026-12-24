@@ -118,7 +118,7 @@ The keys are those of [k9s](https://k9scli.io) wherever both have the same thing
 - **`0`** to **`9`**, **`t`**, **`R`**, **`i`** and **`/`** filter by project, type (PR, issue, …), rule, identity and text.
 - **`:rules`** lists the rules with their conditions and how many items each one has. `enter` shows the items of a rule as this rule sees them, `d` all its settings and how many items each condition holds back. **`:dirs`** and **`:events`** are two more lists; `-` goes to the last one. `:` shows all commands, and `tab` completes one.
 - **`o`** opens the page of an item in the browser. Its link is also in the title of the item page, and a click on any link opens it.
-- **`r`** tries a stuck item again. **`s`** starts or stops the service; in an output it switches autoscroll. `?` shows all keys.
+- **`r`** tries a stuck item again: one whose command failed too often. For any other item it says what the item waits for. **`s`** starts or stops the service; in an output it switches autoscroll. `?` shows all keys.
 - **`g`** goes to the top, **`G`** to the bottom, `ctrl-f` and `ctrl-b` move by a page, and the mouse wheel scrolls. To select text with the mouse, hold `option` (iTerm2) or `shift` (most others).
 - Closing the screen stops nothing, and stopping the service does not touch commands that run.
 - Secrets are shown as `***`. While the configuration has a mistake and fabrk cannot find out what is secret, the output of runs stays hidden.

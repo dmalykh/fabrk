@@ -403,7 +403,7 @@ Problems: no problems                                  <l>     Output   <:> Comm
 - **`enter`** opens an item: every rule with all its conditions, each with `✓` or `✗` and the current value of a false one, its runs and its history. `enter` on a run follows its output. For a run that ended and wrote `FABRK_OUTPUT`, it shows that file.
 - **Rules** are a list too (`:rules`): identity, source, running commands and their limit, queued, stuck and waiting items, and the condition. `enter` shows the items of a rule, `d` all its settings as written in the HCL, and for each condition how many items it holds back. With a rule as filter, an item is shown as this rule sees it, also when another rule is running.
 - **`RULE`** and `IDENTITY` say which rule is next or running, and as whom. **`FINISHED`** is the list of rules that already did their work on the item. There are no percentages, because fabrk cannot know how far a command is.
-- **`r`** tries a stuck item again, with every rule that gave up on it. After `max_runs`, the count starts anew.
+- **`r`** tries a stuck item again, with every rule that gave up on it. For an item that is not stuck it says what blocks it. After `max_runs`, the count starts anew.
 - **`s`** starts the service, or stops it after a question. In an output it switches autoscroll, as in the logs of k9s. Closing the screen stops nothing.
 
 **Secrets.** Everything on the screen is masked. A configuration with a mistake still gives the secrets that can be read: all of `secret.vars`, all `FABRK_VAR_*`, and the variables. Until the configuration was read once without a mistake, the output of runs is not shown, and the screen says why.

@@ -200,6 +200,31 @@ func why(verdict model.Verdict) string {
 	}
 }
 
+// noRetry says why an item that is not stuck cannot be tried again, and what it waits for.
+func noRetry(row Row, verdicts []model.Verdict) string {
+	const nothing = "nothing failed, so there is nothing to retry: "
+	switch row.State {
+	case Running:
+		return row.Name + " runs now, there is nothing to retry"
+	case Queued:
+		return row.Name + " starts by itself, there is nothing to retry: " + row.Why
+	case Mistake:
+		return "a retry does not help, " + row.Rule + " has a mistake: " + row.Why
+	}
+	main, _ := lo.Find(verdicts, func(verdict model.Verdict) bool { return verdict.ItemID == row.ItemID && verdict.Rule == row.Rule })
+	if len(main.Missing) == 0 {
+		return nothing + row.Rule + ", " + row.Why
+	}
+	rules := lo.FilterMap(verdicts, func(verdict model.Verdict, _ int) (string, bool) {
+		return verdict.Rule, verdict.ItemID == row.ItemID && slices.Equal(verdict.Missing, main.Missing)
+	})
+	parts := lo.Map(main.Missing, func(part string, _ int) string {
+		condition, _ := splitPart(part)
+		return condition
+	})
+	return nothing + strings.Join(rules, " and ") + lo.Ternary(len(rules) == 1, " waits", " wait") + " until " + strings.Join(parts, " and ")
+}
+
 // needs says a false condition as a sentence.
 func needs(part string) string {
 	condition, values := splitPart(part)

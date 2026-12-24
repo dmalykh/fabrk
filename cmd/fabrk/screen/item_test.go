@@ -128,7 +128,7 @@ func TestInteractiveRunHasNoOutput(t *testing.T) {
 func TestRetryKey(t *testing.T) {
 	p := open(t, sample())
 	p.press("r")
-	assert.Contains(t, p.sees(), "only a stuck item can be tried again")
+	assert.Contains(t, p.sees(), "api#3 runs now, there is nothing to retry")
 	assert.Empty(t, p.source.calls)
 	p.press("down", "r")
 	assert.Equal(t, []string{"retry /alpha review api#2"}, p.source.calls)
@@ -143,6 +143,33 @@ func TestRetryKey(t *testing.T) {
 	p.look()
 	p.press("r")
 	assert.Contains(t, p.sees(), "will be tried again: review, when fabrk runs")
+}
+
+func TestRetryKeySaysWhatBlocks(t *testing.T) {
+	const label, open3 = `!contains(item.labels, "hold")   [item.labels = ["hold"]]`, `item.open   [item.open = false]`
+	waits := func(rule string, missing ...string) model.Verdict {
+		return verdict(rule, "b#7", model.VerdictWaits, "", missing...)
+	}
+	for name, test := range map[string]struct {
+		verdicts []model.Verdict
+		want     string
+	}{
+		"one rule":       {[]model.Verdict{waits("fix", label)}, `nothing failed, so there is nothing to retry: fix waits until !contains(item.labels, "hold")`},
+		"the same block": {[]model.Verdict{waits("review", label), waits("fix", label), waits("merge", label, open3)}, `nothing to retry: review and fix wait until !contains(item.labels, "hold")`},
+		"several":        {[]model.Verdict{waits("merge", open3, label)}, `merge waits until item.open and !contains(item.labels, "hold")`},
+		"queued":         {[]model.Verdict{verdict("fix", "b#7", model.VerdictSettling, "until 16:05")}, "b#7 starts by itself, there is nothing to retry: settles until 16:05"},
+		"done":           {[]model.Verdict{verdict("fix", "b#7", model.VerdictDone, "done_when is true")}, "nothing failed, so there is nothing to retry: fix, done_when is true"},
+		"mistake":        {[]model.Verdict{verdict("fix", "b#7", model.VerdictError, "no field x")}, "a retry does not help, fix has a mistake: no field x"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := open(t, overview(project("p", model.Report{Verdicts: test.verdicts})))
+			p.press("w", "r")
+			assert.Contains(t, p.sees(), test.want)
+			p.press("enter", "r")
+			assert.Contains(t, p.sees(), test.want, "also on the page of the item")
+			assert.Empty(t, p.source.calls)
+		})
+	}
 }
 
 func TestServiceKey(t *testing.T) {
