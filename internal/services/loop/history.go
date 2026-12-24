@@ -3,7 +3,6 @@ package loop
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"maps"
 	"reflect"
 	"slices"
@@ -64,7 +63,7 @@ func (h *history) items(ctx context.Context, source string, items []model.Item, 
 	ids := lo.Uniq(lo.Map(items, func(item model.Item, _ int) string { return item.ID }))
 	for _, item := range items {
 		h.names[item.ID] = item.Name
-		if title := titleOf(item); title != "" {
+		if title := item.Title(); title != "" {
 			h.titles[item.ID] = title
 		} else {
 			delete(h.titles, item.ID)
@@ -88,16 +87,6 @@ func (h *history) items(ctx context.Context, source string, items []model.Item, 
 		}
 	}
 	h.known[source] = ids
-}
-
-// titleOf returns the field title of an item when it is a text.
-func titleOf(item model.Item) string {
-	var fields struct{ Title any }
-	if err := json.Unmarshal(item.Raw, &fields); err != nil {
-		return ""
-	}
-	title, _ := fields.Title.(string)
-	return title
 }
 
 // hasReason: the other states change all the time or have their own event.

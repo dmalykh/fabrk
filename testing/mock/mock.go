@@ -132,6 +132,10 @@ func (r *Runner) List(context.Context) ([]model.Run, error) {
 
 func (r *Runner) Output(context.Context, string) ([]byte, error) { return nil, core.ErrRunNotFound }
 
+func (r *Runner) Tail(context.Context, string, int64) ([]model.Output, error) {
+	return nil, core.ErrRunNotFound
+}
+
 func (r *Runner) Prune(context.Context, time.Time) ([]string, error) { return nil, nil }
 
 // Add puts a run in the list, as if it was started earlier.
@@ -199,6 +203,11 @@ func (s *StateStore) Append(_ context.Context, event model.Event) error {
 	defer s.mu.Unlock()
 	s.events = append(s.events, event)
 	return nil
+}
+
+func (s *StateStore) History(_ context.Context, offset int64) ([]model.Event, int64, error) {
+	events := s.Events()
+	return events[offset:], int64(len(events)), nil
 }
 
 func (s *StateStore) SaveReport(_ context.Context, report model.Report) error {

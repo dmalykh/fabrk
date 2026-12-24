@@ -2,11 +2,13 @@
 package file
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -25,6 +27,8 @@ const (
 	reportFile = "report.json"
 
 	requestsDir = "requests"
+
+	maxHistory = 4 << 20 // bytes that are read from the end of the history
 )
 
 var _ core.StateStore = (*Store)(nil)
@@ -87,6 +91,42 @@ func (s *Store) Append(_ context.Context, event model.Event) error {
 		return fmt.Errorf("add to the history: %w", err)
 	}
 	return nil
+}
+
+func (s *Store) History(_ context.Context, offset int64) (events []model.Event, next int64, err error) {
+	file, err := os.Open(filepath.Join(s.cfg.Dir, eventsFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, 0, nil
+	}
+	if err != nil {
+		return nil, offset, fmt.Errorf("read the history: %w", err)
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, offset, fmt.Errorf("read the history: %w", err)
+	}
+	if offset > info.Size() {
+		offset = 0
+	}
+	start := max(offset, info.Size()-maxHistory)
+	text, err := io.ReadAll(io.NewSectionReader(file, start, info.Size()-start))
+	if err != nil {
+		return nil, offset, fmt.Errorf("read the history: %w", err)
+	}
+	if start > offset { // probably inside of a line
+		_, rest, _ := bytes.Cut(text, []byte("\n"))
+		start += int64(len(text) - len(rest))
+		text = rest
+	}
+	complete := bytes.LastIndexByte(text, '\n') + 1
+	for line := range bytes.Lines(text[:complete]) {
+		var event model.Event
+		if err := json.Unmarshal(line, &event); err == nil {
+			events = append(events, event)
+		}
+	}
+	return events, start + int64(complete), nil
 }
 
 // AddRequest writes one file per request, so the loop and the screen never write the same file.

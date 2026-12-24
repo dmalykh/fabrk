@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -291,6 +292,51 @@ func (r *Runner) Output(_ context.Context, runID string) ([]byte, error) {
 		}
 	}
 	return nil, nil
+}
+
+func (r *Runner) Tail(_ context.Context, runID string, limit int64) ([]model.Output, error) {
+	if !runIDPattern.MatchString(runID) {
+		return nil, core.ErrRunNotFound
+	}
+	if _, err := os.Stat(filepath.Join(r.runDir(runID), runFile)); err != nil {
+		return nil, core.ErrRunNotFound
+	}
+	if _, err := os.Stat(filepath.Join(r.runDir(runID), exitFile)); err == nil {
+		if result, err := r.tail(runID, outputFile, limit); err != nil || len(result) > 0 {
+			return result, err
+		}
+	}
+	stdout, err := r.tail(runID, stdoutFile, limit)
+	if err != nil {
+		return nil, err
+	}
+	stderr, err := r.tail(runID, stderrFile, limit)
+	return append(stdout, stderr...), err
+}
+
+// tail returns nothing for a file that is missing or empty.
+func (r *Runner) tail(runID, name string, limit int64) ([]model.Output, error) {
+	file, err := os.Open(filepath.Join(r.runDir(runID), name))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("output of run %s: %w", runID, err)
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("output of run %s: %w", runID, err)
+	}
+	start := max(0, info.Size()-limit)
+	text, err := io.ReadAll(io.NewSectionReader(file, start, limit))
+	if err != nil {
+		return nil, fmt.Errorf("output of run %s: %w", runID, err)
+	}
+	if len(text) == 0 {
+		return nil, nil
+	}
+	return []model.Output{{Name: name, Text: strings.ToValidUTF8(string(text), ""), Cut: start > 0}}, nil
 }
 
 func (r *Runner) Prune(ctx context.Context, before time.Time) ([]string, error) {

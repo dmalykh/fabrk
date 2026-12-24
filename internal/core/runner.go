@@ -16,6 +16,9 @@ type Runner interface {
 	List(ctx context.Context) ([]model.Run, error)
 	// Output returns ErrRunNotFound for an unknown run.
 	Output(ctx context.Context, runID string) ([]byte, error)
+	// Tail returns at most limit bytes of each output, without empty ones: the result of a run that ended, or else
+	// stdout and stderr. It returns ErrRunNotFound for an unknown run.
+	Tail(ctx context.Context, runID string, limit int64) ([]model.Output, error)
 	// Prune removes runs that ended before the given time and returns their ids.
 	Prune(ctx context.Context, before time.Time) ([]string, error)
 }

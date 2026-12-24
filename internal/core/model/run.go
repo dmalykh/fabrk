@@ -30,6 +30,13 @@ type Run struct {
 // Label is the item as people see it.
 func (r Run) Label() string { return cmp.Or(r.ItemName, r.ItemID) }
 
+// Output is the end of one thing that a run wrote: stdout, stderr or its result.
+type Output struct {
+	Name string
+	Text string
+	Cut  bool // there is more before it
+}
+
 // NewRunID returns 12 lowercase letters and digits, so it fits in terminal names.
 func NewRunID() string {
 	return strings.ToLower(rand.Text())[:runIDLength]

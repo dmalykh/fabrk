@@ -30,14 +30,34 @@ func (w *Writer) Add(secrets []string) {
 	slices.SortStableFunc(w.secrets, func(a, b string) int { return cmp.Compare(len(b), len(a)) })
 }
 
+// Hide returns the text without the secrets.
+func (w *Writer) Hide(text string) string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.hide(text)
+}
+
+// Longest is the length of the longest secret.
+func (w *Writer) Longest() int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if len(w.secrets) == 0 {
+		return 0
+	}
+	return len(w.secrets[0])
+}
+
+func (w *Writer) hide(text string) string {
+	for _, secret := range w.secrets {
+		text = strings.ReplaceAll(text, secret, "***")
+	}
+	return text
+}
+
 func (w *Writer) Write(text []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	masked := string(text)
-	for _, secret := range w.secrets {
-		masked = strings.ReplaceAll(masked, secret, "***")
-	}
-	if _, err := io.WriteString(w.out, masked); err != nil {
+	if _, err := io.WriteString(w.out, w.hide(string(text))); err != nil {
 		return 0, err
 	}
 	return len(text), nil

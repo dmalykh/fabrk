@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -93,12 +94,28 @@ func (h *lineHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
 // WithGroup is not used by fabrk.
 func (h *lineHandler) WithGroup(string) slog.Handler { return h }
 
+// escapes are the codes that programs send to a terminal: colors, cursor moves, titles.
+var escapes = regexp.MustCompile(`\x1b(\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\)|[@-Z\\^_])`)
+
+// CleanLines keeps the lines of a text, but nothing that can change the terminal.
+func CleanLines(text string) string {
+	text = strings.ReplaceAll(escapes.ReplaceAllString(text, ""), "\r\n", "\n")
+	lines := strings.Split(text, "\n")
+	for index, line := range lines {
+		line = line[strings.LastIndexByte(line, '\r')+1:] // a progress bar writes over itself
+		lines[index] = strings.Map(printable, strings.ReplaceAll(line, "\t", "    "))
+	}
+	return strings.Join(lines, "\n")
+}
+
+func printable(char rune) rune {
+	if unicode.IsPrint(char) {
+		return char
+	}
+	return ' '
+}
+
 // Clean makes a text one line without control characters, so it cannot change the terminal.
 func Clean(text string) string {
-	return strings.TrimSpace(strings.Map(func(char rune) rune {
-		if unicode.IsPrint(char) {
-			return char
-		}
-		return ' '
-	}, text))
+	return strings.TrimSpace(strings.Map(printable, escapes.ReplaceAllString(text, "")))
 }

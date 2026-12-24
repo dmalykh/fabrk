@@ -1,6 +1,9 @@
 package model
 
-import "time"
+import (
+	"cmp"
+	"time"
+)
 
 // EventType says what happened.
 type EventType string
@@ -28,6 +31,9 @@ type Event struct {
 	RunID    string `json:",omitempty"`
 	Reason   string `json:",omitempty"`
 }
+
+// Label is the item as people see it.
+func (e Event) Label() string { return cmp.Or(e.Name, e.Item) }
 
 // Report is the current picture of the loop. It never contains an environment or a secret.
 type Report struct {

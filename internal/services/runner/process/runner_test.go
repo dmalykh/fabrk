@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -376,4 +377,49 @@ func TestPrune(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, runs, 1)
 	assert.Equal(t, running.ID, runs[0].ID)
+}
+
+func TestTail(t *testing.T) {
+	dir := t.TempDir()
+	runner := newRunner(dir)
+	folder := func(files map[string]string) string {
+		id := model.NewRunID()
+		require.NoError(t, os.MkdirAll(runner.runDir(id), 0o700))
+		files["run.json"] = "{}"
+		for name, text := range files {
+			require.NoError(t, os.WriteFile(filepath.Join(runner.runDir(id), name), []byte(text), 0o600))
+		}
+		return id
+	}
+	long := strings.Repeat("ö", 50_000) + "the end"
+	for name, test := range map[string]struct {
+		files map[string]string
+		want  []model.Output
+	}{
+		"nothing yet":      {map[string]string{}, nil},
+		"both":             {map[string]string{"stdout": "out", "stderr": "err"}, []model.Output{{Name: "stdout", Text: "out"}, {Name: "stderr", Text: "err"}}},
+		"empty":            {map[string]string{"stdout": "", "stderr": "err"}, []model.Output{{Name: "stderr", Text: "err"}}},
+		"still running":    {map[string]string{"stdout": "out", "output": "half"}, []model.Output{{Name: "stdout", Text: "out"}}},
+		"ended, a result":  {map[string]string{"stdout": "out", "output": "result", "exit": "0"}, []model.Output{{Name: "output", Text: "result"}}},
+		"ended, no result": {map[string]string{"stdout": "out", "exit": "0"}, []model.Output{{Name: "stdout", Text: "out"}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := runner.Tail(t.Context(), folder(test.files), 1000)
+			require.NoError(t, err)
+			assert.Equal(t, test.want, got)
+		})
+	}
+
+	got, err := runner.Tail(t.Context(), folder(map[string]string{"stdout": long}), 1000)
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.True(t, got[0].Cut)
+	assert.True(t, utf8.ValidString(got[0].Text))
+	assert.InDelta(t, 1000, len(got[0].Text), 1)
+	assert.True(t, strings.HasSuffix(got[0].Text, "the end"))
+
+	for _, id := range []string{"nope", "../runs", ""} {
+		_, err = runner.Tail(t.Context(), id, 1000)
+		assert.ErrorIs(t, err, core.ErrRunNotFound, id)
+	}
 }

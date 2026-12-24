@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -142,4 +143,56 @@ func TestRequests(t *testing.T) {
 	assert.Empty(t, got)
 	assert.NoFileExists(t, filepath.Join(dir, "0.json"))
 	assert.FileExists(t, filepath.Join(dir, ".half.json.1"), "it is still being written")
+}
+
+func TestHistoryReadsOnlyNew(t *testing.T) {
+	store := newStore(t)
+	add := func(item string) { require.NoError(t, store.Append(t.Context(), model.Event{Item: item})) }
+	read := func(offset int64) ([]string, int64) {
+		events, next, err := store.History(t.Context(), offset)
+		require.NoError(t, err)
+		return lo.Map(events, func(event model.Event, _ int) string { return event.Item }), next
+	}
+	got, next := read(0)
+	assert.Empty(t, got, "no file yet")
+	assert.Zero(t, next)
+	for _, item := range []string{"a", "b", "c"} {
+		add(item)
+	}
+	got, next = read(0)
+	assert.Equal(t, []string{"a", "b", "c"}, got)
+	add("d")
+	got, next = read(next)
+	assert.Equal(t, []string{"d"}, got)
+
+	path := filepath.Join(store.cfg.Dir, "events.jsonl")
+	file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+	require.NoError(t, err)
+	defer file.Close()
+	_, err = file.WriteString(`{"Item":"half`)
+	require.NoError(t, err)
+	got, same := read(next)
+	assert.Empty(t, got)
+	assert.Equal(t, next, same)
+	_, err = file.WriteString("\"}\nnot json\n")
+	require.NoError(t, err)
+	got, next = read(next)
+	assert.Equal(t, []string{"half"}, got, "a damaged line is left out")
+
+	require.NoError(t, os.WriteFile(path, []byte("{\"Item\":\"new\"}\n"), 0o600))
+	got, again := read(next)
+	assert.Equal(t, []string{"new"}, got, "a shorter file is a new one")
+	assert.Less(t, again, next)
+}
+
+func TestHistoryOfALargeFile(t *testing.T) {
+	store := newStore(t)
+	require.NoError(t, os.Mkdir(store.cfg.Dir, 0o700))
+	line := `{"Item":"` + strings.Repeat("x", 1000) + "\"}\n"
+	require.NoError(t, os.WriteFile(filepath.Join(store.cfg.Dir, "events.jsonl"), []byte(strings.Repeat(line, 6000)), 0o600))
+	events, next, err := store.History(t.Context(), 0)
+	require.NoError(t, err)
+	assert.EqualValues(t, 6000*len(line), next)
+	assert.InDelta(t, maxHistory/len(line), len(events), 1)
+	assert.Len(t, events[0].Item, 1000, "it starts at a full line")
 }
