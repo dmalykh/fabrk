@@ -396,6 +396,31 @@ func TestViewHistory(t *testing.T) {
 	at("Dirs")
 }
 
+func TestPromptShowsTheCommands(t *testing.T) {
+	p := open(t, sample())
+	const everything = "items  rules  dirs  events  help  quit"
+	p.press(":")
+	assert.Regexp(t, `│ : +`+everything+` │`, p.sees())
+	p.write("e")
+	assert.Regexp(t, `│ :events +events │`, p.sees(), "only what fits")
+	p.press("backspace").write("x")
+	assert.Regexp(t, `│ :x +`+everything+` │`, p.sees(), "nothing fits, so all of them")
+	p.press("enter")
+	assert.Contains(t, p.sees(), "unknown: x, there is: items, rules, dirs, events, help, quit")
+
+	p.press("/")
+	assert.NotContains(t, p.sees(), everything, "a filter is any text")
+	p.press("esc", ":").write(strings.Repeat("x", 90))
+	assert.NotContains(t, p.sees(), everything, "no room")
+
+	p = open(t, sample())
+	p.send(tea.WindowSizeMsg{Width: 60, Height: 12})
+	p.press(":")
+	assert.Contains(t, p.lines()[len(p.lines())-1], everything)
+	p.send(tea.WindowSizeMsg{Width: 30, Height: 12})
+	assert.NotContains(t, p.sees(), "items  rules")
+}
+
 func TestPrompt(t *testing.T) {
 	p := open(t, sample())
 	p.press(":").write("ev").press("tab", "enter")

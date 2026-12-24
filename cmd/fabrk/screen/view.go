@@ -80,8 +80,7 @@ func (s *Screen) text() string {
 	if size.tall {
 		lines = s.head()
 		if s.prompt.Focused() {
-			s.prompt.SetWidth(size.width - 2)
-			lines = append(lines, framed("", []string{s.prompt.View()}, s.width, 1)...)
+			lines = append(lines, framed("", []string{s.promptLine(size.width)}, s.width, 1)...)
 		}
 	}
 	title, body := s.body(size)
@@ -258,11 +257,28 @@ func paint(style lipgloss.Style, count int, text string) string {
 	return style.Render(text)
 }
 
+// promptLine is the prompt, with the commands that fit at the right when there is room.
+func (s *Screen) promptLine(width int) string {
+	const around = 2 // the prefix and the cursor
+	written := s.prompt.Value()
+	names := lo.Filter(commandNames(), func(name string, _ int) bool { return strings.HasPrefix(name, written) })
+	if len(names) == 0 {
+		names = commandNames()
+	}
+	hint := strings.Join(names, "  ")
+	room := width - around - lipgloss.Width(hint)
+	if s.prompt.Prompt != ":" || room < max(lipgloss.Width(written), lipgloss.Width(names[0]))+blockGap {
+		s.prompt.SetWidth(max(1, width-around))
+		return s.prompt.View()
+	}
+	s.prompt.SetWidth(room)
+	return fit(s.prompt.View(), width-lipgloss.Width(hint)) + faint.Render(hint)
+}
+
 func (s *Screen) lastLine(size layout) string {
 	switch {
 	case s.prompt.Focused() && !size.tall:
-		s.prompt.SetWidth(max(1, s.width-2))
-		return s.prompt.View()
+		return s.promptLine(s.width)
 	case s.question:
 		return soon.Render("Stop the service? Running commands go on. y/n")
 	case s.notice != "" && s.problem:

@@ -254,10 +254,13 @@ func newText() viewport.Model {
 	return text
 }
 
+// commandNames are the commands after a colon. Some have more names, as in k9s.
+func commandNames() []string { return []string{"items", "rules", "dirs", "events", "help", "quit"} }
+
 func newPrompt() textinput.Model {
 	prompt := textinput.New()
 	prompt.KeyMap.Paste.SetEnabled(false) // the terminal does it, and then the text can be cleaned
-	prompt.SetSuggestions([]string{"items", "rules", "dirs", "events", "help", "quit"})
+	prompt.SetSuggestions(commandNames())
 	styles := prompt.Styles()
 	styles.Cursor.Blink = false
 	styles.Focused.Prompt, styles.Focused.Text, styles.Focused.Suggestion = accent, lipgloss.NewStyle(), faint
@@ -319,7 +322,7 @@ func (s *Screen) command(text string) tea.Cmd {
 	case "q", "q!", "quit", "exit":
 		return tea.Quit
 	default:
-		s.notice, s.problem = "unknown: "+text, true
+		s.notice, s.problem = "unknown: "+text+", there is: "+strings.Join(commandNames(), ", "), true
 	}
 	return nil
 }
