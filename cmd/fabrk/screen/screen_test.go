@@ -90,7 +90,8 @@ func (p *person) look() {
 }
 
 var special = map[string]tea.Key{
-	"enter": {Code: tea.KeyEnter}, "esc": {Code: tea.KeyEscape}, "up": {Code: tea.KeyUp}, "down": {Code: tea.KeyDown}, "backspace": {Code: tea.KeyBackspace},
+	"enter": {Code: tea.KeyEnter}, "esc": {Code: tea.KeyEscape}, "up": {Code: tea.KeyUp}, "down": {Code: tea.KeyDown}, "backspace": {Code: tea.KeyBackspace}, "tab": {Code: tea.KeyTab},
+	"ctrl+f": {Code: 'f', Mod: tea.ModCtrl}, "ctrl+b": {Code: 'b', Mod: tea.ModCtrl}, "ctrl+u": {Code: 'u', Mod: tea.ModCtrl},
 	"ctrl+c": {Code: 'c', Mod: tea.ModCtrl}, "G": {Code: 'g', ShiftedCode: 'G', Text: "G", Mod: tea.ModShift},
 }
 
@@ -115,11 +116,16 @@ func (p *person) sees() string { return ansi.Strip(p.screen.View().Content) }
 
 func (p *person) lines() []string { return strings.Split(p.sees(), "\n") }
 
+// inside is a line without the frame around it.
+func inside(line string) string { return strings.Trim(line, "│ ") }
+
+func (p *person) command(text string) *person { return p.press(":").write(text).press("enter") }
+
 // marked is the selected row.
 func (p *person) marked() string {
 	for _, line := range strings.Split(p.screen.View().Content, "\n") {
 		if strings.Contains(line, "\x1b[7m") {
-			return strings.TrimSpace(ansi.Strip(line))
+			return inside(ansi.Strip(line))
 		}
 	}
 	return ""
@@ -128,7 +134,7 @@ func (p *person) marked() string {
 func (p *person) hasItems(names ...string) {
 	p.t.Helper()
 	for _, name := range []string{"api#1", "api#2", "api#3", "ui#1", "ui#2", "ui#9", "ui#48"} {
-		found := lo.SomeBy(p.lines(), func(line string) bool { return strings.HasPrefix(line, name+" ") })
+		found := lo.SomeBy(p.lines(), func(line string) bool { return strings.HasPrefix(inside(line), name+" ") })
 		assert.Equal(p.t, lo.Contains(names, name), found, "%s in\n%s", name, p.sees())
 	}
 }
@@ -141,9 +147,15 @@ func TestFirstLook(t *testing.T) {
 
 	p = open(t, sample())
 	assert.True(t, p.screen.View().AltScreen)
-	assert.Contains(t, p.lines()[0], "fabrk  running since 16:00")
-	assert.Contains(t, p.lines()[0], "project: all   identity: all")
-	assert.Equal(t, "1 running   3 queued   1 stuck   1 waiting", p.lines()[1])
+	assert.Regexp(t, `^Service: +running since 16:00 `, p.lines()[0])
+	assert.Regexp(t, `^Project: +all `, p.lines()[1])
+	assert.Regexp(t, `^Identity: +all `, p.lines()[2])
+	assert.Regexp(t, `^Items: +1 running  3 queued  1 stuck  1 waiting `, p.lines()[3])
+	assert.Regexp(t, `^┌─+ Items\(all\)\[5\] ─+┐$`, p.lines()[5])
+	assert.Regexp(t, `^<items>`, p.lines()[28])
+	for _, hint := range []string{"<?> Help", "<:q> Quit", "<enter> Open", "<l> Output", "<0> all", "<1> zeta", "<2> alpha"} {
+		assert.Regexp(t, strings.NewReplacer("?", `\?`, "> ", "> +").Replace(hint), strings.Join(p.lines()[:5], "\n"))
+	}
 	assert.Regexp(t, `ITEM +TITLE +STAGE +STATE +WHY`, p.sees())
 	assert.Regexp(t, `ui#48 +Show the Clock +review +queued +starts now`, p.sees())
 	p.hasItems("api#1", "api#2", "api#3", "ui#9", "ui#48")
@@ -154,22 +166,22 @@ func TestFirstLook(t *testing.T) {
 func TestFilterKeys(t *testing.T) {
 	p := open(t, sample())
 	p.press("p").hasItems("ui#9", "ui#48")
-	assert.Contains(t, p.sees(), "project: zeta")
+	assert.Contains(t, p.sees(), "Items(zeta)[2]")
 	p.press("p").hasItems("api#1", "api#2", "api#3")
 	p.press("i").hasItems("api#1", "api#2")
-	assert.Contains(t, p.sees(), "identity: reviewer")
+	assert.Contains(t, p.sees(), "Items(alpha, reviewer)[2]")
 	p.press("i").hasItems("api#3")
 	p.press("i", "p").hasItems("api#1", "api#2", "api#3", "ui#9", "ui#48")
 
 	p.press("/").write("uix").press("backspace").hasItems("ui#9", "ui#48")
-	assert.Contains(t, p.lines()[29], "/ui")
+	assert.Contains(t, p.lines()[6], "/ui")
 	p.press("enter").hasItems("ui#9", "ui#48")
-	assert.Contains(t, p.sees(), "text: ui")
+	assert.Contains(t, p.sees(), "Items(all)[2] </ui>")
 	p.press("esc").hasItems("api#1", "api#2", "api#3", "ui#9", "ui#48")
 	p.press("/").write("ui").press("esc").hasItems("api#1", "api#2", "api#3", "ui#9", "ui#48")
 	p.press("/").write("q").press("enter")
 	assert.Contains(t, p.sees(), "no items fit, esc clears the filters", "q is a letter here")
-	p.press("esc", "/")
+	p.press("q", "/")
 	p.send(tea.PasteMsg{Content: "ui#4\x1b[2J\n"})
 	p.hasItems("ui#48")
 }
@@ -207,7 +219,7 @@ func many(count int) app.Overview {
 }
 
 func TestSizes(t *testing.T) {
-	for _, size := range [][2]int{{40, 10}, {80, 24}, {200, 50}, {10, 3}, {1, 1}, {500, 5}} {
+	for _, size := range [][2]int{{40, 10}, {80, 24}, {200, 50}, {10, 3}, {1, 1}, {500, 5}, {60, 18}, {59, 40}, {120, 12}} {
 		p := open(t, many(100))
 		p.source.text = strings.Repeat("一二三 out ", 5000)
 		p.send(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
@@ -244,7 +256,7 @@ func TestColumnsStayAligned(t *testing.T) {
 	p := open(t, view)
 	var columns []int
 	for _, line := range p.lines() {
-		if before, _, found := strings.Cut(line, " stuck "); found && strings.HasPrefix(line, "repo#") {
+		if before, _, found := strings.Cut(line, " stuck "); found && strings.HasPrefix(inside(line), "repo#") {
 			columns = append(columns, lipgloss.Width(before))
 		}
 	}
@@ -309,32 +321,123 @@ func TestCommands(t *testing.T) {
 	p.press("g", "enter")
 	assert.Contains(t, p.sees(), "RULES")
 	p.press("esc")
-	assert.Contains(t, p.sees(), "EVENT")
+	assert.Contains(t, p.sees(), "Events(all)")
 
 	p.press(":").write("nope").press("enter")
 	assert.Contains(t, p.sees(), "unknown: nope")
 	p.press("?")
-	assert.Contains(t, p.sees(), "try a stuck item again")
-	p.press("esc", ":").write("q")
-	assert.True(t, quits(p, "enter"))
-	for _, name := range []string{"q", "ctrl+c"} {
-		assert.True(t, quits(open(t, sample()), name))
+	assert.Contains(t, p.sees(), "Try a stuck item again")
+}
+
+func TestLeavingLikeK9s(t *testing.T) {
+	for _, command := range []string{"q", "q!", "quit", "exit"} {
+		p := open(t, sample())
+		p.press(":").write(command)
+		assert.True(t, quits(p, "enter"), command)
 	}
-	p = open(t, sample())
+	p := open(t, sample())
+	assert.True(t, quits(p, "ctrl+c"))
+	for _, name := range []string{"q", "esc"} {
+		assert.False(t, quits(p, name), "%s never leaves the screen", name)
+	}
 	p.press("/")
 	assert.False(t, quits(p, "q"))
 	assert.True(t, quits(p, "ctrl+c"))
 }
 
+func TestQGoesBack(t *testing.T) {
+	for _, back := range []string{"q", "esc"} {
+		p := open(t, busyItem(false))
+		p.press("/").write("b#7").press("enter", "enter", "enter")
+		assert.Contains(t, p.sees(), "Output(")
+		assert.Contains(t, p.sees(), "<items> <b#7> <output>")
+		p.press("?")
+		assert.Contains(t, p.sees(), "NAVIGATION")
+		p.press(back)
+		assert.Contains(t, p.sees(), "Output(")
+		p.press(back)
+		assert.Contains(t, p.sees(), "HISTORY")
+		p.press(back)
+		assert.Contains(t, p.sees(), "Items(all)[1] </b#7>")
+		p.press(back)
+		assert.Contains(t, p.sees(), "Items(all)[2]")
+		p.press(back)
+		assert.Contains(t, p.sees(), "Items(all)[2]")
+	}
+}
+
+func TestProjectNumbers(t *testing.T) {
+	p := open(t, sample())
+	p.press("2").hasItems("api#1", "api#2", "api#3")
+	p.press("1").hasItems("ui#9", "ui#48")
+	p.press("9").hasItems("ui#9", "ui#48")
+	p.press("0").hasItems("api#1", "api#2", "api#3", "ui#9", "ui#48")
+}
+
+func TestViewHistory(t *testing.T) {
+	p := open(t, sample())
+	at := func(name string) {
+		t.Helper()
+		assert.Contains(t, p.sees(), " "+name+"(")
+	}
+	p.press("[", "]", "-")
+	at("Items")
+	p.command("dirs").command("events")
+	at("Events")
+	p.press("[")
+	at("Dirs")
+	p.press("[", "[")
+	at("Items")
+	p.press("]")
+	at("Dirs")
+	p.press("-")
+	at("Items")
+	p.press("-")
+	at("Dirs")
+}
+
+func TestPrompt(t *testing.T) {
+	p := open(t, sample())
+	p.press(":").write("ev").press("tab", "enter")
+	assert.Contains(t, p.sees(), "Events(")
+	p.press(":").write("nonsense").press("ctrl+u").write("dirs").press("enter")
+	assert.Contains(t, p.sees(), "Dirs(")
+	p.press(":", "backspace").command("items")
+	assert.Contains(t, p.sees(), "Items(", "backspace leaves an empty prompt")
+}
+
+func TestPages(t *testing.T) {
+	p := open(t, many(100))
+	p.press("ctrl+f")
+	assert.Regexp(t, `^repo#20 `, p.marked(), "20 rows are visible")
+	p.press("ctrl+b")
+	assert.Contains(t, p.marked(), "repo#0")
+	p.press("space")
+	assert.Contains(t, p.marked(), "repo#0", "space marks in k9s, so it does not move here")
+	for range 40 {
+		p.press("j")
+	}
+	assert.Contains(t, p.marked(), "repo#40")
+	for range 40 {
+		p.press("k")
+	}
+	assert.Contains(t, p.marked(), "repo#0")
+}
+
 func TestHelpFitsASmallScreen(t *testing.T) {
 	p := open(t, sample())
 	p.send(tea.WindowSizeMsg{Width: 80, Height: 24})
-	assert.Contains(t, p.sees(), "? help  q quit")
+	assert.Regexp(t, `<\?> +Help`, p.sees())
+	assert.Regexp(t, `<:q> +Quit`, p.sees())
+	p.send(tea.WindowSizeMsg{Width: 80, Height: 12})
+	assert.Contains(t, p.sees(), "<?> Help")
+	assert.Contains(t, p.sees(), "<:q> Quit")
 	p.press("?")
 	assert.NotContains(t, p.sees(), "nothing to do")
 	p.press("G")
 	assert.Contains(t, p.sees(), "nothing to do")
-	p.press("enter", "esc").hasItems("api#1", "api#2", "api#3", "ui#9", "ui#48")
+	p.press("enter").hasItems("api#1", "api#2", "api#3", "ui#9", "ui#48")
+	p.press("?", "?").hasItems("api#1", "api#2", "api#3", "ui#9", "ui#48")
 }
 
 func TestEventsAreNewAfterALook(t *testing.T) {

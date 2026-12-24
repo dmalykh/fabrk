@@ -2,11 +2,13 @@ package screen
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/samber/lo"
@@ -84,30 +86,51 @@ func (s *Screen) openItem(dir, itemID string) {
 	if runs := runsOf(s.project(dir), itemID); len(runs) > 0 {
 		first = runs[0].id
 	}
-	s.lists[pageItem] = &list{key: first}
+	s.lists[pageItem] = newList()
+	s.lists[pageItem].key = first
 	s.open(pageItem)
 }
 
-// itemBody shows the rules of one item with all reasons, its runs and its history.
-func (s *Screen) itemBody() body {
+// openNewest shows the output of the newest run of the marked item.
+func (s *Screen) openNewest() tea.Cmd {
+	row, found := s.current()
+	if !found {
+		return nil
+	}
+	runs := runsOf(s.project(row.Dir), row.ItemID)
+	if len(runs) == 0 {
+		s.notice, s.problem = "no command ran for "+row.Name+" yet", true
+		return nil
+	}
+	s.item = itemRef{dir: row.Dir, id: row.ItemID}
+	return s.openRun(runs[0])
+}
+
+// itemRows shows the rules of one item with all reasons, its runs and its history.
+func (s *Screen) itemRows() *rows {
 	project := s.project(s.item.dir)
 	runs := runsOf(project, s.item.id)
-	var result body
+	const wide = 1 << 16
+	result := &rows{
+		title:   "Item(" + s.itemName(project) + ")",
+		columns: []column{{lo.CoalesceOrEmpty(project.Report.Titles[s.item.id], "(no title)"), 1, wide, 0}},
+	}
 	runAt := map[int]run{}
 	add := func(key, line string) {
-		result.lines = append(result.lines, line)
-		result.keys = append(result.keys, lo.CoalesceOrEmpty(key, "line "+strconv.Itoa(len(result.lines))))
+		result.cells = append(result.cells, []string{line})
+		result.keys = append(result.keys, lo.CoalesceOrEmpty(key, "line "+strconv.Itoa(len(result.cells))))
 	}
 	section := func(name string) {
-		if len(result.lines) > 0 {
+		if len(result.cells) > 0 {
 			add("", "")
 		}
 		add("", bold.Render(name))
 	}
 	table := func(columns []column, cells [][]string, keys []string) {
-		sizes := widths(columns, cells, s.width-2)
+		sizes := widths(columns, cells, s.textWidth()-2)
 		for index, row := range cells {
-			add(keys[index], "  "+tableLine(row, sizes))
+			parts := lo.FilterMap(row, func(cell string, at int) (string, bool) { return fit(cell, sizes[at]), sizes[at] > 0 })
+			add(keys[index], "  "+strings.Join(parts, strings.Repeat(" ", columnGap)))
 		}
 	}
 
@@ -118,7 +141,7 @@ func (s *Screen) itemBody() body {
 		add("", faint.Render("  none"))
 	}
 	for index, run := range runs {
-		runAt[len(result.lines)+index] = run
+		runAt[len(result.cells)+index] = run
 	}
 	table([]column{{"", 5, 12, 3}, {"", 6, 30, 0}, {"", 6, 30, 2}, {"", 8, 60, 0}, {"", 12, 12, 1}}, lo.Map(runs, func(run run, _ int) []string {
 		started := "?"
@@ -141,7 +164,6 @@ func (s *Screen) itemBody() body {
 		add("", faint.Render("  nothing yet"))
 	}
 
-	result.head = s.itemHead(project)
 	result.enter = func(index int) tea.Cmd {
 		if run, ok := runAt[index]; ok {
 			return s.openRun(run)
@@ -151,7 +173,7 @@ func (s *Screen) itemBody() body {
 	return result
 }
 
-func (s *Screen) itemHead(project app.ProjectView) string {
+func (s *Screen) itemName(project app.ProjectView) string {
 	name := "" // an id can have a secret, so it is never shown itself
 	if verdict, ok := lo.Find(project.Report.Verdicts, func(verdict model.Verdict) bool { return verdict.ItemID == s.item.id }); ok {
 		name = verdict.Label()
@@ -160,7 +182,7 @@ func (s *Screen) itemHead(project app.ProjectView) string {
 	} else if run, ok := lo.Find(project.Report.Active, func(run model.Run) bool { return run.ItemID == s.item.id }); ok {
 		name = run.Label()
 	}
-	return strings.TrimSpace(name + "  " + project.Report.Titles[s.item.id])
+	return name
 }
 
 // addRules writes each rule of the item with its state, and every false condition in its own line.
@@ -192,23 +214,25 @@ func (s *Screen) addRules(project app.ProjectView, add func(line string)) {
 	}
 }
 
+// textWidth is the room for one line in a list.
+func (s *Screen) textWidth() int { return s.layout().width - columnGap }
+
 // wrap breaks a text into lines that fit after an indent.
 func (s *Screen) wrap(text string, indent int) []string {
 	const least = 10
-	return strings.Split(ansi.Wrap(text, max(least, s.width-indent), ""), "\n")
+	return strings.Split(ansi.Wrap(text, max(least, s.textWidth()-indent), ""), "\n")
 }
 
 // output is the end of what one run printed.
 type output struct {
 	dir     string
 	run     run
-	text    string
+	printed string
 	err     error
 	read    bool // at least once
 	reading bool
-	lines   []string // of the text, for width
-	width   int
-	top     int
+	text    viewport.Model
+	width   int  // that the text is wrapped for, 0 when it is new
 	stay    bool // the person scrolled up, so new lines do not move the screen
 }
 
@@ -216,7 +240,7 @@ const interactiveText = "This is an interactive session, it has no output here"
 
 // openRun is the one place that decides how a run is opened.
 func (s *Screen) openRun(run run) tea.Cmd {
-	s.output = output{dir: s.item.dir, run: run}
+	s.output = output{dir: s.item.dir, run: run, text: newText()}
 	s.open(pageOutput)
 	return s.readOutput()
 }
@@ -238,53 +262,37 @@ func (s *Screen) takeOutput(msg outputMsg) {
 	if msg.runID != s.output.run.id {
 		return // of a run that was open before
 	}
-	s.output.text, s.output.err = msg.text, msg.err
+	s.output.printed, s.output.err = msg.text, msg.err
 	s.output.read, s.output.reading, s.output.width = true, false, 0
 }
 
-func (s *Screen) outputBody() body {
+// showOutput returns a title, and a text instead of the output when there is none.
+func (s *Screen) showOutput(size layout) (title, empty string) {
 	run := s.output.run
 	if fresh, ok := lo.Find(runsOf(s.project(s.output.dir), s.item.id), sameRun(run.id)); ok {
 		run = fresh
 	}
-	result := body{head: strings.Join([]string{s.itemHead(s.project(s.output.dir)), run.rule, run.state(s.at), "run " + run.id}, "   ")}
+	title = fmt.Sprintf("Output(%s %s)  %s   run %s   autoscroll %s", s.itemName(s.project(s.output.dir)), run.rule, run.state(s.at), run.id, lo.Ternary(s.output.stay, "off", "on"))
 	switch {
 	case run.interactive:
-		result.empty = interactiveText
+		return title, interactiveText
 	case errors.Is(s.output.err, core.ErrRunNotFound):
-		result.empty = "The folder of this run is gone. fabrk removes it after 30 days"
+		return title, "The folder of this run is gone. fabrk removes it after 30 days"
 	case s.output.err != nil:
-		result.empty = app.Clean(s.output.err.Error())
+		return title, app.Clean(s.output.err.Error())
 	case !s.output.read:
-		result.empty = "reading…"
-	case strings.TrimSpace(s.output.text) == "":
-		result.empty = lo.Ternary(run.active, "it printed nothing yet", "it printed nothing")
-	default:
-		result.lines = s.output.wrapped(s.width)
+		return title, "reading…"
+	case strings.TrimSpace(s.output.printed) == "":
+		return title, lo.Ternary(run.active, "it printed nothing yet", "it printed nothing")
 	}
-	return result
-}
-
-func (o *output) wrapped(width int) []string {
-	if o.width != width {
-		o.width = width
-		o.lines = strings.Split(ansi.Hardwrap(strings.TrimRight(o.text, "\n "), max(1, width), true), "\n")
+	s.output.text.SetWidth(size.width)
+	s.output.text.SetHeight(size.height)
+	if s.output.width != size.width {
+		s.output.width = size.width
+		s.output.text.SetContentLines(strings.Split(ansi.Hardwrap(strings.TrimRight(s.output.printed, "\n "), size.width, true), "\n"))
 	}
-	return o.lines
-}
-
-// start is the first line on the screen.
-func (o *output) start(height int) int {
-	end := max(0, len(o.lines)-height)
-	if !o.stay {
-		o.top = end
+	if !s.output.stay {
+		s.output.text.GotoBottom()
 	}
-	o.top = min(o.top, end)
-	return o.top
-}
-
-func (o *output) scroll(step, height int) {
-	end := max(0, len(o.lines)-height)
-	o.top = max(0, min(o.start(height)+step, end))
-	o.stay = o.top < end
+	return title, ""
 }

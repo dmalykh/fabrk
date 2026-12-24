@@ -7,7 +7,11 @@ import (
 	"strings"
 	"time"
 
+	"charm.land/bubbles/v2/key"
+	"charm.land/bubbles/v2/textinput"
+	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/samber/lo"
 
 	"github.com/dmalykh/fabrk/internal/app"
@@ -49,31 +53,33 @@ type Screen struct {
 	height int
 
 	page     page
-	previous []page
+	previous []page // where back leads
+	visited  []page // the lists that were asked for, for [ and ]
+	visit    int    // the current one of them
+	last     page   // the list before this one, for -
+	actions  []action
 	filter   Filter
 	lists    map[page]*list
 	item     itemRef
 	output   output
-	helpTop  int
+	manual   viewport.Model
 	changes  *eventsPage // nil when it has to be made again
 
-	input    *input
-	question bool // stop the service?
-	busy     bool // it starts or stops
+	prompt   textinput.Model // it is open when it has the focus
+	question bool            // stop the service?
+	busy     bool            // it starts or stops
 	notice   string
 	problem  bool // the notice is one
 }
 
 type itemRef struct{ dir, id string }
 
-// input is the last line while a person writes in it.
-type input struct {
-	prefix string
-	text   string
-}
-
 func New(ctx context.Context, source Source) *Screen {
-	return &Screen{ctx: ctx, source: source, lists: map[page]*list{pageItems: {}, pageDirs: {}, pageEvents: {}, pageItem: {}}}
+	return &Screen{
+		ctx: ctx, source: source, actions: newActions(), visited: []page{pageItems},
+		lists:  map[page]*list{pageItems: newList(), pageDirs: newList(), pageEvents: newList(), pageItem: newList()},
+		manual: newText(), prompt: newPrompt(),
+	}
 }
 
 // Run shows the screen until a person leaves it.
@@ -129,8 +135,8 @@ func (s *Screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			s.notice = app.Clean(msg.err.Error())
 		}
 	case tea.PasteMsg:
-		if s.input != nil {
-			s.write(s.input.text + app.Clean(msg.Content))
+		if s.prompt.Focused() {
+			s.write(tea.PasteMsg{Content: app.Clean(msg.Content)})
 		}
 	case tea.KeyPressMsg:
 		return s, s.press(msg)
@@ -138,48 +144,29 @@ func (s *Screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return s, nil
 }
 
-func (s *Screen) press(key tea.KeyPressMsg) tea.Cmd {
-	name := key.String()
-	if name == "ctrl+c" {
+func (s *Screen) press(pressed tea.KeyPressMsg) tea.Cmd {
+	if key.Matches(pressed, keyQuit) {
 		return tea.Quit
 	}
 	s.notice, s.problem = "", false
 	switch {
 	case s.question:
 		s.question = false
-		if name == "y" {
+		if pressed.String() == "y" {
 			return s.serve("stopping…", "fabrk stopped; running commands go on", s.source.Stop)
 		}
 		return nil
-	case s.input != nil:
-		return s.pressInput(key)
+	case s.prompt.Focused():
+		return s.pressPrompt(pressed)
 	}
-	switch name {
-	case "q":
-		return tea.Quit
-	case "esc":
-		s.back()
-	case "?":
-		s.help()
-	case ":", "/":
-		s.input = &input{prefix: name}
-		if name == "/" {
-			s.input.text = s.filter.Text
-		}
-	case "w":
-		s.filter.Waiting = !s.filter.Waiting
-	case "p":
-		s.filter.Project = next(lo.Map(s.view.Projects, func(project app.ProjectView, _ int) string { return project.Dir }), s.filter.Project)
-	case "i":
-		s.filter.Identity = next(s.identities(), s.filter.Identity)
-	case "s":
-		return s.pressService()
-	case "r":
-		return s.pressRetry()
-	case "enter":
-		return s.enter()
+	action, found := lo.Find(s.actions, func(action action) bool { return key.Matches(pressed, action.Binding) && action.on(s.page) })
+	switch {
+	case !found:
+		s.move(pressed)
+	case action.do == nil:
+		s.pickProject(pressed.String())
 	default:
-		s.move(name)
+		return action.do(s)
 	}
 	return nil
 }
@@ -207,65 +194,87 @@ func (s *Screen) identities() []string {
 	return lo.Without(slices.Compact(names), "")
 }
 
-func (s *Screen) move(name string) {
-	page := max(1, s.bodyHeight()-1)
-	steps := map[string]int{"up": -1, "k": -1, "down": 1, "j": 1, "pgup": -page, "ctrl+b": -page, "pgdown": page, "ctrl+f": page, "space": page}
-	const far = 1 << 30
-	step, known := steps[name]
-	switch name {
-	case "g", "home":
-		step, known = -far, true
-	case "G", "end":
-		step, known = far, true
-	}
-	if !known {
-		return
-	}
+func (s *Screen) move(pressed tea.KeyPressMsg) {
+	size := s.layout()
 	switch s.page {
 	case pageOutput:
-		s.output.scroll(step, s.bodyHeight())
-		return
+		s.showOutput(size)
+		scroll(&s.output.text, pressed)
+		s.output.stay = !s.output.text.AtBottom()
 	case pageHelp:
-		s.helpTop = max(0, min(s.helpTop+step, len(s.body().lines)-s.bodyHeight()))
-		return
-	}
-	if current, ok := s.lists[s.page]; ok {
-		body := s.body()
-		current.update(body.keys, s.bodyHeight()) // the rows can be newer than the last look at the list
-		current.move(body.keys, current.index+step)
+		s.showHelp(size)
+		scroll(&s.manual, pressed)
+	default:
+		if rows := s.rows(); len(rows.keys) > 0 {
+			s.lists[s.page].show(rows, size.width, size.height) // the rows can be newer than the last picture
+			s.lists[s.page].press(rows, pressed)
+		}
 	}
 }
 
-func (s *Screen) pressInput(key tea.KeyPressMsg) tea.Cmd {
-	switch key.String() {
-	case "esc":
-		if s.input.prefix == "/" {
+func scroll(text *viewport.Model, pressed tea.KeyPressMsg) {
+	switch {
+	case key.Matches(pressed, keyTop):
+		text.GotoTop()
+	case key.Matches(pressed, keyBottom):
+		text.GotoBottom()
+	default:
+		*text, _ = text.Update(pressed)
+	}
+}
+
+func newText() viewport.Model {
+	text := viewport.New()
+	text.KeyMap = textKeys()
+	return text
+}
+
+func newPrompt() textinput.Model {
+	prompt := textinput.New()
+	prompt.KeyMap.Paste.SetEnabled(false) // the terminal does it, and then the text can be cleaned
+	prompt.SetSuggestions([]string{"items", "dirs", "events", "help", "quit"})
+	styles := prompt.Styles()
+	styles.Cursor.Blink = false
+	styles.Focused.Prompt, styles.Focused.Text, styles.Focused.Suggestion = accent, lipgloss.NewStyle(), faint
+	prompt.SetStyles(styles)
+	return prompt
+}
+
+// ask opens the prompt, with : for commands or / for a filter.
+func (s *Screen) ask(prefix, text string) {
+	s.prompt.Prompt = prefix
+	s.prompt.ShowSuggestions = prefix == ":"
+	s.prompt.SetValue(text)
+	s.prompt.CursorEnd()
+	s.prompt.Focus()
+}
+
+func (s *Screen) pressPrompt(pressed tea.KeyPressMsg) tea.Cmd {
+	command := s.prompt.Prompt == ":"
+	switch name := pressed.String(); {
+	case name == "esc":
+		if !command {
 			s.filter.Text = ""
 		}
-		s.input = nil
-	case "enter":
-		done := *s.input
-		s.input = nil
-		if done.prefix == ":" {
-			return s.command(done.text)
+		s.prompt.Blur()
+	case name == "enter":
+		s.prompt.Blur()
+		if command {
+			return s.command(s.prompt.Value())
 		}
-	case "backspace":
-		if letters := []rune(s.input.text); len(letters) > 0 {
-			s.write(string(letters[:len(letters)-1]))
-			return nil
-		}
-		s.input = nil
+	case name == "backspace" && s.prompt.Value() == "":
+		s.prompt.Blur()
 	default:
-		s.write(s.input.text + key.Text)
+		s.write(pressed)
 	}
 	return nil
 }
 
-// write changes the input. The text filter works while it is written.
-func (s *Screen) write(text string) {
-	s.input.text = text
-	if s.input.prefix == "/" {
-		s.filter.Text = text
+// write changes the prompt. The text filter works while it is written.
+func (s *Screen) write(msg tea.Msg) {
+	s.prompt, _ = s.prompt.Update(msg)
+	if s.prompt.Prompt == "/" {
+		s.filter.Text = s.prompt.Value()
 	}
 }
 
@@ -280,7 +289,7 @@ func (s *Screen) command(text string) tea.Cmd {
 		s.goTo(pageEvents)
 	case "help":
 		s.help()
-	case "q", "quit":
+	case "q", "q!", "quit", "exit":
 		return tea.Quit
 	default:
 		s.notice, s.problem = "unknown: "+text, true
@@ -289,7 +298,22 @@ func (s *Screen) command(text string) tea.Cmd {
 }
 
 // goTo shows one of the lists.
-func (s *Screen) goTo(page page) { s.page, s.previous = page, nil }
+func (s *Screen) goTo(page page) {
+	if current := s.visited[s.visit]; current != page {
+		s.last = current
+		s.visited = append(s.visited[:s.visit+1], page)
+		s.visit++
+	}
+	s.page, s.previous = page, nil
+}
+
+// walk goes through the lists that were asked for.
+func (s *Screen) walk(step int) {
+	if to := s.visit + step; to >= 0 && to < len(s.visited) {
+		s.last, s.visit = s.visited[s.visit], to
+		s.page, s.previous = s.visited[to], nil
+	}
+}
 
 // open shows a page that esc leaves again.
 func (s *Screen) open(page page) {
@@ -300,7 +324,11 @@ func (s *Screen) open(page page) {
 }
 
 func (s *Screen) help() {
-	s.helpTop = 0
+	if s.page == pageHelp {
+		s.back()
+		return
+	}
+	s.manual.GotoTop()
 	s.open(pageHelp)
 }
 
@@ -313,20 +341,17 @@ func (s *Screen) back() {
 		s.filter = cleared
 		return
 	}
-	s.page = pageItems
+	s.goTo(pageItems)
 }
 
 func (s *Screen) enter() tea.Cmd {
-	current, isList := s.lists[s.page]
-	if !isList {
+	rows, size := s.rows(), s.layout()
+	if len(rows.keys) == 0 {
 		return nil
 	}
-	body := s.body()
-	current.update(body.keys, s.bodyHeight())
-	if len(body.keys) == 0 {
-		return nil
-	}
-	return body.enter(current.index)
+	list := s.lists[s.page]
+	list.show(rows, size.width, size.height)
+	return rows.enter(list.table.Cursor())
 }
 
 func (s *Screen) pressService() tea.Cmd {
@@ -370,21 +395,18 @@ func (s *Screen) pressRetry() tea.Cmd {
 func (s *Screen) current() (Row, bool) {
 	switch s.page {
 	case pageItems:
-		rows, _ := s.rows()
-		list := s.lists[pageItems]
-		list.update(lo.Map(rows, func(row Row, _ int) string { return row.key() }), s.bodyHeight())
-		if len(rows) == 0 {
+		shown, size, list := s.rows(), s.layout(), s.lists[pageItems]
+		if len(shown.keys) == 0 {
 			return Row{}, false
 		}
-		return rows[list.index], true
+		list.show(shown, size.width, size.height)
+		return lo.Find(s.all, func(row Row) bool { return row.key() == list.key })
 	case pageItem, pageOutput:
 		return lo.Find(s.all, func(row Row) bool { return row.Dir == s.item.dir && row.ItemID == s.item.id })
 	default:
 		return Row{}, false
 	}
 }
-
-func (s *Screen) rows() (rows []Row, counts map[State]int) { return pick(s.all, s.filter) }
 
 func (s *Screen) project(dir string) app.ProjectView {
 	project, _ := lo.Find(s.view.Projects, func(project app.ProjectView) bool { return project.Dir == dir })
@@ -413,8 +435,7 @@ func (s *Screen) events() []projectEvent {
 // eventsPage is kept until something changes: with a long history it takes too long for every key.
 type eventsPage struct {
 	filter Filter
-	width  int
-	body   body
+	rows   *rows
 }
 
 type projectEvent struct {

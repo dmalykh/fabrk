@@ -374,27 +374,31 @@ For every item that a source prints, fabrk can say what happens with it, why, an
 
 ### 7.2 The screen
 
-`fabrk` without a command opens a screen in the style of k9s, with Bubble Tea v2.
+`fabrk` without a command opens a screen in the style of k9s, with Bubble Tea v2 and the components of Bubbles v2 (table, viewport, text input, keys and help).
 
 ```
-fabrk  running since 18:09   project: all   identity: all
-1 running   2 queued   0 stuck   114 waiting
-
-ITEM         TITLE                 STAGE                       STATE       WHY
-backend#315  Add the health check  review ✓ → fix              running 4m  as writer
-design#135   Design of the queue   review ✓ → fix ✓ → review   queued      settles until 18:34:57
-ui#85        Show the clock        work                        queued      no free slot, limit: 3 in total
-
-enter open  w waiting  p project  i identity  / filter  : lists  r retry  s service  ? help  q quit
+Service:  running since 18:09                          <?>     Help     <r> Retry        <i> Identity   <0> all
+Project:  all                                          <:q>    Quit     <w> Waiting                     <1> backend
+Identity: all                                          <q>     Back     <s> Start/stop                  <2> ui
+Items:    1 running  2 queued  0 stuck  114 waiting    <enter> Open     </> Filter
+Problems: no problems                                  <l>     Output   <:> Command
+┌────────────────────────────────────────────────── Items(all)[3] ───────────────────────────────────────────────────┐
+│ ITEM         TITLE                 STAGE                      STATE       WHY                                      │
+│ backend#315  Add the health check  review ✓ → fix             running 4m  as writer                                │
+│ design#135   Design of the queue   review ✓ → fix ✓ → review  queued      settles until 18:34:57                   │
+│ ui#85        Show the clock        work                       queued      no free slot, limit: 3 in total          │
+└────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+<items>
 ```
 
 - **Items** of all added directories are in one list. An item has one line, for the rule whose state comes first: running, stuck, mistake, queued, waiting, done. Waiting and done items are hidden until `w`. `WHY` shows the first false condition and how many more there are.
 - **Directories** are a second list (`:dirs`), with state, runs, queued and stuck items, and configuration errors. `enter` shows the items of one. **Events** of all directories are a third one (`:events`).
-- **Filters:** `p` project, `i` identity, `/` text. They work together, and `esc` clears them.
+- **Keys** are those of k9s wherever both have the same thing. `q` and `esc` go back and never leave the screen; `:q`, `:quit` and `ctrl-c` leave it. `:` opens the prompt, `tab` completes a command, `-` is the last list, `[` and `]` go through the lists. `d` or `enter` opens an item, `l` the output of its newest run.
+- **Filters:** `0` to `9` or `p` project, `i` identity, `/` text. They work together, and `q` or `esc` clears them.
 - **`enter`** opens an item: all rules with all reasons, its runs and its history. `enter` on a run follows its output. For a run that ended and wrote `FABRK_OUTPUT`, it shows that file.
 - **`STAGE`** is the list of rules that already ran for the item, and the one that is next or running. There are no percentages, because fabrk cannot know how far a command is.
 - **`r`** tries a stuck item again, with every rule that gave up on it. After `max_runs`, the count starts anew.
-- **`s`** starts the service, or stops it after a question. Closing the screen stops nothing.
+- **`s`** starts the service, or stops it after a question. In an output it switches autoscroll, as in the logs of k9s. Closing the screen stops nothing.
 
 **Secrets.** Everything on the screen is masked. A configuration with a mistake still gives the secrets that can be read: all of `secret.vars`, all `FABRK_VAR_*`, and the variables. Until the configuration was read once without a mistake, the output of runs is not shown, and the screen says why.
 

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"charm.land/bubbles/v2/help"
+	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -17,45 +19,49 @@ import (
 )
 
 const (
-	headLines = 2
-	airHeight = 14 // a lower screen has no empty lines
-	helpText  = `
-MOVE
-  ↑ ↓ or k j       one row
-  pgup pgdown      one page
-  g G              first and last row
-  enter            open an item, a directory or a run
-  esc              go back, or clear the filters
-
-SHOW
-  w                also items that wait or are done, and why reasons changed
-  p                next project
-  i                next identity
-  /                filter by text
-  :items :dirs :events    the three lists
-
-DO
-  r                try a stuck item again
-  s                start or stop the service
-  q                leave the screen, everything goes on
-
-STATES
-  running          its command runs
-  stuck            fabrk gave up, r tries again
-  mistake          a condition cannot be read for this item
-  queued           all conditions are true, it starts by itself
-  waiting          a condition is false; the first one is shown, and how many more
-  done             nothing to do
-`
+	headLines  = 5
+	tallHeight = 18 // a lower or narrower screen has a short head and no crumbs
+	tallWidth  = 60
+	frameLines = 12 // a lower one has no frame
+	infoWidth  = 52
+	blockGap   = 3
+	logo       = `
+  __      _        _
+ / _|__ _| |__ _ _| |__
+|  _/ _' | '_ \ '_| / /
+|_| \__,_|_.__/_| |_\_\`
+	statesText = `STATES
+  running    its command runs
+  stuck      fabrk gave up, r tries again
+  mistake    a condition cannot be read for this item
+  queued     all conditions are true, it starts by itself
+  waiting    a condition is false; the first one is shown, and how many more
+  done       nothing to do`
 )
 
-// body is the part of the screen between the head and the last line.
-type body struct {
-	head  string
-	lines []string
-	keys  []string // one per line; only for a list
-	enter func(index int) tea.Cmd
-	empty string // shown when there are no lines
+// layout says how the terminal is divided.
+type layout struct {
+	head, prompt, foot int // lines
+	framed, tall       bool
+	width, height      int // inside of the frame
+}
+
+func (s *Screen) layout() layout {
+	l := layout{head: 2, foot: 1, width: s.width}
+	l.tall = s.height >= tallHeight && s.width >= tallWidth
+	l.framed = s.height >= frameLines
+	if l.tall {
+		l.head, l.foot = headLines, 2
+		if s.prompt.Focused() {
+			l.prompt = 3
+		}
+	}
+	l.height = s.height - l.head - l.prompt - l.foot
+	if l.framed {
+		l.width, l.height = l.width-4, l.height-2
+	}
+	l.width, l.height = max(1, l.width), max(1, l.height)
+	return l
 }
 
 func (s *Screen) View() tea.View {
@@ -64,75 +70,146 @@ func (s *Screen) View() tea.View {
 	return view
 }
 
-// air is an empty line under the head when there is room.
-func (s *Screen) air() int { return lo.Ternary(s.height >= airHeight, 1, 0) }
-
-func (s *Screen) bodyHeight() int { return max(1, s.height-headLines-s.air()-2) } // the head of the table and the last line
-
 func (s *Screen) text() string {
 	if s.width <= 0 || s.height <= 0 {
 		return ""
 	}
-	lines := []string{s.titleLine(), s.countLine()}
-	if s.air() > 0 {
-		lines = append(lines, "")
+	size := s.layout()
+	lines := s.shortHead()
+	if size.tall {
+		lines = s.head()
+		if s.prompt.Focused() {
+			s.prompt.SetWidth(size.width - 2)
+			lines = append(lines, framed("", []string{s.prompt.View()}, s.width, 1)...)
+		}
 	}
-	body := s.body()
-	lines = append(lines, bold.Render(ansi.Truncate(body.head, s.width, ellipsis)))
-	shown := s.window(body)
-	if len(body.lines) == 0 {
-		shown = strings.Split(ansi.Wrap(body.empty, max(1, s.width-1), ""), "\n")
+	title, body := s.body(size)
+	if size.framed {
+		lines = append(lines, framed(title, body, s.width, size.height)...)
+	} else {
+		lines = append(lines, body...)
 	}
-	shown = shown[:min(len(shown), s.bodyHeight())]
-	lines = append(lines, shown...)
-	for len(lines) < s.height-1 {
-		lines = append(lines, "")
+	room := max(0, s.height-size.foot)
+	lines = append(lines[:min(len(lines), room)], make([]string, max(0, room-len(lines)))...)
+	if size.tall {
+		lines = append(lines, s.crumbs())
 	}
-	lines = append(lines[:min(len(lines), s.height-1)], s.lastLine())
+	lines = append(lines, s.lastLine(size))
 	return strings.Join(lo.Map(lines, func(line string, _ int) string { return ansi.Truncate(line, s.width, ellipsis) }), "\n")
 }
 
-// window returns the lines that fit, with the selected one marked.
-func (s *Screen) window(body body) []string {
-	height := s.bodyHeight()
-	if s.page == pageOutput {
-		top := s.output.start(height)
-		return body.lines[top:min(len(body.lines), top+height)]
+// body returns the lines inside of the frame, and its title.
+func (s *Screen) body(size layout) (title string, lines []string) {
+	var empty string
+	switch s.page {
+	case pageHelp:
+		s.showHelp(size)
+		return "Help", strings.Split(s.manual.View(), "\n")
+	case pageOutput:
+		if title, empty = s.showOutput(size); empty == "" {
+			return title, strings.Split(s.output.text.View(), "\n")
+		}
+	default:
+		rows := s.rows()
+		if title, empty = rows.title, rows.empty; len(rows.keys) > 0 {
+			list := s.lists[s.page]
+			list.show(rows, size.width, size.height)
+			return title, strings.Split(list.table.View(), "\n")
+		}
 	}
-	if s.page == pageHelp {
-		top := max(0, min(s.helpTop, len(body.lines)-height)) // the terminal can be higher now
-		return body.lines[top:]
-	}
-	list, isList := s.lists[s.page]
-	if !isList {
-		return body.lines
-	}
-	list.update(body.keys, height)
-	shown := slices.Clone(body.lines[list.top:min(len(body.lines), list.top+height)])
-	if marked := list.index - list.top; marked < len(shown) {
-		shown[marked] = selected.Render(fit(ansi.Strip(shown[marked]), s.width))
-	}
-	return shown
+	return title, strings.Split(ansi.Wrap(empty, size.width, ""), "\n")
 }
 
-func (s *Screen) titleLine() string {
-	state := soon.Render("not running, s starts it")
+// framed draws a box with a title in its upper line.
+func framed(title string, lines []string, width, height int) []string {
+	inner := max(0, width-4)
+	if title != "" {
+		title = " " + ansi.Truncate(title, max(0, inner-4), ellipsis) + " "
+	}
+	free := max(0, width-2-lipgloss.Width(title))
+	result := []string{accent.Render("┌"+strings.Repeat("─", free/2)) + accent.Bold(true).Render(title) + accent.Render(strings.Repeat("─", free-free/2)+"┐")}
+	side := accent.Render("│")
+	for index := range height {
+		line := ""
+		if index < len(lines) {
+			line = lines[index]
+		}
+		result = append(result, side+" "+fit(line, inner)+" "+side)
+	}
+	return append(result, accent.Render("└"+strings.Repeat("─", max(0, width-2))+"┘"))
+}
+
+// head has what k9s has: facts on the left, keys, projects, and the name when there is room.
+func (s *Screen) head() []string {
+	fact := func(name, value string) string { return soon.Render(fit(name+":", 10)) + value }
+	facts := []string{
+		fact("Service", s.serviceText()), fact("Project", lo.CoalesceOrEmpty(s.projectName(), "all")), fact("Identity", lo.CoalesceOrEmpty(s.filter.Identity, "all")),
+		fact("Items", s.countText()), fact("Problems", s.problemText()),
+	}
+	blocks := []string{strings.Join(lo.Map(facts, func(line string, _ int) string { return ansi.Truncate(line, infoWidth, ellipsis) }), "\n")}
+	free := s.width - lipgloss.Width(blocks[0])
+	add := func(block string, right bool) {
+		width := lipgloss.Width(block)
+		if width == 0 || free < width+blockGap {
+			return
+		}
+		gap := lo.Ternary(right, free-width, blockGap)
+		blocks = append(blocks, strings.Repeat(" ", gap), block)
+		free -= gap + width
+	}
+	menu := lo.Map(s.menu(), func(binding key.Binding, _ int) [2]string {
+		return [2]string{hintKey.Render(binding.Help().Key), faint.Render(binding.Help().Desc)}
+	})
+	for _, part := range lo.Chunk(menu, headLines) {
+		add(hintBlock(part), false)
+	}
+	if s.page == pageItems || s.page == pageEvents {
+		projects := [][2]string{{number.Render("<0>"), faint.Render("all")}}
+		for index, project := range s.view.Projects[:min(9, len(s.view.Projects))] {
+			projects = append(projects, [2]string{number.Render(fmt.Sprintf("<%d>", index+1)), faint.Render(project.Name)})
+		}
+		for _, part := range lo.Chunk(projects, headLines) {
+			add(hintBlock(part), false)
+		}
+	}
+	add(soon.Render(strings.TrimPrefix(logo, "\n")), true)
+	return strings.Split(lipgloss.JoinHorizontal(lipgloss.Top, blocks...), "\n")[:headLines]
+}
+
+func hintBlock(hints [][2]string) string {
+	widest := lo.Max(lo.Map(hints, func(hint [2]string, _ int) int { return lipgloss.Width(hint[0]) }))
+	return strings.Join(lo.Map(hints, func(hint [2]string, _ int) string { return fit(hint[0], widest) + " " + hint[1] }), "\n")
+}
+
+func (s *Screen) shortHead() []string {
+	return []string{bold.Render("fabrk") + "  " + s.serviceText() + "   " + s.countText(), s.problemText()}
+}
+
+func (s *Screen) serviceText() string {
 	switch {
 	case s.at.IsZero():
-		state = "reading…"
+		return "reading…"
 	case s.view.Running:
-		state = good.Render("running" + s.since())
+		return good.Render("running" + s.since())
+	default:
+		return soon.Render("not running, s starts it")
 	}
-	name := func(value, all string) string { return lo.Ternary(value == "", all, value) }
-	project := ""
-	if s.filter.Project != "" {
-		project = s.project(s.filter.Project).Name
+}
+
+func (s *Screen) projectName() string {
+	if s.filter.Project == "" {
+		return ""
 	}
-	line := bold.Render("fabrk") + "  " + state + "   project: " + name(project, "all") + "   identity: " + name(s.filter.Identity, "all")
-	if s.filter.Text != "" {
-		line += "   text: " + s.filter.Text
-	}
-	return line
+	return s.project(s.filter.Project).Name
+}
+
+// crumbs is the way to this page.
+func (s *Screen) crumbs() string {
+	names := map[page]string{pageItems: "items", pageDirs: "dirs", pageEvents: "events", pageItem: s.itemName(s.project(s.item.dir)), pageOutput: "output", pageHelp: "help"}
+	way := append(slices.Clone(s.previous), s.page)
+	return strings.Join(lo.Map(way, func(page page, index int) string {
+		return lo.Ternary(index == len(way)-1, header, accent).Render("<" + names[page] + ">")
+	}), " ")
 }
 
 func (s *Screen) since() string {
@@ -145,22 +222,28 @@ func (s *Screen) since() string {
 	return " since " + clock(slices.MinFunc(started, time.Time.Compare), s.at)
 }
 
-func (s *Screen) countLine() string {
-	if s.view.Err != nil {
-		return alarm.Render(app.Clean(s.view.Err.Error()))
-	}
-	_, counts := s.rows()
+func (s *Screen) countText() string {
+	_, counts := pick(s.all, s.filter)
 	parts := []string{
 		good.Render(fmt.Sprintf("%d running", counts[Running])), soon.Render(fmt.Sprintf("%d queued", counts[Queued])),
 		paint(alarm, counts[Stuck], "stuck"), faint.Render(fmt.Sprintf("%d waiting", counts[Waiting])),
 	}
-	if counts[Mistake] > 0 {
-		parts = append(parts, paint(alarm, counts[Mistake], "with a mistake"))
+	return strings.Join(parts, "  ")
+}
+
+func (s *Screen) problemText() string {
+	if s.view.Err != nil {
+		return alarm.Render(app.Clean(s.view.Err.Error()))
 	}
+	_, counts := pick(s.all, s.filter)
+	var parts []string
 	if broken := lo.CountBy(s.dirs, func(row ProjectRow) bool { return row.Problem }); broken > 0 {
 		parts = append(parts, paint(alarm, broken, "with a problem, see :dirs"))
 	}
-	return strings.Join(parts, "   ")
+	if counts[Mistake] > 0 {
+		parts = append(parts, paint(alarm, counts[Mistake], "with a mistake"))
+	}
+	return lo.CoalesceOrEmpty(strings.Join(parts, "  "), faint.Render("no problems"))
 }
 
 func paint(style lipgloss.Style, count int, text string) string {
@@ -171,69 +254,77 @@ func paint(style lipgloss.Style, count int, text string) string {
 	return style.Render(text)
 }
 
-func (s *Screen) lastLine() string {
+func (s *Screen) lastLine(size layout) string {
 	switch {
-	case s.input != nil:
-		// The end of a long text stays visible, because that is where the cursor is.
-		text := s.input.prefix + s.input.text
-		return ansi.TruncateLeft(text, max(0, lipgloss.Width(text)-s.width+1), "") + "█"
+	case s.prompt.Focused() && !size.tall:
+		s.prompt.SetWidth(max(1, s.width-2))
+		return s.prompt.View()
 	case s.question:
 		return soon.Render("Stop the service? Running commands go on. y/n")
 	case s.notice != "" && s.problem:
 		return alarm.Render(s.notice)
-	case s.notice != "":
+	case s.notice != "" || size.tall:
 		return s.notice
 	}
-	hints := map[page]string{
-		pageItems:  "enter open  w waiting  p project  i identity  / filter  : lists  r retry  s service  ? help  q quit",
-		pageDirs:   "enter items  : lists  s service  ? help  q quit",
-		pageEvents: "enter item  w reasons  p project  i identity  / filter  : lists  ? help  q quit",
-		pageItem:   "enter output of a run  r retry  esc back  ? help  q quit",
-		pageOutput: "↑ ↓ scroll  G follow  esc back  q quit",
-		pageHelp:   "↑ ↓ scroll  esc back  q quit",
-	}
-	return faint.Render(hintsFor(hints[s.page], s.width))
+	hints := help.New()
+	hints.Styles.ShortKey, hints.Styles.ShortDesc, hints.ShortSeparator = hintKey, faint, "  "
+	hints.SetWidth(s.width)
+	return hints.ShortHelpView(s.menu())
 }
 
-// hintsFor leaves out what does not fit, but never the last two: they lead to all others and out.
-func hintsFor(text string, width int) string {
-	hints := strings.Split(text, "  ")
-	for len(hints) > 2 && lipgloss.Width(strings.Join(hints, "  ")) > width {
-		hints = slices.Delete(hints, len(hints)-3, len(hints)-2)
+// showHelp writes all keys, next to each other when there is room.
+func (s *Screen) showHelp(size layout) {
+	section := func(name string, hints [][2]string) string { return bold.Render(name) + "\n" + hintBlock(hints) + "\n" }
+	line := func(binding key.Binding, about string) [2]string {
+		return [2]string{"  " + hintKey.Render(binding.Help().Key), lo.CoalesceOrEmpty(about, binding.Help().Desc)}
 	}
-	return strings.Join(hints, "  ")
+	general := section("KEYS", lo.FilterMap(s.actions, func(action action, _ int) ([2]string, bool) {
+		return line(action.Binding, action.about), !slices.Equal(action.pages, []page{pageHelp})
+	}))
+	navigation := section("NAVIGATION", lo.Map([]key.Binding{keyUp, keyDown, keyPgUp, keyPgDown, keyTop, keyBottom, keyQuit}, func(binding key.Binding, _ int) [2]string { return line(binding, "") }))
+	text := lipgloss.JoinHorizontal(lipgloss.Top, general, strings.Repeat(" ", blockGap), navigation+"\n"+statesText)
+	if lipgloss.Width(text) > size.width {
+		text = strings.Join([]string{general, navigation, statesText}, "\n")
+	}
+	s.manual.SetWidth(size.width)
+	s.manual.SetHeight(size.height)
+	s.manual.SetContent(text)
 }
 
-func (s *Screen) body() body {
+// rows is what the list on this page shows.
+func (s *Screen) rows() *rows {
 	switch {
-	case s.page == pageHelp:
-		return body{head: "Help", lines: strings.Split(strings.Trim(helpText, "\n"), "\n")}
 	case s.at.IsZero():
-		return body{empty: "reading the added directories…"}
-	case len(s.view.Projects) == 0 && s.view.Err == nil:
-		return body{empty: "no directories added yet, add one with: fabrk add <dir>"}
+		return &rows{title: "Items", empty: "reading the added directories…"}
+	case s.view.Err != nil:
+		return &rows{title: "Items", empty: app.Clean(s.view.Err.Error())}
+	case len(s.view.Projects) == 0:
+		return &rows{title: "Items", empty: "no directories added yet, add one with: fabrk add <dir>"}
 	}
 	switch s.page {
 	case pageDirs:
-		return s.dirsBody()
+		return s.dirRows()
 	case pageEvents:
-		return s.eventsBody()
+		return s.eventRows()
 	case pageItem:
-		return s.itemBody()
-	case pageOutput:
-		return s.outputBody()
+		return s.itemRows()
 	default:
-		return s.itemsBody()
+		return s.itemsRows()
 	}
 }
 
-func (s *Screen) itemsBody() body {
-	rows, counts := s.rows()
-	cells := lo.Map(rows, func(row Row, _ int) []string {
-		return []string{row.Name, row.Title, row.Stage, row.StateText(), row.Why}
-	})
-	columns := []column{{"ITEM", 10, 32, 0}, {"TITLE", 8, 50, 2}, {"STAGE", 10, 44, 3}, {"STATE", 7, 14, 0}, {"WHY", 24, 200, 1}}
-	sizes := widths(columns, cells, s.width)
+// listTitle is like in k9s: what, which of them, how many, and the filter.
+func (s *Screen) listTitle(name string, count int) string {
+	which := lo.CoalesceOrEmpty(strings.Join(lo.Compact([]string{s.projectName(), s.filter.Identity}), ", "), "all")
+	title := fmt.Sprintf("%s(%s)[%d]", name, which, count)
+	if s.filter.Text != "" {
+		title += " </" + s.filter.Text + ">"
+	}
+	return title
+}
+
+func (s *Screen) itemsRows() *rows {
+	items, counts := pick(s.all, s.filter)
 	empty := "no items"
 	if !s.view.Running && lo.EveryBy(s.view.Projects, func(project app.ProjectView) bool { return project.Report.Time.IsZero() }) {
 		empty = "fabrk did not work here yet, s starts it"
@@ -244,76 +335,65 @@ func (s *Screen) itemsBody() body {
 	if hidden := counts[Waiting] + counts[Done]; hidden > 0 {
 		empty = fmt.Sprintf("nothing runs or is queued; w shows %d waiting or done", hidden)
 	}
-	return body{
-		head: headOf(columns, sizes),
-		lines: lo.Map(rows, func(row Row, index int) string {
-			colored := slices.Clone(cells[index])
-			colored[3] = colorOf(row.State).Render(row.StateText())
-			return tableLine(colored, sizes)
+	return &rows{
+		title:   s.listTitle("Items", len(items)),
+		columns: []column{{"ITEM", 10, 32, 0}, {"TITLE", 8, 50, 2}, {"STAGE", 10, 44, 3}, {"STATE", 7, 14, 0}, {"WHY", 24, 200, 1}},
+		cells: lo.Map(items, func(row Row, _ int) []string {
+			return []string{row.Name, row.Title, row.Stage, row.StateText(), row.Why}
 		}),
-		keys: lo.Map(rows, func(row Row, _ int) string { return row.key() }),
+		keys:  lo.Map(items, func(row Row, _ int) string { return row.key() }),
+		color: func(index int) lipgloss.Style { return colorOf(items[index].State) },
 		enter: func(index int) tea.Cmd {
-			s.openItem(rows[index].Dir, rows[index].ItemID)
+			s.openItem(items[index].Dir, items[index].ItemID)
 			return nil
 		},
 		empty: empty,
 	}
 }
 
-func headOf(columns []column, sizes []int) string {
-	return tableLine(lo.Map(columns, func(column column, _ int) string { return column.title }), sizes)
-}
-
 func colorOf(state State) lipgloss.Style {
 	return [...]lipgloss.Style{good, alarm, alarm, soon, faint, faint}[state]
 }
 
-func (s *Screen) dirsBody() body {
-	rows := s.dirs
-	number := func(count int) string { return lo.Ternary(count == 0, "-", strconv.Itoa(count)) }
-	cells := lo.Map(rows, func(row ProjectRow, _ int) []string {
-		return []string{row.Name, row.State, row.Runs, number(row.Items), number(row.Queued), number(row.Stuck), row.NextPoll, row.LastEvent}
-	})
-	columns := []column{{"DIRECTORY", 10, 30, 0}, {"STATE", 12, 80, 0}, {"RUNS", 4, 8, 4}, {"ITEMS", 5, 6, 3}, {"QUEUED", 6, 6, 5}, {"STUCK", 5, 5, 6}, {"NEXT POLL", 9, 9, 2}, {"LAST EVENT", 10, 50, 1}}
-	sizes := widths(columns, cells, s.width)
-	return body{
-		head: headOf(columns, sizes),
-		lines: lo.Map(rows, func(row ProjectRow, index int) string {
-			if row.Problem {
-				cells[index][1] = alarm.Render(row.State)
-			}
-			return tableLine(cells[index], sizes)
+func (s *Screen) dirRows() *rows {
+	count := func(count int) string { return lo.Ternary(count == 0, "-", strconv.Itoa(count)) }
+	return &rows{
+		title:   fmt.Sprintf("Dirs(all)[%d]", len(s.dirs)),
+		columns: []column{{"DIRECTORY", 10, 30, 0}, {"STATE", 12, 80, 0}, {"RUNS", 4, 8, 4}, {"ITEMS", 5, 6, 3}, {"QUEUED", 6, 6, 5}, {"STUCK", 5, 5, 6}, {"NEXT POLL", 9, 9, 2}, {"LAST EVENT", 10, 50, 1}},
+		cells: lo.Map(s.dirs, func(row ProjectRow, _ int) []string {
+			return []string{row.Name, row.State, row.Runs, count(row.Items), count(row.Queued), count(row.Stuck), row.NextPoll, row.LastEvent}
 		}),
-		keys: lo.Map(rows, func(row ProjectRow, _ int) string { return row.Dir }),
+		keys:  lo.Map(s.dirs, func(row ProjectRow, _ int) string { return row.Dir }),
+		color: func(index int) lipgloss.Style { return lo.Ternary(s.dirs[index].Problem, alarm, lipgloss.NewStyle()) },
 		enter: func(index int) tea.Cmd {
-			s.filter.Project = rows[index].Dir
+			s.filter.Project = s.dirs[index].Dir
 			s.goTo(pageItems)
 			return nil
 		},
-		empty: "no directories",
 	}
 }
 
-func (s *Screen) eventsBody() body {
-	if s.changes == nil || s.changes.filter != s.filter || s.changes.width != s.width {
-		s.changes = &eventsPage{filter: s.filter, width: s.width, body: s.newEventsBody()}
+func (s *Screen) eventRows() *rows {
+	if s.changes == nil || s.changes.filter != s.filter {
+		s.changes = &eventsPage{filter: s.filter, rows: s.newEventRows()}
 	}
-	return s.changes.body
+	return s.changes.rows
 }
 
-func (s *Screen) newEventsBody() body {
+func (s *Screen) newEventRows() *rows {
 	events := s.events()
-	cells := lo.Map(events, func(event projectEvent, _ int) []string {
-		return []string{event.Time.Local().Format("2 Jan 15:04:05"), event.project, string(event.Type), event.Label(), event.Rule, event.Reason}
-	})
-	columns := []column{{"TIME", 8, 15, 3}, {"PROJECT", 6, 20, 2}, {"EVENT", 6, 6, 0}, {"ITEM", 10, 32, 0}, {"RULE", 6, 24, 4}, {"REASON", 24, 200, 1}}
-	sizes := widths(columns, cells, s.width)
-	return body{
-		head:  headOf(columns, sizes),
-		lines: lo.Map(cells, func(row []string, _ int) string { return tableLine(row, sizes) }),
+	return &rows{
+		title:   s.listTitle("Events", len(events)),
+		columns: []column{{"TIME", 8, 15, 3}, {"PROJECT", 6, 20, 2}, {"EVENT", 6, 6, 0}, {"ITEM", 10, 32, 0}, {"RULE", 6, 24, 4}, {"REASON", 24, 200, 1}},
+		cells: lo.Map(events, func(event projectEvent, _ int) []string {
+			return []string{event.Time.Local().Format("2 Jan 15:04:05"), event.project, string(event.Type), event.Label(), event.Rule, event.Reason}
+		}),
 		keys: lo.Map(events, func(event projectEvent, _ int) string {
 			return strings.Join([]string{event.dir, event.Time.Format(time.RFC3339Nano), string(event.Type), event.Rule, event.Item}, "\x00")
 		}),
+		color: func(index int) lipgloss.Style {
+			return map[model.EventType]lipgloss.Style{model.EventStart: good, model.EventStuck: alarm, model.EventReason: faint}[events[index].Type]
+		},
 		enter: func(index int) tea.Cmd {
 			if event := events[index]; event.Item != "" && event.Type != model.EventReload {
 				s.openItem(event.dir, event.Item)

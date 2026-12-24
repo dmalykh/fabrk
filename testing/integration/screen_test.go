@@ -99,6 +99,8 @@ func TestScreenInTerminal(t *testing.T) {
 	s.press("\r")
 	s.waitFor("hello-from-work")
 	s.press("q")
+	s.waitFor("HISTORY")
+	s.press(":q\r")
 	s.leavesTheTerminalClean()
 
 	assert.Empty(t, w.log("end"))

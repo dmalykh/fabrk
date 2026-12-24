@@ -22,6 +22,10 @@ var (
 	good     = lipgloss.NewStyle().Foreground(lipgloss.Green)
 	alarm    = lipgloss.NewStyle().Foreground(lipgloss.Red)
 	soon     = lipgloss.NewStyle().Foreground(lipgloss.Yellow)
+	accent   = lipgloss.NewStyle().Foreground(lipgloss.Cyan)
+	hintKey  = lipgloss.NewStyle().Foreground(lipgloss.Blue).Bold(true)
+	number   = lipgloss.NewStyle().Foreground(lipgloss.Magenta).Bold(true)
+	header   = lipgloss.NewStyle().Foreground(lipgloss.Black).Background(lipgloss.Cyan).Bold(true)
 )
 
 // column of a table. It is as wide as its widest cell, between least and most.
@@ -46,8 +50,8 @@ func widths(columns []column, rows [][]string, width int) []int {
 		return lo.Sum(sizes) + columnGap*max(0, shown-1) - width
 	}
 	order := lo.Range(len(columns))
-	last := len(columns) + 1
-	rank := func(index int) int { return lo.Ternary(columns[index].order == 0, last, columns[index].order) }
+	never := len(columns) + 1
+	rank := func(index int) int { return lo.Ternary(columns[index].order == 0, never, columns[index].order) }
 	slices.SortStableFunc(order, func(a, b int) int { return rank(a) - rank(b) })
 	for _, index := range order {
 		if over := tooWide(); over > 0 {
@@ -59,49 +63,15 @@ func widths(columns []column, rows [][]string, width int) []int {
 			sizes[index] = 0
 		}
 	}
-	return sizes
-}
-
-func tableLine(cells []string, sizes []int) string {
-	var parts []string
-	for index, cell := range cells {
-		if sizes[index] > 0 {
-			parts = append(parts, fit(cell, sizes[index]))
-		}
+	// The last one takes what is left, so the mark of a row goes from side to side.
+	if _, last, found := lo.FindLastIndexOf(sizes, func(size int) bool { return size > 0 }); found {
+		sizes[last] = max(1, sizes[last]-tooWide())
 	}
-	return strings.TrimRight(strings.Join(parts, strings.Repeat(" ", columnGap)), " ")
+	return sizes
 }
 
 // fit makes a text exactly as wide as asked. Wide characters count as two.
 func fit(text string, width int) string {
 	text = ansi.Truncate(text, width, ellipsis)
 	return text + strings.Repeat(" ", max(0, width-lipgloss.Width(text)))
-}
-
-// list remembers what is selected while the rows change under it.
-type list struct {
-	key   string // of the selected row
-	index int
-	top   int // the first row on the screen
-}
-
-// update finds the selected row again. When it left, the row at its place is selected.
-func (l *list) update(keys []string, height int) {
-	if found := slices.Index(keys, l.key); found >= 0 {
-		l.index = found
-	}
-	l.index = max(0, min(l.index, len(keys)-1))
-	l.key = ""
-	if len(keys) > 0 {
-		l.key = keys[l.index]
-	}
-	l.top = max(l.index-height+1, min(l.top, l.index))
-	l.top = max(0, min(l.top, len(keys)-height))
-}
-
-func (l *list) move(keys []string, to int) {
-	if len(keys) > 0 {
-		l.index = max(0, min(to, len(keys)-1))
-		l.key = keys[l.index]
-	}
 }

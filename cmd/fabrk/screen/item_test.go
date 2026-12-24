@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 
 	"github.com/dmalykh/fabrk/internal/app"
@@ -37,9 +39,11 @@ func busyItem(interactive bool) app.Overview {
 func TestItemView(t *testing.T) {
 	p := open(t, busyItem(false))
 	assert.Contains(t, p.marked(), "b#7")
+	p.send(tea.WindowSizeMsg{Width: 120, Height: 40})
 	p.press("down", "up", "enter")
-	text := p.sees()
-	assert.Contains(t, text, "b#7  Fix it")
+	text := strings.Join(lo.Map(p.lines(), func(line string, _ int) string { return strings.TrimRight(strings.TrimPrefix(line, "│ "), "│ ") }), "\n")
+	assert.Contains(t, text, "Item(b#7)")
+	assert.Contains(t, text, "Fix it")
 	assert.Regexp(t, `(?s)review +as reviewer +waiting\n +x is false\n +y is false\n +fix +as writer +running`, text)
 	assert.Regexp(t, `work +as writer +waiting\n +fix is running`, text)
 	assert.Regexp(t, `(?s)17:58 +fix +as writer +running 2m +run3.*17:00 +fix +as me +exit 1 after 30m +run2.*16:40 +review +as me +exit 0 after 10m +run1`, text)
@@ -72,14 +76,14 @@ func TestLiveOutput(t *testing.T) {
 	p.press("up", "up")
 	p.source.text = numbered(105)
 	p.look()
-	assert.NotContains(t, p.sees(), "line-100\n", "it stays where the person reads")
+	assert.NotContains(t, p.sees(), "line-100 ", "it stays where the person reads")
 	assert.Contains(t, p.sees(), "line-99")
 	p.press("G")
 	p.source.text = numbered(110)
 	p.look()
 	assert.Contains(t, p.sees(), "line-110")
 	p.press("g")
-	assert.Contains(t, p.sees(), "line-1\n")
+	assert.Contains(t, p.sees(), "line-1 ")
 
 	p.press("esc")
 	assert.Contains(t, p.sees(), "HISTORY")
@@ -167,4 +171,26 @@ func TestHeadOfAnItemWithoutHistory(t *testing.T) {
 	p := open(t, overview(project("p", report)))
 	p.press("enter")
 	assert.NotContains(t, p.sees(), "s3cret")
+}
+
+func TestOutputKeyOpensTheNewestRun(t *testing.T) {
+	p := open(t, busyItem(false))
+	p.source.text = numbered(100)
+	p.press("l")
+	assert.Equal(t, []string{"tail /p run3"}, p.source.calls)
+	p.press("s")
+	p.source.text = numbered(200)
+	p.look()
+	assert.Contains(t, p.sees(), "autoscroll off")
+	assert.NotContains(t, p.sees(), "line-200")
+	assert.NotContains(t, p.sees(), "y/n", "s is about scrolling here, as in the logs of k9s")
+	p.press("s")
+	assert.Contains(t, p.sees(), "line-200")
+	p.press("q")
+	assert.Contains(t, p.sees(), "Items(", "back to where it was opened")
+
+	p.press("down", "l")
+	assert.Contains(t, p.sees(), "no command ran for a#1 yet")
+	p.press("d")
+	assert.Contains(t, p.sees(), "Item(a#1)")
 }
