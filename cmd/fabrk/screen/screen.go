@@ -146,6 +146,8 @@ func (s *Screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if s.prompt.Focused() {
 			s.write(tea.PasteMsg{Content: app.Clean(msg.Content)})
 		}
+	case tea.MouseWheelMsg:
+		s.wheel(msg.Button)
 	case tea.KeyPressMsg:
 		return s, s.press(msg)
 	}
@@ -219,6 +221,19 @@ func (s *Screen) move(pressed tea.KeyPressMsg) {
 			s.lists[s.page].show(rows, size.width, size.height) // the rows can be newer than the last picture
 			s.lists[s.page].press(rows, pressed)
 		}
+	}
+}
+
+// wheel is the same as the arrow keys. It never answers a question.
+func (s *Screen) wheel(button tea.MouseButton) {
+	if s.question || s.prompt.Focused() {
+		return
+	}
+	switch button {
+	case tea.MouseWheelUp:
+		s.move(tea.KeyPressMsg{Code: tea.KeyUp})
+	case tea.MouseWheelDown:
+		s.move(tea.KeyPressMsg{Code: tea.KeyDown})
 	}
 }
 

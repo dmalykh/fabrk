@@ -67,6 +67,7 @@ func (s *Screen) layout() layout {
 func (s *Screen) View() tea.View {
 	view := tea.NewView(s.text())
 	view.AltScreen = true
+	view.MouseMode = tea.MouseModeCellMotion // for the wheel; terminals still select text with shift or option
 	return view
 }
 

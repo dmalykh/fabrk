@@ -406,6 +406,33 @@ func TestPrompt(t *testing.T) {
 	assert.Contains(t, p.sees(), "Items(", "backspace leaves an empty prompt")
 }
 
+func TestMouseWheel(t *testing.T) {
+	p := open(t, many(100))
+	assert.Equal(t, tea.MouseModeCellMotion, p.screen.View().MouseMode)
+	wheel := func(button tea.MouseButton) { p.send(tea.MouseWheelMsg{Button: button}) }
+	wheel(tea.MouseWheelDown)
+	wheel(tea.MouseWheelDown)
+	assert.Contains(t, p.marked(), "repo#2")
+	wheel(tea.MouseWheelUp)
+	assert.Contains(t, p.marked(), "repo#1")
+	wheel(tea.MouseWheelLeft)
+	assert.Contains(t, p.marked(), "repo#1")
+
+	p.press("s")
+	wheel(tea.MouseWheelDown)
+	assert.True(t, p.screen.question, "only a key answers a question")
+	p.press("n", "/")
+	wheel(tea.MouseWheelDown)
+	p.write("repo#7").press("enter")
+	assert.Contains(t, p.sees(), "</repo#7>")
+
+	p.press("?")
+	p.send(tea.WindowSizeMsg{Width: 60, Height: 12})
+	before := p.sees()
+	wheel(tea.MouseWheelDown)
+	assert.NotEqual(t, before, p.sees(), "the help scrolls too")
+}
+
 func TestPages(t *testing.T) {
 	p := open(t, many(100))
 	p.press("ctrl+f")
