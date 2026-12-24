@@ -113,3 +113,33 @@ func TestReport(t *testing.T) {
 	}
 	group.Wait()
 }
+
+func TestRequests(t *testing.T) {
+	store := newStore(t)
+	none, err := store.TakeRequests(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, none)
+
+	want := []model.Request{{Rule: "review", ItemID: "a"}, {Rule: "fix", ItemID: "b"}}
+	for _, request := range want {
+		require.NoError(t, store.AddRequest(t.Context(), request))
+	}
+	dir := filepath.Join(store.cfg.Dir, "requests")
+	files, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	require.Len(t, files, 2)
+	info, err := files[0].Info()
+	require.NoError(t, err)
+	assert.Equal(t, fs.FileMode(0o600), info.Mode().Perm())
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "0.json"), []byte("{"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".half.json.1"), []byte("{"), 0o600))
+
+	got, err := store.TakeRequests(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, want, got, "a damaged file does not hold up the others")
+	got, err = store.TakeRequests(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, got)
+	assert.NoFileExists(t, filepath.Join(dir, "0.json"))
+	assert.FileExists(t, filepath.Join(dir, ".half.json.1"), "it is still being written")
+}

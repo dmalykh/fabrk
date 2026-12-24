@@ -626,3 +626,22 @@ func TestReportHasTitlesAndRules(t *testing.T) {
 	f.answers.set(nil, item("b", "key", "k1", "title", "Later"))
 	eventually(t, func() bool { return f.report(t).Titles["b"] == "Later" && f.report(t).Titles["a"] == "" })
 }
+
+func TestRetryStartsStuckItem(t *testing.T) {
+	log := &lines{}
+	f := newFixture(t, item("a", "key", "k1"))
+	f.log = log
+	f.cfg.Rules[0].Retries = 0
+	f.cfg.Sources[0].Every = time.Hour // the retry itself asks for a new poll
+	f.run(t)
+	f.runner.End(f.waitRuns(t, 1)[0].ID, 1)
+	eventually(t, func() bool { return len(f.events(model.EventStuck)) == 1 })
+	time.Sleep(quiet)
+	require.Len(t, f.runner.Runs(), 1)
+
+	require.NoError(t, f.store.AddRequest(t.Context(), model.Request{Rule: "review", ItemID: "a"}))
+	require.NoError(t, f.store.AddRequest(t.Context(), model.Request{Rule: "review", ItemID: "nope"}))
+	f.waitRuns(t, 2)
+	assert.Equal(t, []string{"retry a "}, f.events(model.EventRetry))
+	assert.Contains(t, log.all(), "retry | a | review")
+}

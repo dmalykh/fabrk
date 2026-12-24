@@ -13,6 +13,7 @@ const (
 	EventEnd    EventType = "end"
 	EventStuck  EventType = "stuck"
 	EventReload EventType = "reload"
+	EventRetry  EventType = "retry" // a person asked for it
 )
 
 // Event is one line of the history.

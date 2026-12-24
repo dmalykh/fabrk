@@ -9,4 +9,6 @@ type Engine interface {
 	Finish(in model.Snapshot, run model.Run, status model.RunStatus) model.Decision
 	// StartFailed counts a run that could not start. With final it is not tried again.
 	StartFailed(in model.Snapshot, start model.Action, reason string, final bool) model.Decision
+	// Retry frees a stuck item. Another item, or an unknown rule, changes nothing.
+	Retry(in model.Snapshot, request model.Request) model.Decision
 }

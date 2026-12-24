@@ -51,6 +51,22 @@ func (e *Engine) StartFailed(in model.Snapshot, start model.Action, reason strin
 	return d.result()
 }
 
+// Retry frees a stuck item. What is done stays done.
+func (e *Engine) Retry(in model.Snapshot, request model.Request) model.Decision {
+	d := newDecision(in)
+	entry := d.entry(request.Rule, request.ItemID)
+	if _, known := d.rule(request.Rule); !known || entry.Stuck == "" {
+		return d.result()
+	}
+	if entry.StuckOnMax {
+		entry.Finished = 0
+	}
+	entry.Stuck, entry.StuckOnMax = "", false
+	entry.Failures, entry.LastFailure, entry.RetryAt = 0, "", time.Time{}
+	d.setEntry(request.Rule, request.ItemID, entry)
+	return d.result()
+}
+
 // resolveUnclear looks at done_when for a command that ended before done_when was seen.
 // It comes before when, because finished work often makes when false too.
 func (d *decision) resolveUnclear(rule model.Rule, item model.Item) error {

@@ -266,3 +266,24 @@ func TestGoneSessionDoesNotBlockTheRule(t *testing.T) {
 	assert.Len(t, starts(decision), 1, "a was closed on the web, its session stays open")
 	assert.Empty(t, stops(decision), "a person may still use it")
 }
+
+func TestRetry(t *testing.T) {
+	entries := func() map[string]map[string]model.Entry {
+		return map[string]map[string]model.Entry{"first": {
+			"failed": {Done: []string{"k0"}, Key: "k1", Failures: 4, LastFailure: "exit 1", RetryAt: t0, Finished: 2, Stuck: "failed 4 times"},
+			"max":    {Done: []string{"k0"}, Key: "k1", Finished: 2, Stuck: "max_runs reached", StuckOnMax: true},
+			"fine":   {Key: "k1", Failures: 1, LastFailure: "exit 1", RetryAt: t0, Finished: 1},
+		}}
+	}
+	w := newWorld(rule("first"))
+	w.State = model.State{Entries: entries()}
+	retry := func(rule, item string) model.State {
+		return w.engine.Retry(w.Snapshot, model.Request{Rule: rule, ItemID: item}).State
+	}
+	assert.Equal(t, model.Entry{Done: []string{"k0"}, Key: "k1", Finished: 2}, retry("first", "failed").Entries["first"]["failed"])
+	assert.Equal(t, model.Entry{Done: []string{"k0"}, Key: "k1"}, retry("first", "max").Entries["first"]["max"])
+	for _, request := range [][2]string{{"first", "fine"}, {"first", "gone"}, {"nope", "failed"}} {
+		assert.Equal(t, entries(), retry(request[0], request[1]).Entries, request)
+	}
+	assert.Equal(t, entries(), w.State.Entries, "the input is not changed")
+}

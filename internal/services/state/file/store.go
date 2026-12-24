@@ -3,6 +3,7 @@ package file
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,8 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
+	"time"
 
 	"github.com/dmalykh/fabrk/internal/core"
 	"github.com/dmalykh/fabrk/internal/core/model"
@@ -20,6 +23,8 @@ const (
 	stateFile  = "state.json"
 	eventsFile = "events.jsonl"
 	reportFile = "report.json"
+
+	requestsDir = "requests"
 )
 
 var _ core.StateStore = (*Store)(nil)
@@ -82,6 +87,44 @@ func (s *Store) Append(_ context.Context, event model.Event) error {
 		return fmt.Errorf("add to the history: %w", err)
 	}
 	return nil
+}
+
+// AddRequest writes one file per request, so the loop and the screen never write the same file.
+func (s *Store) AddRequest(_ context.Context, request model.Request) error {
+	dir := filepath.Join(s.cfg.Dir, requestsDir)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("add a request: %w", err)
+	}
+	// The time comes first, because the names are read in their order.
+	return jsonfile.Write(filepath.Join(dir, fmt.Sprintf("%020d-%s.json", time.Now().UnixNano(), rand.Text())), request)
+}
+
+func (s *Store) TakeRequests(ctx context.Context) ([]model.Request, error) {
+	dir := filepath.Join(s.cfg.Dir, requestsDir)
+	files, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("take the requests: %w", err)
+	}
+	var requests []model.Request
+	for _, file := range files {
+		if strings.HasPrefix(file.Name(), ".") {
+			continue // still being written
+		}
+		var request model.Request
+		_, readErr := s.read(filepath.Join(requestsDir, file.Name()), &request)
+		if err := os.Remove(filepath.Join(dir, file.Name())); err != nil {
+			return requests, fmt.Errorf("take the requests: %w", err) // it would be taken again and again
+		}
+		if readErr != nil {
+			s.logger.WarnContext(ctx, "a request cannot be read, it is ignored", "error", readErr)
+			continue
+		}
+		requests = append(requests, request)
+	}
+	return requests, nil
 }
 
 func (s *Store) write(name string, value any) error {

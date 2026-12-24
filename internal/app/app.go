@@ -215,6 +215,11 @@ func (a *App) Output(ctx context.Context, runID string) ([]byte, error) {
 	return a.runner.Output(ctx, runID)
 }
 
+// Retry asks the loop to try a stuck item again. Without a running loop it counts at the next start.
+func (a *App) Retry(ctx context.Context, rule, itemID string) error {
+	return a.state.AddRequest(ctx, model.Request{Rule: rule, ItemID: itemID})
+}
+
 // Warnings are things that are allowed but probably wrong.
 func (a *App) Warnings(ctx context.Context) []string {
 	var warnings []string

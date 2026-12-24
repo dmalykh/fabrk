@@ -15,4 +15,8 @@ type StateStore interface {
 	SaveReport(ctx context.Context, report model.Report) error
 	// LoadReport returns an empty report when there is none.
 	LoadReport(ctx context.Context) (model.Report, error)
+	// AddRequest leaves a wish for the loop, also while it does not run.
+	AddRequest(ctx context.Context, request model.Request) error
+	// TakeRequests returns the wishes in the order they were added, and forgets them.
+	TakeRequests(ctx context.Context) ([]model.Request, error)
 }

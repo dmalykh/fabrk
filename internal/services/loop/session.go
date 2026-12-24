@@ -1,6 +1,7 @@
 package loop
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -28,6 +29,7 @@ type session struct {
 	locks      map[string]string         // item id, who has it in another configuration
 	history    *history
 	pruned     time.Time
+	requests   []model.Request // taken, but not in the saved state yet
 
 	sources     map[string]*sourceState
 	generation  int
@@ -128,6 +130,8 @@ func (s *session) tick(ctx context.Context) {
 		actions = append(actions, decision.Actions...)
 		s.pollSoon(end.run.Rule)
 	}
+	in, retries := s.takeRequests(ctx, in)
+	events = append(events, retries...)
 	decision := s.engine.Decide(in)
 	in.State = decision.State
 	actions = append(actions, decision.Actions...)
@@ -137,10 +141,14 @@ func (s *session) tick(ctx context.Context) {
 		s.logger.ErrorContext(ctx, "the state cannot be saved, nothing is started", "error", err)
 		return
 	}
-	s.active = in.Active
+	s.active, s.requests = in.Active, nil
 	for index, event := range events {
 		s.history.add(ctx, event)
-		s.history.tellEnd(ctx, event, ended[index])
+		if index < len(ended) {
+			s.history.tellEnd(ctx, event, ended[index])
+			continue
+		}
+		s.history.tell(ctx, "retry", cmp.Or(event.Name, event.Item), event.Rule, "")
 	}
 	s.history.tellFirst(ctx, s.cfg, s.sources, decision.Verdicts)
 	for _, end := range ended {
@@ -153,6 +161,29 @@ func (s *session) tick(ctx context.Context) {
 	}
 	s.prune(ctx)
 	s.history.report(ctx, s.cfg, s.sources, s.active, s.explainLocks(decision.Verdicts))
+}
+
+// takeRequests frees the stuck items that a person wants to try again.
+func (s *session) takeRequests(ctx context.Context, in model.Snapshot) (model.Snapshot, []model.Event) {
+	requests, err := s.Loop.state.TakeRequests(ctx)
+	if err != nil {
+		s.logger.ErrorContext(ctx, "the requests cannot be read", "error", err)
+	}
+	s.requests = append(s.requests, requests...)
+	var events []model.Event
+	for _, request := range s.requests {
+		before := in.State.Entries[request.Rule][request.ItemID]
+		in.State = s.engine.Retry(in, request).State
+		if before.Stuck == "" || in.State.Entries[request.Rule][request.ItemID].Stuck != "" {
+			continue
+		}
+		events = append(events, model.Event{
+			Type: model.EventRetry, Rule: request.Rule, Identity: s.identities[request.Rule].Name,
+			Item: request.ItemID, Name: s.history.names[request.ItemID], Key: before.Key,
+		})
+		s.pollSoon(request.Rule)
+	}
+	return in, events
 }
 
 func (s *session) snapshot() model.Snapshot {

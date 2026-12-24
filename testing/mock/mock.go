@@ -181,6 +181,7 @@ type StateStore struct {
 	state  model.State
 	events []model.Event
 	report model.Report
+	wishes []model.Request
 }
 
 func (s *StateStore) Load(context.Context) (model.State, error) { return s.State(), nil }
@@ -211,6 +212,21 @@ func (s *StateStore) LoadReport(context.Context) (model.Report, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.report, nil
+}
+
+func (s *StateStore) AddRequest(_ context.Context, request model.Request) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.wishes = append(s.wishes, request)
+	return nil
+}
+
+func (s *StateStore) TakeRequests(context.Context) ([]model.Request, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	taken := s.wishes
+	s.wishes = nil
+	return taken, nil
 }
 
 // State returns a copy of the saved state.
