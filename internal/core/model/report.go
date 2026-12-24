@@ -76,4 +76,9 @@ type SourceReport struct {
 	Next    time.Time
 	ItemIDs []string
 	Rules   []string
+
+	Driver   string        `json:",omitempty"` // empty with a command
+	Identity string        `json:",omitempty"`
+	Every    time.Duration // 0 in a report of an older version
+	Text     []Setting     `json:",omitempty"`
 }

@@ -155,6 +155,7 @@ func (h *history) report(ctx context.Context, cfg model.Config, sources map[stri
 		status := sources[source.Name]
 		current.Sources = append(current.Sources, model.SourceReport{
 			Name: source.Name, Error: status.err, Polled: status.poll.Started, Next: status.next, ItemIDs: h.known[source.Name],
+			Driver: source.Driver, Identity: source.Identity.Name, Every: source.Every, Text: source.Text,
 			Rules: lo.FilterMap(cfg.Rules, func(rule model.Rule, _ int) (string, bool) { return rule.Name, rule.Source == source.Name }),
 		})
 	}

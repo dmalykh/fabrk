@@ -336,6 +336,17 @@ func TestRuleText(t *testing.T) {
 	assert.Empty(t, text.DoneWhen)
 }
 
+func TestSourceText(t *testing.T) {
+	cfg, err := load(t, writeProject(t, change(t, `command  = "cat items.json"`, "driver = \"shop\"\nquery = \"a ${1 + 1}\"")))
+	require.NoError(t, err)
+	text := lo.SliceToMap(cfg.Sources[0].Text, func(setting model.Setting) (string, string) { return setting.Name, setting.Text })
+	assert.Equal(t, `"a ${1 + 1}"`, text["query"], "as written")
+	assert.Equal(t, `"shop"`, text["driver"])
+	assert.Equal(t, "identity.writer", text["identity"])
+	names := lo.Map(cfg.Sources[0].Text, func(setting model.Setting, _ int) string { return setting.Name })
+	assert.Less(t, lo.IndexOf(names, "driver"), lo.IndexOf(names, "query"), "in the order of the file")
+}
+
 func TestFilesAreReadInNameOrder(t *testing.T) {
 	files := maps.Clone(minimal)
 	rule := func(name string) string {

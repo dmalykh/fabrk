@@ -45,6 +45,7 @@ type Row struct {
 	Title    string
 	Finished string // the rules that did their work
 	Rule     string
+	Source   string // of the rule
 	Identity string
 	RunID    string
 	Why      string
@@ -68,6 +69,7 @@ type Filter struct {
 	Project  string // its directory
 	Identity string
 	Rule     string // then an item is shown as this rule sees it
+	Source   string
 	Type     string
 	Text     string
 	Waiting  bool // also items that wait or are done
@@ -76,7 +78,7 @@ type Filter struct {
 func (f Filter) fits(row Row) bool {
 	text := strings.ToLower(strings.Join([]string{row.Name, row.Type, row.Title, row.Rule, row.Identity, row.Why}, "\n"))
 	fits := func(wanted, value string) bool { return wanted == "" || wanted == value }
-	return fits(f.Project, row.Dir) && fits(f.Identity, row.Identity) && fits(f.Rule, row.Rule) && fits(f.Type, row.Type) && strings.Contains(text, strings.ToLower(f.Text))
+	return fits(f.Project, row.Dir) && fits(f.Identity, row.Identity) && fits(f.Rule, row.Rule) && fits(f.Source, row.Source) && fits(f.Type, row.Type) && strings.Contains(text, strings.ToLower(f.Text))
 }
 
 // Rows returns the items that fit, and counts all of them, also the hidden ones that wait.
@@ -119,6 +121,7 @@ func projectRows(project app.ProjectView, only string, now time.Time) []Row {
 	var rows []Row
 	add := func(row Row) {
 		row.Dir, row.Project, row.Title, row.Type = project.Dir, project.Name, report.Titles[row.ItemID], report.Types[row.ItemID]
+		row.Source = rules[row.Rule].Source
 		row.Finished = finished(events[row.ItemID], rules[row.Rule], row)
 		rows = append(rows, row)
 	}

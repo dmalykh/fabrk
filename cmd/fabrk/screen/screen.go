@@ -35,10 +35,12 @@ type page int
 const (
 	pageItems page = iota
 	pageRules
+	pageSources
 	pageDirs
 	pageEvents
 	pageItem
 	pageRule
+	pageSource
 	pageOutput
 	pageHelp
 )
@@ -54,6 +56,7 @@ type Screen struct {
 	seen   []Row     // by the rule of the filter, or all
 	seenBy string    // this rule
 	rules  []RuleRow
+	feeds  []SourceRow
 	dirs   []ProjectRow
 	width  int
 	height int
@@ -69,7 +72,8 @@ type Screen struct {
 	item     itemRef
 	output   output
 	manual   viewport.Model
-	rule     RuleRow // on its page
+	rule     RuleRow   // on its page
+	feed     SourceRow // on its page
 	about    viewport.Model
 	changes  *eventsPage // nil when it has to be made again
 
@@ -85,7 +89,7 @@ type itemRef struct{ dir, id string }
 func New(ctx context.Context, source Source) *Screen {
 	return &Screen{
 		ctx: ctx, source: source, actions: newActions(), visited: []page{pageItems},
-		lists:  map[page]*list{pageItems: newList(), pageRules: newList(), pageDirs: newList(), pageEvents: newList(), pageItem: newList()},
+		lists:  map[page]*list{pageItems: newList(), pageRules: newList(), pageSources: newList(), pageDirs: newList(), pageEvents: newList(), pageItem: newList()},
 		manual: newText(), about: newText(), prompt: newPrompt(),
 	}
 }
@@ -130,7 +134,7 @@ func (s *Screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		s.view, s.at = msg.view, msg.at
 		s.changes = nil
 		s.all, s.dirs, s.rules = allRows(s.view, "", s.at), Projects(s.view, s.at), Rules(s.view, s.at)
-		s.seen, s.seenBy = s.all, ""
+		s.seen, s.seenBy, s.feeds = s.all, "", Sources(s.view, s.at)
 		// The next look waits for the end of this one, so a slow disk never piles them up.
 		return s, tea.Batch(tea.Tick(lookPause, func(time.Time) tea.Msg { return tickMsg{} }), s.readOutput())
 	case tickMsg:
@@ -218,8 +222,8 @@ func (s *Screen) move(pressed tea.KeyPressMsg) {
 	case pageHelp:
 		s.showHelp(size)
 		scroll(&s.manual, pressed)
-	case pageRule:
-		s.showRule(size)
+	case pageRule, pageSource:
+		s.showAbout(size)
 		scroll(&s.about, pressed)
 	default:
 		if rows := s.rows(); len(rows.keys) > 0 {
@@ -260,7 +264,9 @@ func newText() viewport.Model {
 }
 
 // commandNames are the commands after a colon. Some have more names, as in k9s.
-func commandNames() []string { return []string{"items", "rules", "dirs", "events", "help", "quit"} }
+func commandNames() []string {
+	return []string{"items", "rules", "sources", "dirs", "events", "help", "quit"}
+}
 
 func newPrompt() textinput.Model {
 	prompt := textinput.New()
@@ -318,6 +324,8 @@ func (s *Screen) command(text string) tea.Cmd {
 		s.goTo(pageItems)
 	case "rules":
 		s.goTo(pageRules)
+	case "sources":
+		s.goTo(pageSources)
 	case "dirs":
 		s.goTo(pageDirs)
 	case "events":
@@ -463,10 +471,10 @@ func (s *Screen) project(dir string) app.ProjectView {
 func (s *Screen) events() []projectEvent {
 	var events []projectEvent
 	for _, project := range s.view.Projects {
-		identities := lo.SliceToMap(project.Report.Rules, func(rule model.RuleReport) (string, string) { return rule.Name, rule.Identity })
+		rules := lo.KeyBy(project.Report.Rules, func(rule model.RuleReport) string { return rule.Name })
 		for _, event := range project.Events {
 			fits := s.filter.fits(Row{
-				Dir: project.Dir, Name: event.Label(), Rule: event.Rule, Identity: lo.CoalesceOrEmpty(event.Identity, identities[event.Rule]),
+				Dir: project.Dir, Name: event.Label(), Rule: event.Rule, Identity: lo.CoalesceOrEmpty(event.Identity, rules[event.Rule].Identity), Source: rules[event.Rule].Source,
 				Title: string(event.Type), Why: event.Reason, Type: project.Report.Types[event.Item],
 			})
 			if fits && (s.filter.Waiting || event.Type != model.EventReason) {

@@ -673,3 +673,15 @@ func TestRetryStartsStuckItem(t *testing.T) {
 	assert.Equal(t, []string{"retry a "}, f.events(model.EventRetry))
 	assert.Contains(t, log.all(), "retry | a | review")
 }
+
+func TestReportHasTheSettingsOfASource(t *testing.T) {
+	f := newFixture(t, item("a", "key", "k1"))
+	source := &f.cfg.Sources[0]
+	source.Driver, source.Identity.Name, source.Text = "shop", "me", []model.Setting{{Name: "query", Text: "q"}}
+	f.run(t)
+	eventually(t, func() bool { return len(f.report(t).Sources) == 1 })
+	got := f.report(t).Sources[0]
+	assert.Equal(t, "shop me", got.Driver+" "+got.Identity)
+	assert.Equal(t, 10*time.Millisecond, got.Every)
+	assert.Equal(t, []model.Setting{{Name: "query", Text: "q"}}, got.Text)
+}

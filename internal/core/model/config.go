@@ -73,7 +73,11 @@ type Source struct {
 	ItemType  Template  // nil when not set: the driver knows it, or items have no type
 	Attention Condition // nil when not set: fabrk does not know which items wait for a person
 	Every     time.Duration
+	Text      []Setting // as written in the HCL, for people
 }
+
+// Setting is one attribute as written in the HCL. Its text can have many lines.
+type Setting struct{ Name, Text string }
 
 // Rule says which command runs for which items.
 type Rule struct {

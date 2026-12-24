@@ -404,15 +404,15 @@ func TestViewHistory(t *testing.T) {
 
 func TestPromptShowsTheCommands(t *testing.T) {
 	p := open(t, sample())
-	const everything = "items  rules  dirs  events  help  quit"
+	const everything = "items  rules  sources  dirs  events  help  quit"
 	p.press(":")
-	assert.Regexp(t, `│ : +`+everything+` │`, p.sees())
+	assert.Regexp(t, `│ : {20,24}`+everything+` +│`, p.sees())
 	p.write("e")
-	assert.Regexp(t, `│ :events +events │`, p.sees(), "only what fits")
+	assert.Regexp(t, `│ :events {14,18}events +│`, p.sees(), "only what fits, next to the cursor")
 	p.press("backspace").write("x")
-	assert.Regexp(t, `│ :x +`+everything+` │`, p.sees(), "nothing fits, so all of them")
+	assert.Regexp(t, `│ :x {19,23}no such command, there is: +`+everything+` +│`, p.sees(), "nothing fits, so all of them")
 	p.press("enter")
-	assert.Contains(t, p.sees(), "unknown: x, there is: items, rules, dirs, events, help, quit")
+	assert.Contains(t, p.sees(), "unknown: x, there is: items, rules, sources, dirs, events, help, quit")
 
 	p.press("/")
 	assert.NotContains(t, p.sees(), everything, "a filter is any text")

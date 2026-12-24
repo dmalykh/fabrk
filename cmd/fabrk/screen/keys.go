@@ -56,23 +56,23 @@ func plain(do func(*Screen)) func(*Screen) tea.Cmd {
 
 // newActions returns all actions in the order of the menu. The first one that is on a page wins.
 func newActions() []action {
-	filtered, narrowed := []page{pageItems, pageEvents}, []page{pageItems, pageEvents, pageRules}
+	filtered, narrowed := []page{pageItems, pageEvents}, []page{pageItems, pageEvents, pageRules, pageSources}
 	return []action{
 		{Binding: bind("?", "Help", "?"), menu: true, do: plain((*Screen).help)},
 		{Binding: bind(":q", "Quit", ":q"), about: "Leave the screen, everything goes on", menu: true}, // written in the prompt
 		{Binding: bind("q", "Back", "q", "esc"), about: "Back, or clear the filters; also esc", menu: true, do: plain((*Screen).back)},
 		{Binding: bind("enter", "Back", "enter"), pages: []page{pageHelp}, do: plain((*Screen).back)},
-		{Binding: bind("enter", "Open", "enter"), about: "Open an item, a run, or the items of a rule", pages: []page{pageItems, pageRules, pageDirs, pageEvents, pageItem}, menu: true, do: (*Screen).enter},
+		{Binding: bind("enter", "Open", "enter"), about: "Open an item, a run, the items of a rule", pages: []page{pageItems, pageRules, pageSources, pageDirs, pageEvents, pageItem}, menu: true, do: (*Screen).enter},
 		{Binding: bind("d", "Describe", "d"), about: "Open an item", pages: filtered, do: (*Screen).enter},
-		{Binding: bind("d", "Describe", "d"), about: "In the rules: all settings of a rule", pages: []page{pageRules}, menu: true, do: (*Screen).describeRule},
+		{Binding: bind("d", "Describe", "d"), about: "All settings of a rule or a source", pages: []page{pageRules, pageSources}, menu: true, do: (*Screen).describe},
 		{Binding: bind("l", "Output", "l"), about: "Output of the newest run", pages: []page{pageItems, pageItem}, menu: true, do: (*Screen).openNewest},
 		{Binding: bind("o", "Browser", "o"), about: "Open the page of an item; a click opens any link", pages: []page{pageItems, pageItem, pageOutput}, menu: true, do: (*Screen).openLink},
 		{Binding: bind("r", "Retry", "r"), about: "Try a stuck item again", pages: []page{pageItems, pageItem, pageOutput}, menu: true, do: (*Screen).pressRetry},
 		{Binding: bind("w", "Waiting", "w"), about: "Also show what waits or is done", pages: filtered, menu: true, do: plain(func(s *Screen) { s.filter.Waiting = !s.filter.Waiting })},
 		{Binding: bind("s", "Autoscroll", "s"), about: "In the output: follow it, or stay", pages: []page{pageOutput}, menu: true, do: plain(func(s *Screen) { s.output.stay = !s.output.stay })},
-		{Binding: bind("s", "Start/stop", "s"), about: "Elsewhere: start or stop the service", pages: []page{pageItems, pageRules, pageDirs, pageEvents, pageItem}, menu: true, do: (*Screen).pressService},
+		{Binding: bind("s", "Start/stop", "s"), about: "Elsewhere: start or stop the service", pages: []page{pageItems, pageRules, pageSources, pageDirs, pageEvents, pageItem}, menu: true, do: (*Screen).pressService},
 		{Binding: bind("/", "Filter", "/"), about: "Filter by text", pages: narrowed, menu: true, do: plain(func(s *Screen) { s.ask("/", s.filter.Text) })},
-		{Binding: bind(":", "Command", ":"), about: "Command: items, rules, dirs, events, help, q", menu: true, do: plain(func(s *Screen) { s.ask(":", "") })},
+		{Binding: bind(":", "Command", ":"), about: "Command, for example :sources", menu: true, do: plain(func(s *Screen) { s.ask(":", "") })},
 		{Binding: bind("i", "Identity", "i"), about: "Next identity", pages: narrowed, menu: true, do: plain(func(s *Screen) { s.filter.Identity = next(s.identities(), s.filter.Identity) })},
 		{Binding: bind("t", "Type", "t"), about: "Next type: pr, issue, …", pages: filtered, menu: true, do: plain(func(s *Screen) { s.filter.Type = next(s.types(), s.filter.Type) })},
 		{Binding: bind("R", "Rule", "R"), about: "Next rule", pages: filtered, menu: true, do: plain(func(s *Screen) { s.filter.Rule = next(s.ruleNames(), s.filter.Rule) })},

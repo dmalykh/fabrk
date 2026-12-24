@@ -233,7 +233,11 @@ func (w *watched) cleanReport(report *model.Report) {
 		}
 	}
 	for index := range report.Sources {
-		report.Sources[index].Error = w.line(report.Sources[index].Error)
+		source := &report.Sources[index]
+		source.Error = w.line(source.Error)
+		for setting := range source.Text {
+			source.Text[setting].Text = w.lines(source.Text[setting].Text)
+		}
 	}
 	report.ConfigError = w.line(report.ConfigError)
 }

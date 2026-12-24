@@ -8,7 +8,6 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
-	"github.com/charmbracelet/x/ansi"
 	"github.com/samber/lo"
 )
 
@@ -17,7 +16,7 @@ func (s *Screen) ruleRows() *rows {
 	filter := s.filter
 	filter.Rule, filter.Type = "", "" // they are about items
 	rules := lo.Filter(s.rules, func(rule RuleRow, _ int) bool {
-		return filter.fits(Row{Dir: rule.Dir, Name: rule.Name, Title: rule.Source, Identity: rule.Identity, Why: whenOf(rule)})
+		return filter.fits(Row{Dir: rule.Dir, Name: rule.Name, Title: rule.Source, Source: rule.Source, Identity: rule.Identity, Why: whenOf(rule)})
 	})
 	return &rows{
 		title: s.listTitle("Rules", len(rules)),
@@ -61,67 +60,35 @@ func whenOf(rule RuleRow) string {
 	return lo.CoalesceOrEmpty(strings.Join(rule.Text.When, " && "), "always")
 }
 
-// describeRule opens the page of the marked rule.
-func (s *Screen) describeRule() tea.Cmd {
-	shown, size, list := s.rows(), s.layout(), s.lists[pageRules]
-	if len(shown.keys) == 0 {
-		return nil
-	}
-	list.show(shown, size.width, size.height)
-	s.rule, _ = lo.Find(s.rules, func(rule RuleRow) bool { return rule.key() == list.key })
-	s.about.GotoTop()
-	s.open(pageRule)
-	return nil
-}
-
 // showRule writes all settings of a rule.
-func (s *Screen) showRule(size layout) (title string) {
+func (s *Screen) showRule(text *sheet) (title string) {
 	if fresh, ok := lo.Find(s.rules, func(rule RuleRow) bool { return rule.key() == s.rule.key() }); ok {
 		s.rule = fresh
 	}
 	rule := s.rule
 	title = fmt.Sprintf("Rule(%s/%s)", rule.Project, rule.Name)
-	var lines []string
-	add := func(indent int, text string) {
-		for _, line := range strings.Split(ansi.Wrap(text, max(1, size.width-indent), ""), "\n") {
-			lines = append(lines, strings.Repeat(" ", indent)+line)
-		}
-	}
-	fact := func(name, value string) { add(0, soon.Render(fit(name, 14))+value) }
-	section := func(name string, texts ...string) {
-		if texts = lo.Compact(texts); len(texts) > 0 {
-			lines = append(lines, "", bold.Render(name))
-			for _, text := range texts {
-				add(2, text)
-			}
-		}
-	}
-
 	counts := lo.FilterMap([]State{Running, Stuck, Mistake, NeedsYou, Queued, Waiting, Done}, func(state State, _ int) (string, bool) {
 		return fmt.Sprintf("%d %s", rule.Counts[state], state), rule.Counts[state] > 0
 	})
-	fact("Items", lo.CoalesceOrEmpty(strings.Join(counts, "  "), "none"))
-	fact("Source", rule.Source)
-	fact("Identity", rule.Identity)
+	text.fact("Items", lo.CoalesceOrEmpty(strings.Join(counts, "  "), "none"))
+	text.fact("Source", rule.Source)
+	text.fact("Identity", rule.Identity)
 	if rule.MaxParallel == 0 {
-		section("The service is older than this screen", "Restart it to see the settings: fabrk stop, then fabrk start")
+		text.section("The service is older than this screen", "Restart it to see the settings: fabrk stop, then fabrk start")
 	} else {
-		fact("Workdir", rule.Text.Workdir)
-		fact("Key", lo.CoalesceOrEmpty(rule.Text.Key, "none, an item is handled once"))
-		fact("Settle", lo.Ternary(rule.Settle == 0, "-", long(rule.Settle)))
-		fact("Timeout", lo.Ternary(rule.Timeout == 0, "none", long(rule.Timeout)))
-		fact("Retries", strconv.Itoa(rule.Retries))
-		fact("Max runs", lo.Ternary(rule.MaxRuns == 0, "no limit", strconv.Itoa(rule.MaxRuns)))
-		fact("Max parallel", strconv.Itoa(rule.MaxParallel))
-		fact("Interactive", lo.Ternary(rule.Interactive, "yes", "no"))
-		section("WHEN, all of", rule.whenLines()...)
-		section("DONE WHEN, all of", rule.Text.DoneWhen...)
-		section("RUN", rule.Text.Run)
-		section("STOP", rule.Text.Stop)
+		text.fact("Workdir", rule.Text.Workdir)
+		text.fact("Key", lo.CoalesceOrEmpty(rule.Text.Key, "none, an item is handled once"))
+		text.fact("Settle", lo.Ternary(rule.Settle == 0, "-", long(rule.Settle)))
+		text.fact("Timeout", lo.Ternary(rule.Timeout == 0, "none", long(rule.Timeout)))
+		text.fact("Retries", strconv.Itoa(rule.Retries))
+		text.fact("Max runs", lo.Ternary(rule.MaxRuns == 0, "no limit", strconv.Itoa(rule.MaxRuns)))
+		text.fact("Max parallel", strconv.Itoa(rule.MaxParallel))
+		text.fact("Interactive", lo.Ternary(rule.Interactive, "yes", "no"))
+		text.section("WHEN, all of", rule.whenLines()...)
+		text.section("DONE WHEN, all of", rule.Text.DoneWhen...)
+		text.section("RUN", rule.Text.Run)
+		text.section("STOP", rule.Text.Stop)
 	}
-	s.about.SetWidth(size.width)
-	s.about.SetHeight(size.height)
-	s.about.SetContentLines(lines)
 	return title
 }
 

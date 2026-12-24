@@ -89,7 +89,7 @@ func TestRunningRow(t *testing.T) {
 	}
 	row := one(t, overview(project("p", report)))
 	assert.Equal(t, Row{
-		Dir: "/p", Project: "p", ItemID: "a", Name: "a", Rule: "fix", Identity: "writer", RunID: "r1", Why: "as writer", State: Running, Since: 4 * time.Minute,
+		Dir: "/p", Project: "p", ItemID: "a", Name: "a", Rule: "fix", Source: "prs", Identity: "writer", RunID: "r1", Why: "as writer", State: Running, Since: 4 * time.Minute,
 	}, row)
 	assert.Equal(t, "running 4m", row.StateText())
 

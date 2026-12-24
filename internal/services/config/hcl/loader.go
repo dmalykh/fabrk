@@ -246,6 +246,7 @@ func (p *project) decodeSource(block *hcl.Block) model.Source {
 		ItemType:  p.template(attrs["type"], usage{item: true}),
 		Attention: p.condition(attrs["attention"]),
 		Every:     p.duration(attrs["every"], 0, time.Nanosecond),
+		Text:      p.settings(attrs, others),
 	}
 	if attrs["driver"] != nil {
 		p.decodeDriver(block, &source, attrs, others)
@@ -481,6 +482,15 @@ func (p *project) partTexts(attr *hcl.Attribute) []string {
 	}
 	return lo.Map(splitAnd(attr.Expr), func(expr hcl.Expression, _ int) string {
 		return oneLine(expr.Range(), p.sources[expr.Range().Filename])
+	})
+}
+
+// settings are all attributes of a block in the order of the file.
+func (p *project) settings(known, others hcl.Attributes) []model.Setting {
+	attrs := append(lo.Values(known), lo.Values(others)...)
+	slices.SortFunc(attrs, func(a, b *hcl.Attribute) int { return a.Range.Start.Byte - b.Range.Start.Byte })
+	return lo.Map(attrs, func(attr *hcl.Attribute, _ int) model.Setting {
+		return model.Setting{Name: attr.Name, Text: p.longText(attr)}
 	})
 }
 

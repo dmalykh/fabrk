@@ -110,8 +110,8 @@ func (s *Screen) body(size layout) (title string, lines []string) {
 		if title, empty = s.showOutput(size); empty == "" {
 			return title, strings.Split(s.output.text.View(), "\n")
 		}
-	case pageRule:
-		title = s.showRule(size)
+	case pageRule, pageSource:
+		title = s.showAbout(size)
 		return title, strings.Split(s.about.View(), "\n")
 	default:
 		rows := s.rows()
@@ -167,7 +167,7 @@ func (s *Screen) head() []string {
 	for _, part := range lo.Chunk(menu, headLines) {
 		add(hintBlock(part), false)
 	}
-	if slices.Contains([]page{pageItems, pageEvents, pageRules}, s.page) {
+	if slices.Contains([]page{pageItems, pageEvents, pageRules, pageSources}, s.page) {
 		projects := [][2]string{{number.Render("<0>"), faint.Render("all")}}
 		for index, project := range s.view.Projects[:min(9, len(s.view.Projects))] {
 			projects = append(projects, [2]string{number.Render(fmt.Sprintf("<%d>", index+1)), faint.Render(project.Name)})
@@ -209,7 +209,7 @@ func (s *Screen) projectName() string {
 
 // crumbs is the way to this page.
 func (s *Screen) crumbs() string {
-	names := map[page]string{pageItems: "items", pageRules: "rules", pageRule: s.rule.Name, pageDirs: "dirs", pageEvents: "events", pageItem: s.itemName(s.project(s.item.dir)), pageOutput: "output", pageHelp: "help"}
+	names := map[page]string{pageItems: "items", pageRules: "rules", pageRule: s.rule.Name, pageSources: "sources", pageSource: s.feed.Name, pageDirs: "dirs", pageEvents: "events", pageItem: s.itemName(s.project(s.item.dir)), pageOutput: "output", pageHelp: "help"}
 	way := append(slices.Clone(s.previous), s.page)
 	return strings.Join(lo.Map(way, func(page page, index int) string {
 		return lo.Ternary(index == len(way)-1, header, accent).Render("<" + names[page] + ">")
@@ -267,22 +267,31 @@ func paint(style lipgloss.Style, count int, text string) string {
 	return style.Render(text)
 }
 
-// promptLine is the prompt, with the commands that fit at the right when there is room.
+// promptLine is the prompt, with the commands that fit next to it when there is room.
 func (s *Screen) promptLine(width int) string {
-	const around = 2 // the prefix and the cursor
+	const (
+		around  = 2  // the prefix and the cursor
+		comfort = 20 // from here on the commands move with the text
+		unknown = "no such command, there is:  "
+	)
 	written := s.prompt.Value()
 	names := lo.Filter(commandNames(), func(name string, _ int) bool { return strings.HasPrefix(name, written) })
-	if len(names) == 0 {
+	wrong := len(names) == 0
+	if wrong {
 		names = commandNames()
 	}
-	hint := strings.Join(names, "  ")
-	room := width - around - lipgloss.Width(hint)
-	if s.prompt.Prompt != ":" || room < max(lipgloss.Width(written), lipgloss.Width(names[0]))+blockGap {
+	needed := max(lipgloss.Width(written), lipgloss.Width(names[0])) + blockGap
+	hint := faint.Render(strings.Join(names, "  "))
+	if wrong && width-around-lipgloss.Width(hint)-len(unknown) >= needed {
+		hint = soon.Render(unknown) + hint
+	}
+	room := min(width-around-lipgloss.Width(hint), max(comfort, needed))
+	if s.prompt.Prompt != ":" || room < needed {
 		s.prompt.SetWidth(max(1, width-around))
 		return s.prompt.View()
 	}
 	s.prompt.SetWidth(room)
-	return fit(s.prompt.View(), width-lipgloss.Width(hint)) + faint.Render(hint)
+	return fit(s.prompt.View(), around+room) + hint
 }
 
 func (s *Screen) lastLine(size layout) string {
@@ -334,6 +343,8 @@ func (s *Screen) rows() *rows {
 	switch s.page {
 	case pageRules:
 		return s.ruleRows()
+	case pageSources:
+		return s.sourceRows()
 	case pageDirs:
 		return s.dirRows()
 	case pageEvents:
@@ -347,7 +358,7 @@ func (s *Screen) rows() *rows {
 
 // listTitle is like in k9s: what, which of them, how many, and the filter.
 func (s *Screen) listTitle(name string, count int) string {
-	which := lo.CoalesceOrEmpty(strings.Join(lo.Compact([]string{s.projectName(), s.filter.Rule, s.filter.Identity, s.filter.Type}), ", "), "all")
+	which := lo.CoalesceOrEmpty(strings.Join(lo.Compact([]string{s.projectName(), s.filter.Source, s.filter.Rule, s.filter.Identity, s.filter.Type}), ", "), "all")
 	title := fmt.Sprintf("%s(%s)[%d]", name, which, count)
 	if s.filter.Text != "" {
 		title += " </" + s.filter.Text + ">"
