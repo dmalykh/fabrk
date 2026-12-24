@@ -147,7 +147,8 @@ func TestRunTwiceSameDir(t *testing.T) {
 	stop()
 	first := <-ended
 	assert.Equal(t, 0, first.code, "the link is the same directory")
-	assert.Contains(t, first.stdout, "waits: length(item.blocked_by) == 0")
+	assert.Contains(t, first.stdout, "2 items: 1 ")
+	assert.NotContains(t, first.stdout, "item.blocked_by", "reasons are in ps")
 }
 
 func TestDryTable(t *testing.T) {
@@ -182,7 +183,7 @@ func sampleReport() model.Report {
 		Verdicts: []model.Verdict{
 			verdict("implement", "p#1", model.VerdictRunning, "run k3m9x2p7q4ab, done when: item.pr"),
 			verdict("implement", "p#2", model.VerdictWaits, `length(item.blocked_by) == 0   [item.blocked_by = ["p#1"]]`),
-			verdict("implement", "p#3", model.VerdictNoMatch, "labels"),
+			{Rule: "implement", ItemID: "p#3", Name: "third", State: model.VerdictNoMatch, Why: "labels"},
 			verdict("implement", "p#4\x1b[2J", model.VerdictStuck, "failed 4 times"),
 			verdict("close", "p#1", model.VerdictRunning, "implement is running"),
 			verdict("close", "p#2", model.VerdictNoMatch, "merged"),
@@ -191,7 +192,7 @@ func sampleReport() model.Report {
 		},
 		Active: []model.Run{
 			{ID: "k3m9x2p7q4ab", Rule: "implement", Identity: "writer", ItemID: "p#1", Started: now.Add(-12 * time.Minute)},
-			{ID: "goneitemrun1", Rule: "implement", Identity: "writer", ItemID: "p#9", Started: now.Add(-3 * time.Hour), Interactive: true},
+			{ID: "goneitemrun1", Rule: "implement", Identity: "writer", ItemID: "p#9", ItemName: "ninth", Started: now.Add(-3 * time.Hour), Interactive: true},
 		},
 	}
 }
@@ -207,9 +208,9 @@ func TestPs(t *testing.T) {
 	assert.Regexp(t, `source issues   4 items   polled 1m ago\n`, out, "without the next poll, because fabrk is not running")
 	assert.Regexp(t, `p#1 +implement +running 12m +run k3m9x2p7q4ab as writer, done when: item.pr`, out)
 	assert.Regexp(t, `p#2 +implement +waits +length\(item.blocked_by\) == 0`, out)
-	assert.Regexp(t, `p#3 +- +no rule +implement: labels; close: merged`, out)
+	assert.Regexp(t, `third +- +no rule +implement: labels; close: merged`, out)
 	assert.Regexp(t, `p#4.* +implement +stuck +failed 4 times`, out)
-	assert.Regexp(t, `p#9 +implement +running 3h +run goneitemrun1 as writer`, out)
+	assert.Regexp(t, `ninth +implement +running 3h +run goneitemrun1 as writer`, out)
 	assert.Contains(t, out, "last poll failed: no network")
 	assert.NotContains(t, out, "\x1b")
 }

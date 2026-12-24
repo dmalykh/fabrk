@@ -118,15 +118,19 @@ func itemRow(report model.Report, source model.SourceReport, id string) []string
 	}
 	for _, state := range importance {
 		if verdict, found := lo.Find(verdicts, func(verdict model.Verdict) bool { return verdict.State == state }); found {
-			return []string{app.Clean(id), verdict.Rule, string(state), app.Clean(verdict.Why)}
+			return []string{app.Clean(verdict.Label()), verdict.Rule, string(state), app.Clean(verdict.Why)}
 		}
 	}
 	reasons := lo.Map(verdicts, func(verdict model.Verdict, _ int) string { return verdict.Rule + ": " + app.Clean(verdict.Why) })
-	return []string{app.Clean(id), "-", "no rule", strings.Join(reasons, "; ")}
+	name := id
+	if len(verdicts) > 0 {
+		name = verdicts[0].Label()
+	}
+	return []string{app.Clean(name), "-", "no rule", strings.Join(reasons, "; ")}
 }
 
 func runRow(run model.Run, more string) []string {
-	return []string{app.Clean(run.ItemID), run.Rule, "running " + short(time.Since(run.Started)), "run " + run.ID + " as " + run.Identity + app.Clean(more)}
+	return []string{app.Clean(run.Label()), run.Rule, "running " + short(time.Since(run.Started)), "run " + run.ID + " as " + run.Identity + app.Clean(more)}
 }
 
 func printTable(out io.Writer, rows [][]string) {

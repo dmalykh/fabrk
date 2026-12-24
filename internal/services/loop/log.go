@@ -1,0 +1,133 @@
+package loop
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/dmalykh/fabrk/internal/core/model"
+)
+
+// The log shows only what happens. Why an item waits is in the history and in the report.
+
+func (h *history) tell(ctx context.Context, what, item, rule, reason string) {
+	var attrs []any
+	for _, attr := range [][2]string{{"item", item}, {"rule", rule}, {"reason", reason}} {
+		if attr[1] != "" {
+			attrs = append(attrs, attr[0], attr[1])
+		}
+	}
+	h.logger.InfoContext(ctx, what, attrs...)
+}
+
+func (h *history) tellEnd(ctx context.Context, event model.Event, end ending) {
+	ended := end.status.Ended
+	if ended.IsZero() {
+		ended = now()
+	}
+	took := ended.Sub(end.run.Started).Round(time.Second).String()
+	if event.Reason == reasonDone || end.status.State == model.RunExited && end.status.Code == 0 {
+		h.tell(ctx, "end", end.run.Label(), end.run.Rule, took)
+		return
+	}
+	h.tell(ctx, "failed", end.run.Label(), end.run.Rule, event.Reason+" after "+took+", run "+end.run.ID)
+}
+
+// groups of items in the first line of a source; an item is in the first one that fits one of its rules.
+var groups = []struct {
+	name string
+	fits func(verdict model.Verdict) bool
+}{
+	{"starting", is(model.VerdictStart)},
+	{"running", is(model.VerdictRunning)},
+	{"stuck", is(model.VerdictStuck)},
+	{"with a mistake", is(model.VerdictError)},
+	{"queued", func(verdict model.Verdict) bool { _, queued := verdict.Queued(); return queued }},
+	{"waiting", func(model.Verdict) bool { return true }},
+}
+
+func is(state model.VerdictState) func(model.Verdict) bool {
+	return func(verdict model.Verdict) bool { return verdict.State == state }
+}
+
+// tellFirst counts the items of a source after its first poll, instead of a line for each.
+func (h *history) tellFirst(ctx context.Context, cfg model.Config, sources map[string]*sourceState, verdicts []model.Verdict) {
+	for _, source := range cfg.Sources {
+		if !sources[source.Name].first {
+			continue
+		}
+		best := map[string]int{} // item id, index of its group
+		for _, id := range h.known[source.Name] {
+			best[id] = len(groups) - 1
+		}
+		for _, verdict := range verdicts {
+			if ruleSource(cfg, verdict.Rule) != source.Name {
+				continue
+			}
+			fits := slices.IndexFunc(groups, func(group struct {
+				name string
+				fits func(verdict model.Verdict) bool
+			}) bool {
+				return group.fits(verdict)
+			})
+			best[verdict.ItemID] = min(best[verdict.ItemID], fits)
+		}
+		h.tell(ctx, "source", source.Name, "", summary(best))
+	}
+}
+
+func summary(best map[string]int) string {
+	if len(best) == 0 {
+		return "no items"
+	}
+	counts := make([]int, len(groups))
+	for _, index := range best {
+		counts[index]++
+	}
+	var parts []string
+	for index, count := range counts {
+		if count > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", count, groups[index].name))
+		}
+	}
+	items := "items"
+	if len(best) == 1 {
+		items = "item"
+	}
+	return fmt.Sprintf("%d %s: %s", len(best), items, strings.Join(parts, ", "))
+}
+
+func ruleSource(cfg model.Config, name string) string {
+	index := slices.IndexFunc(cfg.Rules, func(rule model.Rule) bool { return rule.Name == name })
+	if index < 0 {
+		return ""
+	}
+	return cfg.Rules[index].Source
+}
+
+// tellQueued says once that an item will start by itself, and once that a rule has a mistake.
+func (h *history) tellQueued(ctx context.Context, cfg model.Config, sources map[string]*sourceState, verdicts []model.Verdict) {
+	for _, verdict := range verdicts {
+		key := pair{verdict.Rule, verdict.ItemID}
+		reason, queued := verdict.Queued()
+		version := string(verdict.State) + " " + verdict.Key
+		switch {
+		case queued && h.queued[key] != version:
+			h.queued[key] = version
+			if !sources[ruleSource(cfg, verdict.Rule)].first { // the first ones are only counted
+				h.tell(ctx, "queued", verdict.Label(), verdict.Rule, reason)
+			}
+		case !queued && verdict.State != model.VerdictPoll:
+			delete(h.queued, key)
+		}
+		if mistake := verdict.Rule + ": " + verdict.Why; verdict.State == model.VerdictError && !h.mistakes[mistake] {
+			h.mistakes[mistake] = true
+			h.tell(ctx, "error", verdict.Label(), verdict.Rule, verdict.Why)
+		}
+	}
+	for _, source := range sources {
+		source.first = false
+	}
+}

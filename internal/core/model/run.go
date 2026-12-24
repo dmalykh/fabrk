@@ -1,6 +1,7 @@
 package model
 
 import (
+	"cmp"
 	"crypto/rand"
 	"encoding/json"
 	"strings"
@@ -15,6 +16,7 @@ type Run struct {
 	Rule        string
 	Identity    string // name
 	ItemID      string
+	ItemName    string `json:",omitempty"` // for people
 	Key         string
 	Command     string
 	Stop        string
@@ -24,6 +26,9 @@ type Run struct {
 	Started     time.Time
 	Item        json.RawMessage
 }
+
+// Label is the item as people see it.
+func (r Run) Label() string { return cmp.Or(r.ItemName, r.ItemID) }
 
 // NewRunID returns 12 lowercase letters and digits, so it fits in terminal names.
 func NewRunID() string {

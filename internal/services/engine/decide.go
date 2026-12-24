@@ -102,7 +102,7 @@ func (d *decision) checkActive(run model.Run) {
 // decideItem decides about one item in one rule.
 func (d *decision) decideItem(rule model.Rule, poll model.Poll, item model.Item, busy *load) model.Verdict {
 	verdict := func(state model.VerdictState, format string, args ...any) model.Verdict {
-		return model.Verdict{Rule: rule.Name, ItemID: item.ID, Key: d.entry(rule.Name, item.ID).Key, State: state, Why: fmt.Sprintf(format, args...)}
+		return model.Verdict{Rule: rule.Name, ItemID: item.ID, Name: item.Name, Key: d.entry(rule.Name, item.ID).Key, State: state, Why: fmt.Sprintf(format, args...)}
 	}
 
 	if owner, ok := busy.owners[item.ID]; ok {

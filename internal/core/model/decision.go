@@ -1,6 +1,9 @@
 package model
 
-import "time"
+import (
+	"cmp"
+	"time"
+)
 
 // Snapshot is everything the engine decides from.
 type Snapshot struct {
@@ -51,9 +54,27 @@ const (
 type Verdict struct {
 	Rule   string
 	ItemID string
+	Name   string `json:",omitempty"` // of the item, for people
 	Key    string
 	State  VerdictState
 	Why    string
+}
+
+// Label is the item as people see it.
+func (v Verdict) Label() string { return cmp.Or(v.Name, v.ItemID) }
+
+// Queued says what an item waits for that will start by itself. Its conditions are true.
+func (v Verdict) Queued() (reason string, queued bool) {
+	switch v.State {
+	case VerdictSettling:
+		return "settles " + v.Why, true
+	case VerdictRetry:
+		return "retries " + v.Why, true
+	case VerdictLimit:
+		return "no free slot, " + v.Why, true
+	default:
+		return "", false
+	}
 }
 
 // Decision is the answer of the engine.

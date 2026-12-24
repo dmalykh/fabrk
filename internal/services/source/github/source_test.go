@@ -368,3 +368,12 @@ func TestCheck(t *testing.T) {
 		assert.ErrorContains(t, src.Check([]byte(settings)), want, settings)
 	}
 }
+
+func TestItemsHaveShortNames(t *testing.T) {
+	src, _, _ := serve(t, http.StatusOK, page("", aPR(nil)))
+	items, err := src.Poll(t.Context(), source(prSettings))
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+	assert.Equal(t, "https://github.com/o/r/pull/1", items[0].ID)
+	assert.Equal(t, "r#1", items[0].Name)
+}

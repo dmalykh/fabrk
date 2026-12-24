@@ -63,7 +63,7 @@ func New(cfg Config) (*App, error) {
 		return nil, fmt.Errorf("%s is not an absolute path", cfg.Dir)
 	}
 	out := mask.NewWriter(cfg.Out)
-	logger := slog.New(newLineHandler(out)).With("project", filepath.Base(cfg.Dir))
+	logger := slog.New(newLineHandler(out)).With("project", nameOf(cfg.Dir))
 	runner := process.New(logger, process.Config{
 		RunsDir:  filepath.Join(cfg.Dir, dataDir, "runs"),
 		LocksDir: filepath.Join(cfg.Home, dataDir, "locks"),
@@ -97,7 +97,15 @@ func Wrap(runDir string) int { return process.Wrap(runDir) }
 func (a *App) Dir() string { return a.cfg.Dir }
 
 // Name is the name of the project for people.
-func (a *App) Name() string { return filepath.Base(a.cfg.Dir) }
+func (a *App) Name() string { return nameOf(a.cfg.Dir) }
+
+// nameOf uses the parent of a folder called .fabrk, or all such projects would have the same name.
+func nameOf(dir string) string {
+	if parent := filepath.Dir(dir); filepath.Base(dir) == dataDir && parent != filepath.Dir(parent) {
+		return filepath.Base(parent)
+	}
+	return filepath.Base(dir)
+}
 
 // Project returns the loaded configuration.
 func (a *App) Project() model.Config { return a.project }

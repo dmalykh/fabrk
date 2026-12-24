@@ -69,6 +69,7 @@ type Source struct {
 	Dir      string
 	Identity Identity
 	ID       Template // nil when not set: the driver knows it
+	ItemName Template // nil when not set: the driver knows it, or items have no name
 	Every    time.Duration
 }
 

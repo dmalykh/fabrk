@@ -40,6 +40,7 @@ type session struct {
 type sourceState struct {
 	poll    model.Poll // the last good items, OK says if the last poll worked
 	polled  bool
+	first   bool // its first items are not in the log yet
 	polling bool
 	next    time.Time
 	err     string
@@ -95,6 +96,7 @@ func (s *session) use(ctx context.Context, cfg model.Config) {
 		s.identities[rule.Name] = rule.Identity
 	}
 	s.history.configLoaded = now()
+	s.history.mistakes = map[string]bool{}
 }
 
 func (s *session) reload(ctx context.Context, reload model.Reload) {
@@ -106,6 +108,7 @@ func (s *session) reload(ctx context.Context, reload model.Reload) {
 	s.history.configError = ""
 	s.use(ctx, reload.Config)
 	s.history.add(ctx, model.Event{Type: model.EventReload})
+	s.logger.InfoContext(ctx, "reload", "reason", "the changed configuration is in use")
 }
 
 // tick looks at everything once.
@@ -135,9 +138,11 @@ func (s *session) tick(ctx context.Context) {
 		return
 	}
 	s.active = in.Active
-	for _, event := range events {
+	for index, event := range events {
 		s.history.add(ctx, event)
+		s.history.tellEnd(ctx, event, ended[index])
 	}
+	s.history.tellFirst(ctx, s.cfg, s.sources, decision.Verdicts)
 	for _, end := range ended {
 		if end.status.State == model.RunLost && end.run.Stop != "" {
 			s.stopRun(ctx, end.run) // its session may still be open
@@ -219,9 +224,10 @@ func (s *session) takeResult(ctx context.Context, result pollResult) {
 		s.logger.InfoContext(ctx, "polls work again", "source", result.source)
 	}
 	current.err = ""
+	current.first = !current.polled
 	current.polled = true
 	current.poll = model.Poll{Started: result.started, OK: true, Items: result.items}
-	s.history.items(ctx, result.source, result.items)
+	s.history.items(ctx, result.source, result.items, !current.first)
 }
 
 // pollSoon: what a run changed is only visible in a new poll.
@@ -252,18 +258,20 @@ func (s *session) endedRuns(ctx context.Context) []ending {
 	return ended
 }
 
+const reasonDone = "done_when is true"
+
 func endEvent(entry model.Entry, end ending) model.Event {
 	reason := fmt.Sprintf("exit %d", end.status.Code)
 	switch {
 	case !entry.DoneAt.IsZero():
-		reason = "done_when is true"
+		reason = reasonDone
 	case entry.TimedOut:
 		reason = "timeout"
 	case end.status.State == model.RunLost:
 		reason = "killed"
 	}
 	run := end.run
-	return model.Event{Type: model.EventEnd, Rule: run.Rule, Identity: run.Identity, Item: run.ItemID, Key: run.Key, RunID: run.ID, Reason: reason}
+	return model.Event{Type: model.EventEnd, Rule: run.Rule, Identity: run.Identity, Item: run.ItemID, Name: run.ItemName, Key: run.Key, RunID: run.ID, Reason: reason}
 }
 
 func (s *session) carryOut(ctx context.Context, action model.Action) {
@@ -286,9 +294,10 @@ func (s *session) start(ctx context.Context, action model.Action) {
 	if err == nil {
 		s.active = append(s.active, run)
 		s.history.add(ctx, model.Event{
-			Type: model.EventStart, Rule: run.Rule, Identity: run.Identity, Item: run.ItemID, Key: run.Key, RunID: run.ID,
+			Type: model.EventStart, Rule: run.Rule, Identity: run.Identity, Item: run.ItemID, Name: run.ItemName, Key: run.Key, RunID: run.ID,
 			Reason: "run " + run.ID + " as " + run.Identity,
 		})
+		s.history.tell(ctx, "start", run.Label(), run.Rule, "as "+run.Identity+", run "+run.ID)
 		return
 	}
 	if errors.Is(err, core.ErrLocked) {
@@ -300,7 +309,7 @@ func (s *session) start(ctx context.Context, action model.Action) {
 	}
 	final := errors.Is(err, core.ErrUnsafeValue) || errors.Is(err, core.ErrItemTooLarge)
 	decision := s.engine.StartFailed(s.snapshot(), action, err.Error(), final)
-	s.logger.WarnContext(ctx, "a run could not start", "rule", action.Rule.Name, "item", action.Item.ID, "error", err)
+	s.logger.WarnContext(ctx, "a run could not start", "rule", action.Rule.Name, "item", action.Item.Label(), "error", err)
 	s.keep(ctx, decision.State)
 	for _, next := range decision.Actions {
 		s.carryOut(ctx, next)
@@ -318,7 +327,7 @@ func (s *session) keep(ctx context.Context, state model.State) {
 func newRun(action model.Action) (model.Run, error) {
 	rule := action.Rule
 	run := model.Run{
-		ID: model.NewRunID(), Rule: rule.Name, Identity: rule.Identity.Name, ItemID: action.Item.ID, Key: action.Key,
+		ID: model.NewRunID(), Rule: rule.Name, Identity: rule.Identity.Name, ItemID: action.Item.ID, ItemName: action.Item.Name, Key: action.Key,
 		Interactive: rule.Interactive, Timeout: rule.Timeout, Started: now(), Item: action.Item.Raw,
 	}
 	for _, text := range []struct {
@@ -357,15 +366,16 @@ func (s *session) stopRun(ctx context.Context, run model.Run) {
 
 func (s *session) stuck(ctx context.Context, action model.Action) {
 	s.history.add(ctx, model.Event{
-		Type: model.EventStuck, Rule: action.Rule.Name, Identity: action.Rule.Identity.Name, Item: action.Item.ID, Key: action.Key, Reason: action.Reason,
+		Type: model.EventStuck, Rule: action.Rule.Name, Identity: action.Rule.Identity.Name, Item: action.Item.ID, Name: action.Item.Name, Key: action.Key, Reason: action.Reason,
 	})
+	s.history.tell(ctx, "stuck", action.Item.Label(), action.Rule.Name, action.Reason)
 	if s.cfg.OnStuck == nil {
 		return
 	}
 	command, err := s.cfg.OnStuck.Render(action.Item, "")
 	workdir, workdirErr := action.Rule.Workdir.Render(action.Item, "")
 	if err := errors.Join(err, workdirErr); err != nil {
-		s.logger.ErrorContext(ctx, "on_stuck could not start", "item", action.Item.ID, "error", err)
+		s.logger.ErrorContext(ctx, "on_stuck could not start", "item", action.Item.Label(), "error", err)
 		return
 	}
 	s.background.Go(func() {
@@ -377,7 +387,7 @@ func (s *session) stuck(ctx context.Context, action model.Action) {
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 		cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 		if err := cmd.Run(); err != nil {
-			s.logger.ErrorContext(ctx, "on_stuck failed", "item", action.Item.ID, "error", err)
+			s.logger.ErrorContext(ctx, "on_stuck failed", "item", action.Item.Label(), "error", err)
 		}
 	})
 }

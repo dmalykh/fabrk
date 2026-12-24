@@ -212,20 +212,25 @@ func (s *Source) ask(ctx context.Context, token string, set settings, after stri
 
 func short(text string) string { return strings.ToValidUTF8(text[:min(len(text), maxErrorText)], "") }
 
+func nameOf(repo string, number int) string { return fmt.Sprintf("%s#%d", repo, number) }
+
 func newItem(node json.RawMessage, set settings, id model.Template) (model.Item, error) {
 	var (
 		fields any
 		url    string
+		name   string
 		err    error
 	)
 	if set.isPR() {
 		var from prNode
 		err = json.Unmarshal(node, &from)
 		fields, url = newPR(from, set.Reviewer, time.Now()), from.URL
+		name = nameOf(from.Repository.Name, from.Number)
 	} else {
 		var from issueNode
 		err = json.Unmarshal(node, &from)
 		fields, url = newIssue(from, set.Project), from.URL
+		name = nameOf(from.Repository.Name, from.Number)
 	}
 	if err != nil {
 		return model.Item{}, fmt.Errorf("read the answer of GitHub: %w", err)
@@ -233,7 +238,7 @@ func newItem(node json.RawMessage, set settings, id model.Template) (model.Item,
 	if url == "" {
 		return model.Item{}, errors.New("GitHub answered with an item without a URL")
 	}
-	item := model.Item{ID: url}
+	item := model.Item{ID: url, Name: name}
 	if item.Raw, err = json.Marshal(fields); err != nil {
 		return model.Item{}, fmt.Errorf("write %s: %w", url, err)
 	}

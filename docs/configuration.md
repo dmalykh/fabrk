@@ -174,6 +174,7 @@ Where items come from. Several rules can use one source, and it is polled once f
 | `driver` | this or `command` | A built-in source. There is one: [`github`](github.md) |
 | `command` | this or `driver` | A command that prints the items as JSON. It runs in the project directory |
 | `id` | with `command` | What identifies an item. Only one run per `id` works at a time. A driver knows it |
+| `name` | no | A short name for people, for example `"${item.repo}#${item.number}"`. It is only shown, never used to decide. Without it: the name that the driver gives, or else the `id` |
 
 ### With a driver
 

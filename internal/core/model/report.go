@@ -22,6 +22,7 @@ type Event struct {
 	Rule     string `json:",omitempty"`
 	Identity string `json:",omitempty"`
 	Item     string `json:",omitempty"`
+	Name     string `json:",omitempty"` // of the item, for people
 	Key      string `json:",omitempty"`
 	RunID    string `json:",omitempty"`
 	Reason   string `json:",omitempty"`

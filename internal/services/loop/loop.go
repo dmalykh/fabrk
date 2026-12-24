@@ -125,7 +125,20 @@ type pollResult struct {
 func (l *Loop) poll(ctx context.Context, source model.Source) pollResult {
 	result := pollResult{source: source.Name, started: now()}
 	result.items, result.err = l.source.Poll(ctx, source)
+	setNames(result.items, source.ItemName)
 	return result
+}
+
+// setNames: a name is only for people, so a mistake in it never stops the work.
+func setNames(items []model.Item, name model.Template) {
+	if name == nil {
+		return
+	}
+	for index, item := range items {
+		if text, err := name.Render(item, ""); err == nil && text != "" {
+			items[index].Name = text
+		}
+	}
 }
 
 // now has no monotonic clock, so the time that the computer sleeps counts.

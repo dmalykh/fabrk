@@ -1,6 +1,7 @@
 package loop
 
 import (
+	"cmp"
 	"context"
 	"reflect"
 	"slices"
@@ -21,17 +22,22 @@ type history struct {
 	reasons      map[pair]string            // the last written reason
 	verdicts     map[string][]model.Verdict // rule name; from the last report until the first poll
 	last         model.Report
+	names        map[string]string // item id, name for people
+	queued       map[pair]string   // the version that the log has as queued
+	mistakes     map[string]bool   // already in the log
 }
 
 type pair struct{ rule, item string }
 
 func newHistory(loop *Loop, last model.Report) *history {
 	h := &history{Loop: loop, started: now(), known: map[string][]string{}, reasons: map[pair]string{}, verdicts: map[string][]model.Verdict{}}
+	h.names, h.queued, h.mistakes = map[string]string{}, map[pair]string{}, map[string]bool{}
 	for _, source := range last.Sources {
 		h.known[source.Name] = source.ItemIDs
 	}
 	for _, verdict := range last.Verdicts {
 		h.verdicts[verdict.Rule] = append(h.verdicts[verdict.Rule], verdict)
+		h.names[verdict.ItemID] = verdict.Name
 		if hasReason(verdict) {
 			h.reasons[pair{verdict.Rule, verdict.ItemID}] = reasonText(verdict)
 		}
@@ -41,27 +47,27 @@ func newHistory(loop *Loop, last model.Report) *history {
 
 func (h *history) add(ctx context.Context, event model.Event) {
 	event.Time = now()
-	var attrs []any
-	for _, attr := range [][2]string{{"item", event.Item}, {"rule", event.Rule}, {"reason", event.Reason}} {
-		if attr[1] != "" {
-			attrs = append(attrs, attr[0], attr[1])
-		}
-	}
-	h.logger.InfoContext(ctx, string(event.Type), attrs...)
 	if err := h.state.Append(ctx, event); err != nil {
 		h.logger.ErrorContext(ctx, "the history cannot be written", "error", err)
 	}
 }
 
 // items notices what appeared in a source and what left it.
-func (h *history) items(ctx context.Context, source string, items []model.Item) {
+func (h *history) items(ctx context.Context, source string, items []model.Item, inLog bool) {
 	ids := lo.Uniq(lo.Map(items, func(item model.Item, _ int) string { return item.ID }))
+	for _, item := range items {
+		h.names[item.ID] = item.Name
+	}
 	gone, seen := lo.Difference(h.known[source], ids)
 	for _, id := range seen {
-		h.add(ctx, model.Event{Type: model.EventSeen, Item: id})
+		h.add(ctx, model.Event{Type: model.EventSeen, Item: id, Name: h.names[id]})
+		if inLog {
+			h.tell(ctx, "new", cmp.Or(h.names[id], id), "", "")
+		}
 	}
 	for _, id := range gone {
-		h.add(ctx, model.Event{Type: model.EventGone, Item: id})
+		h.add(ctx, model.Event{Type: model.EventGone, Item: id, Name: h.names[id]})
+		delete(h.names, id)
 		for known := range h.reasons {
 			if known.item == id {
 				delete(h.reasons, known)
@@ -89,7 +95,7 @@ func (h *history) reasonsChanged(ctx context.Context, verdicts []model.Verdict) 
 		case hasReason(verdict):
 			if text := reasonText(verdict); h.reasons[key] != text {
 				h.reasons[key] = text
-				h.add(ctx, model.Event{Type: model.EventReason, Rule: verdict.Rule, Item: verdict.ItemID, Key: verdict.Key, Reason: text})
+				h.add(ctx, model.Event{Type: model.EventReason, Rule: verdict.Rule, Item: verdict.ItemID, Name: verdict.Name, Key: verdict.Key, Reason: text})
 			}
 		case verdict.State != model.VerdictPoll && verdict.State != model.VerdictLimit:
 			delete(h.reasons, key)
@@ -100,6 +106,7 @@ func (h *history) reasonsChanged(ctx context.Context, verdicts []model.Verdict) 
 // report saves the current picture when it changed, and from time to time to show that the loop is alive.
 func (h *history) report(ctx context.Context, cfg model.Config, sources map[string]*sourceState, active []model.Run, verdicts []model.Verdict) {
 	h.reasonsChanged(ctx, verdicts)
+	h.tellQueued(ctx, cfg, sources, verdicts)
 	current := model.Report{
 		Started: h.started, ConfigLoaded: h.configLoaded, ConfigError: h.configError, MaxParallel: cfg.MaxParallel, Active: slices.Clone(active),
 	}

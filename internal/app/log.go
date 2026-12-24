@@ -15,6 +15,14 @@ import (
 // plainAttrs are shown without their name, so the history reads like a table.
 var plainAttrs = []string{"item", "rule", "reason"}
 
+// symbols are the messages about an item. They are shown as a table: symbol, message, item, rule, reason.
+var symbols = map[string]string{
+	"source": "·", "new": "+", "queued": "…", "start": "▶", "end": "✓", "failed": "✗", "stuck": "!", "error": "!", "reload": "↻",
+}
+
+// widths of the columns message, item and rule.
+var widths = []int{8, 22, 10}
+
 // lineHandler prints a log record as one line for people.
 type lineHandler struct {
 	mu    *sync.Mutex
@@ -46,13 +54,36 @@ func (h *lineHandler) Handle(_ context.Context, record slog.Record) error {
 	if record.Level > slog.LevelInfo {
 		parts = append(parts, record.Level.String())
 	}
-	parts = append(parts, fmt.Sprintf("%-6s", record.Message))
-	record.Attrs(add)
+	if symbol, known := symbols[record.Message]; known {
+		parts = append(parts, symbol+" "+table(record))
+	} else {
+		parts = append(parts, record.Message)
+		record.Attrs(add)
+	}
 
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	_, err := io.WriteString(h.out, strings.Join(parts, "  ")+"\n")
 	return err
+}
+
+func table(record slog.Record) string {
+	cells := map[string]string{}
+	record.Attrs(func(attr slog.Attr) bool {
+		cells[attr.Key] = Clean(attr.Value.String())
+		return true
+	})
+	row := ""
+	for index, cell := range []string{record.Message, cells["item"], cells["rule"]} {
+		if cell == "" {
+			continue
+		}
+		row += fmt.Sprintf("%-*s", widths[index], cell)
+		if !strings.HasSuffix(row, " ") {
+			row += "  "
+		}
+	}
+	return strings.TrimSpace(row + cells["reason"])
 }
 
 func (h *lineHandler) WithAttrs(attrs []slog.Attr) slog.Handler {

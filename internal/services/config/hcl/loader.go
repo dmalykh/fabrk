@@ -52,7 +52,7 @@ var (
 	}
 	identitySchema = &hcl.BodySchema{Attributes: []hcl.AttributeSchema{{Name: "env"}}}
 	sourceSchema   = &hcl.BodySchema{Attributes: []hcl.AttributeSchema{
-		{Name: "id"}, {Name: "identity", Required: true}, {Name: "every", Required: true}, {Name: "command"}, {Name: "driver"},
+		{Name: "id"}, {Name: "name"}, {Name: "identity", Required: true}, {Name: "every", Required: true}, {Name: "command"}, {Name: "driver"},
 	}}
 	ruleSchema = &hcl.BodySchema{Attributes: []hcl.AttributeSchema{
 		{Name: "source", Required: true}, {Name: "identity", Required: true}, {Name: "workdir", Required: true}, {Name: "run", Required: true},
@@ -231,6 +231,7 @@ func (p *project) decodeSource(block *hcl.Block) model.Source {
 		Dir:      p.dir,
 		Identity: p.identity(attrs["identity"]),
 		ID:       p.template(attrs["id"], usage{item: true}),
+		ItemName: p.template(attrs["name"], usage{item: true}),
 		Every:    p.duration(attrs["every"], 0, time.Nanosecond),
 	}
 	if attrs["driver"] != nil {

@@ -95,7 +95,16 @@ source issues   3 items   polled 1s ago   next in 4m
   p#3   implement   waits        contains(item.labels, "ready")   [item.labels = ["idea"]]
 ```
 
-`fabrk ps` names the parts of `when` that are false, with the current values. The history is in `.fabrk/events.jsonl`, and `fabrk output <run-id>` prints the result of a run.
+`fabrk run` prints only what happens:
+
+```
+18:32:57  demo  + new     backend#315
+18:32:57  demo  … queued  backend#315           review    settles until 18:34:57
+18:34:58  demo  ▶ start   backend#315           review    as reviewer, run dyiki662l6xh
+18:39:05  demo  ✓ end     backend#315           review    4m7s
+```
+
+**Queued** items start by themselves. **Waiting** items have a condition that is still false. `fabrk ps` names the parts of `when` that are false, with the current values. The history is in `.fabrk/events.jsonl`, and `fabrk output <run-id>` prints the result of a run.
 
 ## `id`, `key` and `done_when`
 

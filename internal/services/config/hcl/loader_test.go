@@ -317,3 +317,17 @@ func TestFilesAreReadInNameOrder(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"first", "review", "last"}, lo.Map(cfg.Rules, func(r model.Rule, _ int) string { return r.Name }))
 }
+
+func TestSourceName(t *testing.T) {
+	const command = `command  = "cat items.json"`
+	for _, kind := range []string{command, "driver = \"shop\"\nquery = \"a\""} {
+		cfg, err := load(t, writeProject(t, change(t, command, kind+"\nname = \"${item.repo}#${item.number}\"")))
+		require.NoError(t, err)
+		name, err := cfg.Sources[0].ItemName.Render(model.Item{Raw: []byte(`{"repo":"backend","number":7}`)}, "")
+		require.NoError(t, err)
+		assert.Equal(t, "backend#7", name)
+	}
+	cfg, err := load(t, writeProject(t, minimal))
+	require.NoError(t, err)
+	assert.Nil(t, cfg.Sources[0].ItemName)
+}

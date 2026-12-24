@@ -169,6 +169,7 @@ A project is a directory. All `*.hcl` files directly in it are read together as 
 
 | Attribute | Required | Meaning |
 |---|---|---|
+| `name` | no | A short name of an item, only for people (7.1) |
 | `id` | with `command` | What identifies an item. The lock is named after it. A driver knows it |
 | `identity` | yes | Environment for the command |
 | `every` | yes | Time between polls, for example `"2m"` |
@@ -362,18 +363,53 @@ source prs   4 items   polled 20s ago   next in 1m40s
 - A configuration error or a failed poll is shown at the top until it is solved.
 - The first line says if fabrk is running at all, and when the picture is from. The loop saves it in `.fabrk/report.json`, and `ps` only reads that file. So it needs no poll, and works from any terminal and also after fabrk stopped.
 
-**The history** is in `.fabrk/events.jsonl`, and `fabrk run` prints the same lines while it works:
+**`fabrk run`** prints only what happens, one line each:
 
 ```
-08:02  seen    product#174
-08:02  reason  product#174  implement  waits: length(item.blocked_by) == 0   [item.blocked_by = ["product#172", "product#173"]]
-08:31  reason  product#174  implement  waits: length(item.blocked_by) == 0   [item.blocked_by = ["product#173"]]
-09:14  start   product#174  implement  run k3m9x2p7q4ab as writer
-09:52  end     product#174  implement  exit 0
+18:09:40  my-org  · source  issues                117 items: 1 starting, 116 waiting
+18:09:40  my-org  ▶ start   product#174           implement  as writer, run k3m9x2p7q4ab
+18:32:20  my-org  ✓ end     product#174           implement  22m40s
+18:32:57  my-org  + new     backend#71
+18:32:57  my-org  … queued  backend#71            review    settles until 18:34:57
+18:40:48  my-org  ✗ failed  backend#71            review    exit 1 after 1m34s, run l6wuypunp7mm
 ```
+
+- The first poll of a source is one line with counts. After that, each new item has a line.
+- **Queued** means that the conditions are true and the item starts by itself: after `settle`, when a slot is free, or at the time of a retry. **Waiting** means that a condition is false. The log does not say why an item waits; `ps` and the history do.
+- An item is shown with its name (`name` of the source, or what the driver gives), or else with its `id`.
+- A project in a folder called `.fabrk` has the name of the parent folder.
+
+**The history** is in `.fabrk/events.jsonl`, one JSON object per line. It has every changed reason, for example `waits: length(item.blocked_by) == 0   [item.blocked_by = ["product#173"]]`.
 
 - It has a line when an item appears or leaves, when a reason changes, and for every start, end and stuck item. An item that no rule wants gets its first reason only in `ps`; later changes are in the history too.
 - fabrk knows what it saw and what it did itself. When somebody else merges a PR or creates a tag, the history shows that the reason changed, not who did it.
+
+### 7.2 The screen (approved 2026-12-24, not built yet)
+
+`fabrk` without a command opens a screen in the style of k9s, with Bubble Tea v2. When the output is not a terminal, it prints the help as before.
+
+```
+ fabrk  running since 18:09      project: all   identity: all
+ 1 running   2 queued   0 stuck   114 waiting
+
+ ITEM          TITLE           STAGE                       STATE            WHY
+ platform#315  Add the ...     review ✓ → fix              running 4m       as writer
+ design#135    Design of ...   review ✓ → fix ✓ → review   queued           settles, 1m left
+ ui#85         Show the ...    work                        queued           no free slot
+ platform#312  Bump ...        work                        waiting          assignees has no writer-bot  +2
+```
+
+- **Items** of all added directories are in one list. Waiting items are hidden until `w`. `WHY` shows the first false condition and how many more there are.
+- **Directories** are a second list (`:dirs`), with state, runs, queued and stuck items, and configuration errors.
+- **Filters:** `p` project, `i` identity, `/` text. They work together.
+- **`enter`** opens an item: all rules with all reasons, its history, its runs, and the live output of a run. `esc` goes back.
+- **`STAGE`** is the list of rules that already ran for the item, and the one that is next or running. There are no percentages, because fabrk cannot know how far a command is.
+- **`r`** tries a stuck item again.
+- **`s`** starts or stops the service. `fabrk start` and `fabrk stop` do the same: they run `fabrk run` in the background, with its log in `~/.fabrk/service.log`. Closing the screen stops nothing.
+
+**How it is built.** The screen only reads the files that fabrk writes anyway, so it also works while the service is stopped. The other way, a connection to the service, would show nothing then. `r` writes a small request file that the loop takes.
+
+**Next step after it:** every run gets a tmux session, and `enter` on a run opens it. Opening a run is therefore one replaceable part. Editing the configuration, adding directories and ending a run from the screen come later.
 
 ## 8. Safety
 
@@ -391,8 +427,7 @@ source prs   4 items   polled 20s ago   next in 1m40s
 The design leaves room for these. None is built in version 1.
 
 - **Steps in a rule:** poll, `when`, a script, `when`, a Claude call with JSON output, fan-out and fan-in, a final run. A rule with `run` is then a rule with one step. A step reads the output of an earlier one from its run folder (section 5).
-- **A daemon.** All state is in files and the loop does not depend on the terminal, so a daemon is the same loop started in the background.
-- **A screen in the terminal with Bubble Tea (decided, next after step 1).** `fabrk` without a command opens it from anywhere, in the style of k9s: all added directories with their state and progress, then the rules, items, runs and output of one of them. It reads `report.json` and `events.jsonl` like `ps` does, so it can be opened and closed while fabrk works, and the loop does not change. Later it can get buttons, for example to start a stuck item again. A short test on 2026-12-23 with Bubble Tea v2 worked: the terminal is clean after the end, and runs go on.
+- **Runs in tmux sessions** that the screen can open (7.2).
 - **A dashboard** in the browser that reads the same files.
 - **Push sources** such as webhooks.
 

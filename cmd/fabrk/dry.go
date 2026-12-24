@@ -31,7 +31,7 @@ func (p *program) dry(ctx context.Context, args []string) error {
 			return verdict.State == model.VerdictStart
 		}), "run", "runs"))
 		printTable(out, append([][]string{{"RULE", "ITEM", "KEY", "DECISION"}}, lo.Map(verdicts, func(verdict model.Verdict, _ int) []string {
-			return []string{verdict.Rule, app.Clean(verdict.ItemID), lo.CoalesceOrEmpty(app.Clean(verdict.Key), "-"), decision(verdict)}
+			return []string{verdict.Rule, app.Clean(verdict.Label()), lo.CoalesceOrEmpty(app.Clean(verdict.Key), "-"), decision(verdict)}
 		})...))
 	}
 	return errors.Join(problems...)

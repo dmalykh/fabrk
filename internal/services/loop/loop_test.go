@@ -64,6 +64,7 @@ type fixture struct {
 	calls   *mock.Calls
 	reloads chan model.Reload
 	cfg     model.Config
+	log     slog.Handler
 }
 
 func newFixture(t *testing.T, items ...model.Item) *fixture {
@@ -72,7 +73,7 @@ func newFixture(t *testing.T, items ...model.Item) *fixture {
 	f := &fixture{
 		answers: &answers{items: items}, calls: calls,
 		runner: &mock.Runner{Calls: calls}, store: &mock.StateStore{Calls: calls},
-		reloads: make(chan model.Reload),
+		reloads: make(chan model.Reload), log: slog.DiscardHandler,
 	}
 	f.source = &mock.Source{PollFunc: f.answers.poll}
 	f.cfg = model.Config{
@@ -114,7 +115,7 @@ func field(item model.Item, name string) string {
 }
 
 func (f *fixture) loop() *Loop {
-	return New(slog.New(slog.DiscardHandler), f.source, f.runner, f.store, engine.New(),
+	return New(slog.New(f.log), f.source, f.runner, f.store, engine.New(),
 		Config{Environ: []string{"PATH=/usr/bin:/bin"}, Tick: 5 * time.Millisecond})
 }
 
@@ -489,4 +490,126 @@ func TestHistoryShowsAChangedReason(t *testing.T) {
 	f.answers.set(nil, item("a", "key", "k", "blockers", "b"))
 	eventually(t, func() bool { return len(f.events()) == 2 })
 	assert.Contains(t, f.events()[1], "blockers = b")
+}
+
+// lines collects the log without the time, for example "start item=a rule=review reason=x".
+type lines struct {
+	mu   sync.Mutex
+	text []string
+}
+
+func (l *lines) Enabled(context.Context, slog.Level) bool { return true }
+func (l *lines) WithAttrs([]slog.Attr) slog.Handler       { return l }
+func (l *lines) WithGroup(string) slog.Handler            { return l }
+
+func (l *lines) Handle(_ context.Context, record slog.Record) error {
+	line := []string{record.Message}
+	record.Attrs(func(attr slog.Attr) bool {
+		line = append(line, attr.Value.String())
+		return true
+	})
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.text = append(l.text, strings.Join(line, " | "))
+	return nil
+}
+
+func (l *lines) all() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Clone(l.text)
+}
+
+func named(item model.Item, name string) model.Item {
+	item.Name = name
+	return item
+}
+
+func TestLogShowsWhatHappens(t *testing.T) {
+	log := &lines{}
+	waiting := named(item("https://b", "key", "k", "blockers", "x"), "repo#2")
+	f := newFixture(t, named(item("https://a", "key", "k"), "repo#1"), waiting)
+	f.log = log
+	f.cfg.Rules = []model.Rule{blocked(t)}
+	f.run(t)
+	first := f.waitRuns(t, 1)[0]
+	f.runner.End(first.ID, 0)
+	eventually(t, func() bool { return len(log.all()) >= 3 })
+
+	f.answers.set(nil, waiting, named(item("https://c", "key", "k"), "repo#3"))
+	second := f.waitRuns(t, 2)[1]
+	f.runner.End(second.ID, 1)
+	eventually(t, func() bool { return len(log.all()) >= 7 })
+	third := f.waitRuns(t, 3)[2]
+	eventually(t, func() bool { return len(log.all()) >= 8 })
+
+	got := log.all()[:8]
+	assert.Equal(t, []string{
+		"source | prs | 2 items: 1 starting, 1 waiting",
+		"start | repo#1 | review | as writer, run " + first.ID,
+		"end | repo#1 | review | 0s",
+		"new | repo#3",
+		"start | repo#3 | review | as writer, run " + second.ID,
+		"failed | repo#3 | review | exit 1 after 0s, run " + second.ID,
+	}, got[:6])
+	assert.Contains(t, got[6], "queued | repo#3 | review | retries at ")
+	assert.Equal(t, "start | repo#3 | review | as writer, run "+third.ID, got[7])
+}
+
+func TestLogSaysQueuedOnce(t *testing.T) {
+	log := &lines{}
+	f := newFixture(t)
+	f.log = log
+	f.cfg.Rules[0].Settle = time.Hour
+	f.run(t)
+	eventually(t, func() bool { return len(log.all()) == 1 })
+	f.answers.set(nil, item("a", "key", "k1"))
+	time.Sleep(quiet)
+	f.answers.set(nil, item("a", "key", "k2"))
+	eventually(t, func() bool { return len(log.all()) == 4 })
+	time.Sleep(quiet)
+	got := log.all()
+	require.Len(t, got, 4)
+	assert.Equal(t, []string{"source | prs | no items", "new | a"}, got[:2])
+	for _, line := range got[2:] {
+		assert.Contains(t, line, "queued | a | review | settles until ")
+	}
+}
+
+func TestLogCountsFirstPoll(t *testing.T) {
+	log := &lines{}
+	f := newFixture(t, item("a", "key", "k"), item("b", "key", "k"), item("c", "key", "k"))
+	f.log = log
+	f.cfg.MaxParallel = 1
+	f.run(t)
+	f.waitRuns(t, 1)
+	time.Sleep(quiet)
+	got := log.all()
+	require.Len(t, got, 2)
+	assert.Equal(t, "source | prs | 3 items: 1 starting, 2 queued", got[0])
+}
+
+func TestLogSaysMistakeOnce(t *testing.T) {
+	log := &lines{}
+	f := newFixture(t, item("a"), item("b"))
+	f.log = log
+	f.cfg.Rules[0].When = mock.Condition(func(model.Item) (bool, error) { return false, errors.New("no field x") })
+	f.run(t)
+	time.Sleep(quiet)
+	assert.Equal(t, []string{"source | prs | 2 items: 2 with a mistake", "error | a | review | when: no field x"}, log.all())
+}
+
+func TestItemName(t *testing.T) {
+	f := newFixture(t, named(item("a", "key", "k", "title", "short"), "from the driver"), named(item("b", "key", "k"), "from the driver"))
+	f.cfg.Sources[0].ItemName = mock.Template(func(item model.Item, _ string) (string, error) {
+		if title := field(item, "title"); title != "" {
+			return title, nil
+		}
+		return "", errors.New("no title")
+	})
+	f.run(t)
+	runs := f.waitRuns(t, 2)
+	assert.Equal(t, []string{"short", "from the driver"}, []string{runs[0].Label(), runs[1].Label()}, "a name never stops the work")
+	eventually(t, func() bool { return len(f.report(t).Verdicts) == 2 })
+	assert.Equal(t, "short", f.report(t).Verdicts[0].Label())
 }
