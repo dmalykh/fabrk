@@ -60,8 +60,13 @@ func pollOne(t *testing.T, settings string, node object) object {
 	items, err := src.Poll(t.Context(), source(settings))
 	require.NoError(t, err)
 	require.Len(t, items, 1)
+	return decode(t, items[0].Raw)
+}
+
+func decode(t *testing.T, raw []byte) object {
+	t.Helper()
 	var fields object
-	require.NoError(t, json.Unmarshal(items[0].Raw, &fields))
+	require.NoError(t, json.Unmarshal(raw, &fields))
 	return fields
 }
 
@@ -122,6 +127,7 @@ func TestPR(t *testing.T) {
 		"head_sha": "a", "base": "main", "mergeable": "MERGEABLE", "ci": "SUCCESS",
 		"needs_review": true, "approved": false, "changes_requested": false,
 		"unanswered": 0.0, "last_comment_id": 0.0, "last_reply_at": "", "truncated": false,
+		"asked_at": "", "asked_by": "", "question": "", "question_open": false, "answered_at": "", "owner_approved_at": "",
 	}, got)
 	assert.Empty(t, pollOne(t, prSettings, aPR(object{"author": nil}))["author"])
 }
@@ -251,6 +257,7 @@ func TestIssue(t *testing.T) {
 		"url": "https://github.com/o/r/issues/1", "number": 1.0, "title": "t", "repo": "r", "author": "dev", "labels": []any{"ready"},
 		"assignees": []any{"dev"}, "status": "", "parent": "", "parent_status": "", "sub_issues": 3.0, "open_sub_issues": 1.0,
 		"blocked_by": []any{}, "pr": "none",
+		"asked_at": "", "asked_by": "", "question": "", "question_open": false, "answered_at": "",
 	}, pollOne(t, issueSettings, anIssue(nil)))
 }
 

@@ -17,6 +17,7 @@ source "prs" {
 | `query` | yes | A search as on github.com. It must have `is:issue` or `is:pr`, and `org:`, `repo:` or `user:` |
 | `reviewer` | | Only for PRs: the login whose review counts. Without it, the review of everybody except the author counts |
 | `project` | | Only for issues: the number of the board that gives `status`. The token then needs the scope `read:project`. Without a board, leave it out and start work with a label or an assignee |
+| `question_label`, `questions`, `owner` | | A label that means "waits for a person", the hidden markers that begin a question, and the login of who answers ([below](#questions-to-a-person)). All three or none |
 
 The token is `GH_TOKEN` or `GITHUB_TOKEN` of the source's `identity`. The `id` of an item is its URL, unless the source has its own `id`.
 
@@ -41,7 +42,12 @@ An issue:
   "sub_issues": 0,
   "open_sub_issues": 0,
   "blocked_by": ["https://github.com/my-org/api/issues/7"],
-  "pr": "none"
+  "pr": "none",
+  "asked_at": "",
+  "asked_by": "",
+  "question": "",
+  "question_open": false,
+  "answered_at": ""
 }
 ```
 
@@ -65,7 +71,13 @@ A PR where the reviewer wants a change and one comment waits for an answer:
   "unanswered": 1,
   "last_comment_id": 123456789,
   "last_reply_at": "2026-01-15T14:57:00Z",
-  "truncated": false
+  "truncated": false,
+  "asked_at": "",
+  "asked_by": "",
+  "question": "",
+  "question_open": false,
+  "answered_at": "",
+  "owner_approved_at": ""
 }
 ```
 
@@ -83,6 +95,11 @@ Issues and PRs are shown as `repo#number`. Their type on the screen is `pr` or `
 | `sub_issues`, `open_sub_issues` | How many |
 | `blocked_by` | URLs of the open issues that block this one |
 | `pr` | State of the PR that closes it: `open`, `draft`, `merged`, `closed` or `none`. With several PRs, the first one in this order. GitHub links a PR only when it says `Closes #<issue>` and targets the default branch |
+| `asked_at` | When the question was asked, or empty. Useful in `key` |
+| `asked_by` | Who set `question_label` last. With it a rule can leave a label alone that a person set |
+| `question` | The marker of the question, one of `questions` |
+| `question_open` | There is a question and `owner` has not answered it |
+| `answered_at` | When `owner` last answered it, or empty. Useful in `key` |
 
 ## Fields of a PR
 
@@ -101,6 +118,12 @@ Issues and PRs are shown as `repo#number`. Their type on the screen is `pr` or `
 | `last_comment_id` | The newest of them, or 0. Useful in `key` |
 | `last_reply_at` | When the author last answered, or empty. Useful in `key` |
 | `truncated` | The PR has more than 100 commits, reviews, threads or comments, so the other fields may miss something |
+| `asked_at` | When the question was asked, or empty. Useful in `key` |
+| `asked_by` | Who set `question_label` last. With it a rule can leave a label alone that a person set |
+| `question` | The marker of the question, one of `questions` |
+| `question_open` | There is a question and `owner` has not answered it |
+| `answered_at` | When `owner` last answered it, or empty. Useful in `key` |
+| `owner_approved_at` | When `owner` approved the PR after the question, or empty |
 
 ## What counts as an answer
 
@@ -109,3 +132,45 @@ Issues and PRs are shown as `repo#number`. Their type on the screen is `pr` or `
 - **An answer can name its comment:** `<!-- reply 123 -->`, or with a prefix `<!-- my-tool:reply 123 -->`, where 123 is the `databaseId`. It then answers only this one, so a comment that came in the meantime is not lost.
 - **Any other comment that begins with `<!--`** answers nothing and waits for nobody, whoever wrote it. Use this for a status, or for a question to a person. A refusal and a comment in a thread always wait.
 - Bots do not wait for an answer, except when the bot is the `reviewer`.
+
+## Questions to a person
+
+An agent that cannot decide something can set a label and write a comment that begins with a hidden marker, such as `<!-- question -->`. The label stops the other rules. This source then says whether the person answered:
+
+```hcl
+source "issues" {
+  driver         = "github"
+  query          = "org:my-org is:issue is:open"
+  question_label = "needs-owner"
+  questions      = ["question"]
+  owner          = "ann"
+  identity       = identity.writer
+  every          = "5m"
+}
+
+# Ann answered: let the work go on.
+rule "answered" {
+  source   = source.issues
+  identity = identity.writer
+  workdir  = "~/projects"
+  run      = "gh issue edit ${item.url} --remove-label needs-owner"
+  when     = item.asked_by == "writer-bot" && item.answered_at != ""
+  key      = item.answered_at
+}
+
+# No answer for 4 hours: look at the issue again.
+rule "recheck" {
+  source   = source.issues
+  identity = identity.writer
+  workdir  = "~/projects"
+  run      = "gh issue edit ${item.url} --remove-label needs-owner"
+  when     = item.asked_by == "writer-bot" && item.question_open
+  key      = item.asked_at
+  settle   = "4h"
+}
+```
+
+- **The question** is the newest comment or review that begins with one of the markers, unless `owner` wrote it. It counts from the moment when both the comment and the label are there.
+- **An answer** is what `owner` does after that: a comment or a review that does not begin with a hidden marker, or a 👍 on the question. On a PR, `owner_approved_at` tells an approval from other answers.
+- The fields are empty, and `question_open` is false, when the item does not have the label, or when no question is found in the last 100 comments and 100 reviews.
+- Items with the label cost one more request for each page of results.

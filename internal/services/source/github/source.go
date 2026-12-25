@@ -61,6 +61,10 @@ type settings struct {
 	Query    string `json:"query"`
 	Reviewer string `json:"reviewer"` // whose review counts; empty: everybody's but the author's
 	Project  int    `json:"project"`  // the number of the board that gives the status
+
+	QuestionLabel string   `json:"question_label"` // an item with it waits for the owner
+	Questions     []string `json:"questions"`      // hidden markers that begin a question
+	Owner         string   `json:"owner"`          // whose answer counts
 }
 
 func parse(raw json.RawMessage) (settings, error) {
@@ -84,6 +88,8 @@ func parse(raw json.RawMessage) (settings, error) {
 		return set, errors.New("project is only for issues")
 	case !set.isPR() && set.Reviewer != "":
 		return set, errors.New("reviewer is only for PRs")
+	case (set.QuestionLabel != "") != (set.Owner != "") || (set.Owner != "") != (len(set.Questions) > 0):
+		return set, errors.New("question_label, questions and owner belong together: set all three or none")
 	}
 	return set, nil
 }
@@ -122,15 +128,19 @@ func (s *Source) poll(ctx context.Context, src model.Source) ([]model.Item, erro
 	}
 	items := []model.Item{}
 	for after := ""; ; {
-		found, err := s.ask(ctx, token, set, after)
+		found, err := s.search(ctx, token, set, after)
 		if err != nil {
 			return nil, err
 		}
 		if found.IssueCount > maxResults {
 			return nil, fmt.Errorf("the query finds %d items, but GitHub returns only %d: make it narrower", found.IssueCount, maxResults)
 		}
+		questions, err := s.askQuestions(ctx, token, set, found.Nodes)
+		if err != nil {
+			return nil, err
+		}
 		for _, node := range found.Nodes {
-			item, err := newItem(node, set, src.ID)
+			item, err := newItem(node, set, questions[node.ID], src.ID)
 			if err != nil {
 				return nil, err
 			}
@@ -160,61 +170,84 @@ type search struct {
 		HasNextPage bool
 		EndCursor   string
 	}
-	Nodes []json.RawMessage
+	Nodes []itemNode
+}
+
+// itemNode is an issue or a PR. The rest of raw is read when it is known which of them it is.
+type itemNode struct {
+	ID     string
+	Labels list[named]
+	raw    json.RawMessage
+}
+
+func (n *itemNode) UnmarshalJSON(raw []byte) error {
+	type plain itemNode // without this method
+	n.raw = bytes.Clone(raw)
+	return json.Unmarshal(raw, (*plain)(n))
 }
 
 type answer struct {
-	Data    *struct{ Search search }
+	Data    json.RawMessage
 	Message string // of an HTTP error
 	Errors  []struct{ Message string }
 }
 
-func (s *Source) ask(ctx context.Context, token string, set settings, after string) (search, error) {
+func (s *Source) search(ctx context.Context, token string, set settings, after string) (search, error) {
 	variables := map[string]any{"query": set.Query}
 	if after != "" {
 		variables["after"] = after
 	}
-	body, err := json.Marshal(map[string]any{"query": lo.Ternary(set.isPR(), prQuery, askForIssues(set.Project)), "variables": variables})
+	var got struct{ Search search }
+	err := s.ask(ctx, token, lo.Ternary(set.isPR(), prQuery, askForIssues(set.Project)), variables, &got)
+	return got.Search, err
+}
+
+// ask writes the data of the answer to into.
+func (s *Source) ask(ctx context.Context, token, query string, variables map[string]any, into any) error {
+	body, err := json.Marshal(map[string]any{"query": query, "variables": variables})
 	if err != nil {
-		return search{}, fmt.Errorf("write the question: %w", err)
+		return fmt.Errorf("write the question: %w", err)
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, s.cfg.URL, bytes.NewReader(body))
 	if err != nil {
-		return search{}, fmt.Errorf("ask GitHub: %w", err)
+		return fmt.Errorf("ask GitHub: %w", err)
 	}
 	request.Header.Set("Authorization", "Bearer "+token)
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("User-Agent", "fabrk")
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
-		return search{}, fmt.Errorf("ask GitHub: %w", err)
+		return fmt.Errorf("ask GitHub: %w", err)
 	}
 	defer func() { _ = response.Body.Close() }()
 
 	text, err := io.ReadAll(io.LimitReader(response.Body, maxAnswer))
 	if err != nil {
-		return search{}, fmt.Errorf("read the answer of GitHub: %w", err)
+		return fmt.Errorf("read the answer of GitHub: %w", err)
 	}
 	var got answer
 	err = json.Unmarshal(text, &got)
 	switch {
 	case response.StatusCode != http.StatusOK:
-		return search{}, fmt.Errorf("GitHub answered %s: %s", response.Status, short(got.Message))
+		return fmt.Errorf("GitHub answered %s: %s", response.Status, short(got.Message))
 	case err != nil:
-		return search{}, fmt.Errorf("read the answer of GitHub: %w", err)
+		return fmt.Errorf("read the answer of GitHub: %w", err)
 	case len(got.Errors) > 0:
-		return search{}, fmt.Errorf("GitHub answered: %s", short(got.Errors[0].Message))
-	case got.Data == nil:
-		return search{}, errors.New("GitHub answered with no data")
+		return fmt.Errorf("GitHub answered: %s", short(got.Errors[0].Message))
+	case len(got.Data) == 0 || string(got.Data) == "null":
+		return errors.New("GitHub answered with no data")
 	}
-	return got.Data.Search, nil
+	if err := json.Unmarshal(got.Data, into); err != nil {
+		return fmt.Errorf("read the answer of GitHub: %w", err)
+	}
+	return nil
 }
 
 func short(text string) string { return strings.ToValidUTF8(text[:min(len(text), maxErrorText)], "") }
 
 func nameOf(repo string, number int) string { return fmt.Sprintf("%s#%d", repo, number) }
 
-func newItem(node json.RawMessage, set settings, id model.Template) (model.Item, error) {
+func newItem(node itemNode, set settings, asked question, id model.Template) (model.Item, error) {
 	var (
 		fields any
 		url    string
@@ -224,13 +257,13 @@ func newItem(node json.RawMessage, set settings, id model.Template) (model.Item,
 	)
 	if set.isPR() {
 		var from prNode
-		err = json.Unmarshal(node, &from)
-		fields, url = newPR(from, set.Reviewer, time.Now()), from.URL
+		err = json.Unmarshal(node.raw, &from)
+		fields, url = newPR(from, set.Reviewer, asked, time.Now()), from.URL
 		name, kind = nameOf(from.Repository.Name, from.Number), "pr"
 	} else {
 		var from issueNode
-		err = json.Unmarshal(node, &from)
-		fields, url = newIssue(from, set.Project), from.URL
+		err = json.Unmarshal(node.raw, &from)
+		fields, url = newIssue(from, set.Project, asked), from.URL
 		name, kind = nameOf(from.Repository.Name, from.Number), "issue"
 	}
 	if err != nil {

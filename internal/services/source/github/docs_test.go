@@ -19,6 +19,9 @@ func TestDocsNameEveryField(t *testing.T) {
 		section, found := lo.Find(sections, func(section string) bool { return strings.HasPrefix(section, title+"\n") })
 		require.True(t, found, title)
 		for _, field := range reflect.VisibleFields(reflect.TypeOf(value)) {
+			if field.Anonymous || !field.IsExported() {
+				continue // not in the JSON; the fields of an embedded struct follow
+			}
 			assert.Contains(t, section, "`"+field.Tag.Get("json")+"`", title)
 		}
 	}
