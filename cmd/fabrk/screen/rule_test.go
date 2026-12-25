@@ -1,6 +1,7 @@
 package screen
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -96,4 +97,47 @@ func TestNarrowTableKeepsTheRule(t *testing.T) {
 	p := open(t, sample())
 	p.send(tea.WindowSizeMsg{Width: 80, Height: 24})
 	assert.Regexp(t, `ITEM +.*RULE +.*STATE`, p.sees())
+}
+
+func TestRunNowKey(t *testing.T) {
+	view := withRules()
+	p := open(t, view).command("rules")
+	assert.Regexp(t, `<r> +Run now`, p.sees())
+	p.press("/").write("fix").press("enter", "r")
+	assert.Equal(t, []string{"now /zeta fix"}, p.source.calls)
+	assert.Contains(t, p.sees(), "fix: asking the source…")
+
+	now := func(rule, reason string, at time.Time) model.Event {
+		return model.Event{Time: at, Type: model.EventNow, Rule: rule, Reason: reason}
+	}
+	later := time.Now().Add(time.Minute)
+	events := &p.source.view.Projects[0].Events
+	*events = []model.Event{now("fix", "an old answer", t0), now("review", "of another rule", later)}
+	p.look()
+	assert.Contains(t, p.sees(), "fix: asking the source…")
+	*events = append(*events, now("fix", "2 started", later))
+	p.press("down").look()
+	assert.Contains(t, p.sees(), "fix: 2 started", "also after another key")
+	p.press("down").look()
+	assert.NotContains(t, p.sees(), "fix: 2 started", "said once")
+
+	p.press("g", "d", "r")
+	assert.Equal(t, []string{"now /zeta fix", "now /zeta fix"}, p.source.calls, "also on the page of the rule")
+}
+
+func TestRunNowNeedsTheService(t *testing.T) {
+	view := withRules()
+	view.Running = false
+	p := open(t, view).command("rules").press("r")
+	assert.Empty(t, p.source.calls)
+	assert.Contains(t, p.sees(), "fabrk does not run, start it with s")
+}
+
+func TestRunNowFails(t *testing.T) {
+	p := open(t, withRules()).command("rules")
+	p.source.err = errors.New("no\x1b[2J disk")
+	p.press("r")
+	assert.Contains(t, p.sees(), "no disk")
+	p.press("/").write("no such rule").press("enter", "r")
+	assert.Len(t, p.source.calls, 1)
 }

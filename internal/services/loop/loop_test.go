@@ -685,3 +685,64 @@ func TestReportHasTheSettingsOfASource(t *testing.T) {
 	assert.Equal(t, 10*time.Millisecond, got.Every)
 	assert.Equal(t, []model.Setting{{Name: "query", Text: "q"}}, got.Text)
 }
+
+func (f *fixture) runNow(t *testing.T, rule string) {
+	t.Helper()
+	require.NoError(t, f.store.AddRequest(t.Context(), model.Request{Rule: rule}))
+}
+
+func TestRunNow(t *testing.T) {
+	log := &lines{}
+	f := newFixture(t, item("a", "key", "k1"))
+	f.log = log
+	f.cfg.Rules[0].Settle, f.cfg.Rules[0].MaxParallel = time.Hour, 2
+	f.cfg.Sources[0].Every = time.Hour
+	f.run(t)
+	eventually(t, func() bool { return len(f.report(t).Verdicts) == 1 })
+
+	f.answers.set(nil, item("b", "key", "k1"), item("c", "key", "k1"), item("d", "key", "k1"))
+	f.runNow(t, "nope")
+	f.runNow(t, "review")
+	f.waitRuns(t, 2)
+	eventually(t, func() bool { return len(f.events(model.EventNow)) == 1 })
+	assert.Equal(t, []string{"now  2 started, 1 waits for a free slot"}, f.events(model.EventNow), "from a new poll, without the pause")
+	assert.Equal(t, 2, f.answers.count())
+	assert.Contains(t, log.all(), "now | review | 2 started, 1 waits for a free slot")
+
+	f.answers.set(nil)
+	f.runNow(t, "review")
+	eventually(t, func() bool { return len(f.events(model.EventNow)) == 2 })
+	assert.Equal(t, "now  nothing started, there are no items", f.events(model.EventNow)[1])
+}
+
+func TestRunNowSaysWhatStaysBehind(t *testing.T) {
+	f := newFixture(t, item("a", "key", "k1"), item("b", "key", "k1"))
+	f.cfg.Rules[0].When = mock.Condition(func(item model.Item) (bool, error) { return item.ID == "b", nil })
+	f.cfg.Rules[0].Settle = time.Hour
+	f.runner.StartErr = func(model.Run) error { return fmt.Errorf("%w: run x in /other", core.ErrLocked) }
+	f.run(t)
+	f.runNow(t, "review")
+	eventually(t, func() bool { return len(f.events(model.EventNow)) == 1 })
+	assert.Equal(t, []string{"now  1 could not start, 1 not ready"}, f.events(model.EventNow))
+}
+
+func TestRunNowStartsNothing(t *testing.T) {
+	f := newFixture(t, item("a", "key", "k1"), item("b", "key", "k1"))
+	f.cfg.Rules[0].When = mock.Condition(func(model.Item) (bool, error) { return false, nil })
+	f.run(t)
+	f.runNow(t, "review")
+	eventually(t, func() bool { return len(f.events(model.EventNow)) == 1 })
+	assert.Equal(t, []string{"now  nothing started, 2 not ready"}, f.events(model.EventNow))
+}
+
+func TestRunNowWithoutTheSource(t *testing.T) {
+	f := newFixture(t)
+	f.cfg.Sources[0].Every = time.Hour
+	f.answers.set(errors.New("no network, token s3cret"))
+	f.run(t)
+	eventually(t, func() bool { return f.answers.count() == 1 })
+	f.runNow(t, "review")
+	eventually(t, func() bool { return len(f.events(model.EventNow)) == 1 })
+	assert.Equal(t, []string{"now  the source prs cannot be asked"}, f.events(model.EventNow))
+	assert.Equal(t, 2, f.answers.count())
+}

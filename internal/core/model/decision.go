@@ -12,6 +12,7 @@ type Snapshot struct {
 	Active []Run
 	State  State
 	Now    time.Time
+	Hurry  map[string]bool // rule names; a person wants them to run now, so their items do not settle and do not wait for a retry
 }
 
 // ActionKind says what the loop has to do.

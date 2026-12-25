@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/samber/lo"
+
 	"github.com/dmalykh/fabrk/internal/core/model"
 )
 
@@ -41,6 +43,45 @@ func (h *history) tellEnd(ctx context.Context, event model.Event, end ending) {
 		return
 	}
 	h.tell(ctx, "failed", end.run.Label(), end.run.Rule, event.Reason+" after "+took+", run "+end.run.ID)
+}
+
+// left are the items that a rule does not start when a person wants it to run now.
+var left = []struct {
+	state model.VerdictState
+	one   string
+	many  string
+}{
+	{model.VerdictLimit, "waits for a free slot", "wait for a free slot"},
+	{model.VerdictRunning, "is running", "are running"},
+	{model.VerdictStuck, "is stuck", "are stuck"},
+	{model.VerdictError, "has a mistake", "have a mistake"},
+	{model.VerdictDone, "is done", "are done"},
+}
+
+// hurriedText says what a rule did when a person wanted it to run now.
+func hurriedText(started int, verdicts []model.Verdict) string {
+	if len(verdicts) == 0 {
+		return "nothing started, there are no items"
+	}
+	counts := lo.CountValuesBy(verdicts, func(verdict model.Verdict) model.VerdictState { return verdict.State })
+	var parts []string
+	add := func(count int, one, many string) {
+		if count > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", count, lo.Ternary(count == 1, one, many)))
+		}
+	}
+	add(started, "started", "started")
+	add(counts[model.VerdictStart]-started, "could not start", "could not start")
+	rest := len(verdicts) - counts[model.VerdictStart]
+	for _, group := range left {
+		add(counts[group.state], group.one, group.many)
+		rest -= counts[group.state]
+	}
+	add(rest, "not ready", "not ready")
+	if counts[model.VerdictStart] == 0 {
+		parts = append([]string{"nothing started"}, parts...)
+	}
+	return strings.Join(parts, ", ")
 }
 
 // groups of items in the first line of a source; an item is in the first one that fits one of its rules.

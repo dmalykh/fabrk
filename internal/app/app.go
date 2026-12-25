@@ -243,6 +243,11 @@ func (a *App) Retry(ctx context.Context, rule, itemID string) error {
 	return a.state.AddRequest(ctx, model.Request{Rule: rule, ItemID: itemID})
 }
 
+// RunNow asks the loop to run a rule now.
+func (a *App) RunNow(ctx context.Context, rule string) error {
+	return a.state.AddRequest(ctx, model.Request{Rule: rule})
+}
+
 // Warnings are things that are allowed but probably wrong.
 func (a *App) Warnings(ctx context.Context) []string {
 	var warnings []string

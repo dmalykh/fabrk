@@ -406,11 +406,12 @@ Problems: no problems                                  <l>     Output   <:> Comm
 - **The prompt** `:` shows the commands that fit next to the cursor, and all of them when none does.
 - **`RULE`** and `IDENTITY` say which rule is next or running, and as whom. **`FINISHED`** is the list of rules that already did their work on the item. There are no percentages, because fabrk cannot know how far a command is.
 - **`r`** tries a stuck item again, with every rule that gave up on it. For an item that is not stuck it says what blocks it. After `max_runs`, the count starts anew.
+- **`r` on a rule** runs it now: fabrk asks its source at once and starts every item that is ready, without `settle` and without the pause before a retry. `when`, `done_when`, `key` and the limits count as always, and stuck items stay stuck. An item that finds no free slot starts later without settling again. The last line then says what happened, for example `work: 2 started, 1 waits for a free slot`, and it stays in the events and the log as `now`. Without a running service nothing is asked, because the wish would come true at a moment that nobody expects.
 - **`s`** starts the service, or stops it after a question. In an output it switches autoscroll, as in the logs of k9s. Closing the screen stops nothing.
 
 **Secrets.** Everything on the screen is masked. A configuration with a mistake still gives the secrets that can be read: all of `secret.vars`, all `FABRK_VAR_*`, and the variables. Until the configuration was read once without a mistake, the output of runs is not shown, and the screen says why.
 
-**How it is built.** The screen only reads the files that fabrk writes anyway, so it also works while the service is stopped. The other way, a connection to the service, would show nothing then. `r` writes a small request file that the loop takes.
+**How it is built.** The screen only reads the files that fabrk writes anyway, so it also works while the service is stopped. The other way, a connection to the service, would show nothing then. `r` writes a small request file that the loop takes, and the answer to a rule comes back as an event.
 
 **Next step after it:** every run gets a tmux session, and `enter` on a run opens it. Opening a run is therefore one replaceable part. Editing the configuration, adding directories and ending a run from the screen come later.
 

@@ -26,6 +26,7 @@ type Source interface {
 	Look(ctx context.Context) app.Overview
 	Tail(ctx context.Context, dir, runID string) (string, error)
 	Retry(ctx context.Context, dir, rule, itemID string) error
+	RunNow(ctx context.Context, dir, rule string) error
 	Browse(ctx context.Context, link string) error
 	Start(ctx context.Context) error
 	Stop(ctx context.Context) error
@@ -88,6 +89,7 @@ type Screen struct {
 	busy     bool            // it starts or stops
 	notice   string
 	problem  bool // the notice is one
+	asked    *asked
 }
 
 type itemRef struct{ dir, id string }
@@ -128,7 +130,8 @@ type (
 	doneMsg struct {
 		notice string
 		err    error
-		served bool // it was about the service
+		served bool   // it was about the service
+		asked  *asked // the service still has to answer
 	}
 )
 
@@ -146,6 +149,7 @@ func (s *Screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		s.changes = nil
 		s.all, s.dirs, s.rules = allRows(s.view, "", s.at), Projects(s.view, s.at), Rules(s.view, s.at)
 		s.seen, s.seenBy, s.feeds = s.all, "", Sources(s.view, s.at)
+		s.takeAnswer()
 		// The next look waits for the end of this one, so a slow disk never piles them up.
 		return s, tea.Batch(tea.Tick(lookPause, func(time.Time) tea.Msg { return tickMsg{} }), s.readOutput())
 	case tickMsg:
@@ -155,6 +159,9 @@ func (s *Screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case doneMsg:
 		s.busy = s.busy && !msg.served
 		s.notice, s.problem = msg.notice, msg.err != nil
+		if msg.asked != nil && msg.err == nil {
+			s.asked = msg.asked
+		}
 		if msg.err != nil {
 			s.notice = app.Clean(msg.err.Error())
 		}

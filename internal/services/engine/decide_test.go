@@ -354,3 +354,42 @@ func TestVerdictNamesMissingParts(t *testing.T) {
 		})
 	}
 }
+
+func TestHurrySkipsThePauses(t *testing.T) {
+	slow, other := rule("slow"), rule("other")
+	slow.Settle, other.Settle = time.Hour, time.Hour
+	other.Source = "issues"
+	w := newWorld(slow, other).poll(wanted("a", "1"), wanted("b", "1"), item("no", fields{Key: "1"}))
+	w.Polls["issues"] = model.Poll{Started: w.Now, OK: true, Items: []model.Item{wanted("x", "1")}}
+	require.Empty(t, starts(w.decide()))
+
+	w.Hurry = map[string]bool{"slow": true}
+	decision := w.decide()
+	assert.Equal(t, []string{"slow/a"}, starts(decision), "only this rule, only what fits when, and only as many as the limit allows")
+	assert.Equal(t, model.VerdictLimit, verdict(t, decision, "slow", "b").State)
+
+	w.Hurry = nil
+	w.exit(1)
+	decision = w.poll(wanted("a", "1"), wanted("b", "1")).decide()
+	assert.Equal(t, []string{"slow/b"}, starts(decision), "what had no free slot does not settle again")
+	assert.Equal(t, model.VerdictRetry, verdict(t, decision, "slow", "a").State)
+
+	w.exit(0)
+	w.poll(wanted("a", "1"), wanted("b", "1"))
+	w.Hurry = map[string]bool{"slow": true}
+	decision = w.decide()
+	assert.Equal(t, []string{"slow/a"}, starts(decision), "the pause before a retry is skipped")
+	assert.Equal(t, model.VerdictDone, verdict(t, decision, "slow", "b").State, "finished work stays finished")
+}
+
+func TestHurryLeavesStuckItems(t *testing.T) {
+	never := rule("first")
+	never.Retries = 0
+	w := newWorld(never).poll(wanted("a", "1"))
+	w.decide()
+	w.exit(1)
+	w.Hurry = map[string]bool{"first": true}
+	decision := w.poll(wanted("a", "1")).decide()
+	assert.Empty(t, starts(decision))
+	assert.Equal(t, model.VerdictStuck, verdict(t, decision, "first", "a").State)
+}

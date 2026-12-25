@@ -294,3 +294,14 @@ func (m *Monitor) Retry(ctx context.Context, dir, rule, itemID string) error {
 	}
 	return project.app.Retry(ctx, rule, itemID)
 }
+
+// RunNow asks for a rule to run now.
+func (m *Monitor) RunNow(ctx context.Context, dir, rule string) error {
+	m.mu.Lock()
+	project, err := m.project(dir)
+	m.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return project.app.RunNow(ctx, rule)
+}

@@ -215,3 +215,12 @@ func TestLookKnowsEndedRunsWithoutAService(t *testing.T) {
 	l.project("p", model.Report{Time: time.Now(), Active: []model.Run{{ID: "r1", ItemID: "a"}}})
 	assert.True(t, l.monitor.Look(t.Context()).Projects[0].Ended["r1"])
 }
+
+func TestMonitorRunNow(t *testing.T) {
+	l := newLook(t)
+	app := l.project("p", model.Report{})
+	require.NoError(t, l.monitor.RunNow(t.Context(), app.Dir(), "work"))
+	got, err := app.state.TakeRequests(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, []model.Request{{Rule: "work"}}, got)
+}

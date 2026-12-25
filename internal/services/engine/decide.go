@@ -143,7 +143,17 @@ func (d *decision) decideItem(rule model.Rule, poll model.Poll, item model.Item,
 	if err := d.updateKey(rule, item); err != nil {
 		return verdict(model.VerdictError, "key: %s", err)
 	}
+	if d.in.Hurry[rule.Name] {
+		d.skipPauses(rule, item.ID)
+	}
 	return d.decideStart(rule, item, busy, verdict)
+}
+
+// skipPauses stays in the state, so an item that finds no free slot now does not settle again later.
+func (d *decision) skipPauses(rule model.Rule, itemID string) {
+	entry := d.entry(rule.Name, itemID)
+	entry.KeySince, entry.RetryAt = d.in.Now.Add(-rule.Settle), time.Time{}
+	d.setEntry(rule.Name, itemID, entry)
 }
 
 func whyRunning(rule model.Rule, run model.Run, item model.Item) string {

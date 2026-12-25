@@ -29,7 +29,8 @@ type session struct {
 	locks      map[string]string         // item id, who has it in another configuration
 	history    *history
 	pruned     time.Time
-	requests   []model.Request // taken, but not in the saved state yet
+	requests   []model.Request      // taken, but not in the saved state yet
+	hurried    map[string]time.Time // rule name, when a person wanted it to run now
 
 	sources     map[string]*sourceState
 	generation  int
@@ -45,6 +46,7 @@ type sourceState struct {
 	first   bool // its first items are not in the log yet
 	polling bool
 	next    time.Time
+	asked   time.Time // start of the last poll that ended, also of a failed one
 	err     string
 }
 
@@ -63,7 +65,7 @@ func (l *Loop) newSession(ctx context.Context, cfg model.Config) (*session, erro
 	}
 	s := &session{
 		Loop: l, state: state, active: active, cancelPolls: func() {},
-		identities: map[string]model.Identity{}, stops: map[string]time.Time{}, locks: map[string]string{},
+		identities: map[string]model.Identity{}, stops: map[string]time.Time{}, locks: map[string]string{}, hurried: map[string]time.Time{},
 		results: make(chan pollResult), history: newHistory(l, last),
 	}
 	s.use(ctx, cfg)
@@ -132,6 +134,10 @@ func (s *session) tick(ctx context.Context) {
 	}
 	in, retries := s.takeRequests(ctx, in)
 	events = append(events, retries...)
+	if len(s.hurried) > 0 {
+		s.startPolls() // a person waits, so not only at the next tick
+	}
+	in.Hurry = s.hurry()
 	decision := s.engine.Decide(in)
 	in.State = decision.State
 	actions = append(actions, decision.Actions...)
@@ -156,14 +162,16 @@ func (s *session) tick(ctx context.Context) {
 			s.stopRun(ctx, end.run) // its session may still be open
 		}
 	}
+	before := s.running()
 	for _, action := range actions {
 		s.carryOut(ctx, action)
 	}
+	s.tellHurried(ctx, in.Hurry, before, decision.Verdicts)
 	s.prune(ctx)
 	s.history.report(ctx, s.cfg, s.sources, s.active, s.explainLocks(decision.Verdicts))
 }
 
-// takeRequests frees the stuck items that a person wants to try again.
+// takeRequests frees the stuck items that a person wants to try again, and notes the rules that shall run now.
 func (s *session) takeRequests(ctx context.Context, in model.Snapshot) (model.Snapshot, []model.Event) {
 	requests, err := s.Loop.state.TakeRequests(ctx)
 	if err != nil {
@@ -172,6 +180,11 @@ func (s *session) takeRequests(ctx context.Context, in model.Snapshot) (model.Sn
 	s.requests = append(s.requests, requests...)
 	var events []model.Event
 	for _, request := range s.requests {
+		if request.ItemID == "" {
+			s.hurried[request.Rule] = now()
+			s.pollSoon(request.Rule)
+			continue
+		}
 		before := in.State.Entries[request.Rule][request.ItemID]
 		in.State = s.engine.Retry(in, request).State
 		if before.Stuck == "" || in.State.Entries[request.Rule][request.ItemID].Stuck != "" {
@@ -242,7 +255,7 @@ func (s *session) takeResults(ctx context.Context) {
 
 func (s *session) takeResult(ctx context.Context, result pollResult) {
 	current := s.sources[result.source]
-	current.polling = false
+	current.polling, current.asked = false, result.started
 	if result.err != nil {
 		if current.err != result.err.Error() {
 			s.logger.ErrorContext(ctx, "a poll failed", "source", result.source, "error", result.err)

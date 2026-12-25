@@ -40,6 +40,11 @@ func (f *fake) Retry(_ context.Context, dir, rule, itemID string) error {
 	return f.err
 }
 
+func (f *fake) RunNow(_ context.Context, dir, rule string) error {
+	f.calls = append(f.calls, "now "+dir+" "+rule)
+	return f.err
+}
+
 func (f *fake) Browse(_ context.Context, link string) error {
 	f.calls = append(f.calls, "browse "+link)
 	return f.err

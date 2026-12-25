@@ -9,7 +9,56 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/samber/lo"
+
+	"github.com/dmalykh/fabrk/internal/core/model"
 )
+
+// asked is a rule that shall run now. The service answers with an event.
+type asked struct {
+	dir, rule string
+	since     time.Time
+}
+
+func (s *Screen) pressRunNow() tea.Cmd {
+	rule, found := s.currentRule()
+	switch {
+	case !found:
+		return nil
+	case !s.view.Running:
+		s.notice, s.problem = "fabrk does not run, start it with s", true
+		return nil
+	}
+	wish := &asked{dir: rule.Dir, rule: rule.Name, since: time.Now()}
+	return func() tea.Msg {
+		return doneMsg{notice: rule.Name + ": asking the source…", err: s.source.RunNow(s.ctx, rule.Dir, rule.Name), asked: wish}
+	}
+}
+
+// currentRule is the rule that a key is about.
+func (s *Screen) currentRule() (RuleRow, bool) {
+	if s.page == pageRule {
+		return s.rule, true
+	}
+	shown, size, list := s.ruleRows(), s.layout(), s.lists[pageRules]
+	if len(shown.keys) == 0 {
+		return RuleRow{}, false
+	}
+	list.show(shown, size.width, size.height)
+	return lo.Find(s.rules, func(rule RuleRow) bool { return rule.key() == list.key })
+}
+
+// takeAnswer shows what came of a rule that shall run now.
+func (s *Screen) takeAnswer() {
+	if s.asked == nil {
+		return
+	}
+	answer, _, found := lo.FindLastIndexOf(s.project(s.asked.dir).Events, func(event model.Event) bool {
+		return event.Type == model.EventNow && event.Rule == s.asked.rule && event.Time.After(s.asked.since)
+	})
+	if found {
+		s.notice, s.problem, s.asked = answer.Rule+": "+answer.Reason, false, nil
+	}
+}
 
 // ruleRows lists the rules of all directories.
 func (s *Screen) ruleRows() *rows {

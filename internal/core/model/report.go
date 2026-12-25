@@ -17,6 +17,7 @@ const (
 	EventStuck  EventType = "stuck"
 	EventReload EventType = "reload"
 	EventRetry  EventType = "retry" // a person asked for it
+	EventNow    EventType = "now"   // a person asked for a rule, and this is what happened
 )
 
 // Event is one line of the history.

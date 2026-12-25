@@ -68,6 +68,7 @@ func newActions() []action {
 		{Binding: bind("l", "Output", "l"), about: "Output of the newest run", pages: []page{pageItems, pageItem}, menu: true, do: (*Screen).openNewest},
 		{Binding: bind("o", "Browser", "o"), about: "Open the page of an item; a click opens any link", pages: []page{pageItems, pageItem, pageOutput}, menu: true, do: (*Screen).openLink},
 		{Binding: bind("r", "Retry", "r"), about: "Try a stuck item again", pages: []page{pageItems, pageItem, pageOutput}, menu: true, do: (*Screen).pressRetry},
+		{Binding: bind("r", "Run now", "r"), about: "On a rule: run it now, without its pauses", pages: []page{pageRules, pageRule}, menu: true, do: (*Screen).pressRunNow},
 		{Binding: bind("w", "Waiting", "w"), about: "Also show what waits or is done", pages: filtered, menu: true, do: plain(func(s *Screen) { s.filter.Waiting = !s.filter.Waiting })},
 		{Binding: bind("s", "Autoscroll", "s"), about: "In the output: follow it, or stay", pages: []page{pageOutput}, menu: true, do: plain(func(s *Screen) { s.output.stay = !s.output.stay })},
 		{Binding: bind("s", "Start/stop", "s"), about: "Elsewhere: start or stop the service", pages: []page{pageItems, pageRules, pageSources, pageDirs, pageEvents, pageItem}, menu: true, do: (*Screen).pressService},

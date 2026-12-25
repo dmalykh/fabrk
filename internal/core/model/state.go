@@ -29,7 +29,7 @@ type Entry struct {
 	Unclear     bool      // the command exited before done_when was seen; the next poll decides
 }
 
-// Request is a wish of a person: try a stuck item again.
+// Request is a wish of a person: try a stuck item again, or run a rule now when there is no item.
 type Request struct{ Rule, ItemID string }
 
 // Clone returns a copy that shares nothing with s. Its maps are never nil.
