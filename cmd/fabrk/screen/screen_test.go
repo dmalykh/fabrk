@@ -442,6 +442,21 @@ func TestPrompt(t *testing.T) {
 	assert.Contains(t, p.sees(), "Items(", "backspace leaves an empty prompt")
 }
 
+func TestSettlingIsCounted(t *testing.T) {
+	view := sample()
+	view.Projects[0].Report.Verdicts[0] = verdict("review", "ui#48", model.VerdictSettling, "until 18:01")
+	p := open(t, view)
+	assert.Regexp(t, `Items: +1 running  2 queued  1 settling  1 stuck  1 w`, p.lines()[3])
+	assert.Regexp(t, `ui#48 +pr +Show the Clock +review +reviewer +settling +- +settles until 18:01`, p.sees())
+	p.press("/").write("ui#").press("enter")
+	assert.Regexp(t, `Items: +0 running  1 queued  1 settling  1 waiting `, p.lines()[3], "no zeros, there is little room")
+	p.press("esc").command("rules")
+	assert.Regexp(t, `RUNNING +QUEUED +SETTLING +STUCK`, p.sees())
+	assert.Regexp(t, `review +zeta +reviewer +prs +\S+ +- +1 +- +-`, p.sees())
+	p.command("dirs")
+	assert.Regexp(t, `QUEUED +SETTLING +STUCK`, p.sees())
+}
+
 func TestNeedsYouHasItsOwnColor(t *testing.T) {
 	view := sample()
 	view.Projects[0].Report.Attention = map[string]bool{"ui#1": true}

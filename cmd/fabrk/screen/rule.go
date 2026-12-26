@@ -70,12 +70,12 @@ func (s *Screen) ruleRows() *rows {
 	return &rows{
 		title: s.listTitle("Rules", len(rules)),
 		columns: []column{
-			{"RULE", 6, 24, 0, 0}, {"PROJECT", 6, 20, 3, 3}, {"IDENTITY", 8, 20, 4, 6}, {"SOURCE", 6, 20, 2, 2},
-			{"RUNNING", 7, 8, 0, 0}, {"QUEUED", 6, 6, 0, 5}, {"STUCK", 5, 5, 0, 4}, {"WAITING", 7, 7, 0, 1}, {"WHEN", 16, 300, 1, 7},
+			{"RULE", 6, 24, 0, 0}, {"PROJECT", 6, 20, 3, 3}, {"IDENTITY", 8, 20, 4, 7}, {"SOURCE", 6, 20, 2, 2},
+			{"RUNNING", 7, 8, 0, 0}, {"QUEUED", 6, 6, 0, 6}, {"SETTLING", 8, 8, 0, 5}, {"STUCK", 5, 5, 0, 4}, {"WAITING", 7, 7, 0, 1}, {"WHEN", 16, 300, 1, 8},
 		},
 		cells: lo.Map(rules, func(rule RuleRow, _ int) []string {
 			return []string{
-				rule.Name, rule.Project, rule.Identity, rule.Source, rule.Limit(), numberOrDash(rule.Counts[Queued]), numberOrDash(rule.Counts[Stuck]),
+				rule.Name, rule.Project, rule.Identity, rule.Source, rule.Limit(), numberOrDash(rule.Counts[Queued]), numberOrDash(rule.Counts[Settling]), numberOrDash(rule.Counts[Stuck]),
 				numberOrDash(rule.Counts[Waiting] + rule.Counts[NeedsYou]), whenOf(rule),
 			}
 		}),
@@ -88,7 +88,7 @@ func (s *Screen) ruleRows() *rows {
 				return yours
 			case counts[Running] > 0:
 				return good
-			case counts[Queued] > 0:
+			case counts[Queued]+counts[Settling] > 0:
 				return soon
 			default:
 				return lipgloss.NewStyle()
@@ -116,7 +116,7 @@ func (s *Screen) showRule(text *sheet) (title string) {
 	}
 	rule := s.rule
 	title = fmt.Sprintf("Rule(%s/%s)", rule.Project, rule.Name)
-	counts := lo.FilterMap([]State{Running, Stuck, Mistake, NeedsYou, Queued, Waiting, Done}, func(state State, _ int) (string, bool) {
+	counts := lo.FilterMap([]State{Running, Stuck, Mistake, NeedsYou, Queued, Settling, Waiting, Done}, func(state State, _ int) (string, bool) {
 		return fmt.Sprintf("%d %s", rule.Counts[state], state), rule.Counts[state] > 0
 	})
 	text.fact("Items", lo.CoalesceOrEmpty(strings.Join(counts, "  "), "none"))

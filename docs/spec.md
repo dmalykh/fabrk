@@ -356,16 +356,16 @@ For every item that a source prints, fabrk can say what happens with it, why, an
 **The log** has only what happens, one line each:
 
 ```
-18:09:40  my-org  · source  issues                117 items: 1 starting, 116 waiting
-18:09:40  my-org  ▶ start   product#174           implement  as writer, run k3m9x2p7q4ab
-18:32:20  my-org  ✓ end     product#174           implement  22m40s
-18:32:57  my-org  + new     backend#71
-18:32:57  my-org  … queued  backend#71            review    settles until 18:34:57
-18:40:48  my-org  ✗ failed  backend#71            review    exit 1 after 1m34s, run l6wuypunp7mm
+18:09:40  my-org  · source    issues                117 items: 1 starting, 116 waiting
+18:09:40  my-org  ▶ start     product#174           implement  as writer, run k3m9x2p7q4ab
+18:32:20  my-org  ✓ end       product#174           implement  22m40s
+18:32:57  my-org  + new       backend#71
+18:32:57  my-org  … settling  backend#71            review    settles until 18:34:57
+18:40:48  my-org  ✗ failed    backend#71            review    exit 1 after 1m34s, run l6wuypunp7mm
 ```
 
 - The first poll of a source is one line with counts. After that, each new item has a line.
-- **Queued** means that the conditions are true and the item starts by itself: after `settle`, when a slot is free, or at the time of a retry. **Waiting** means that a condition is false. The log does not say why an item waits; the screen and the history do.
+- **Queued** means that the conditions are true and the item starts by itself: when a slot is free, or at the time of a retry. **Settling** means the same, but the item starts when the `settle` time of the rule is over. **Waiting** means that a condition is false. The log does not say why an item waits; the screen and the history do.
 - An item is shown with its name (`name` of the source, or what the driver gives), or else with its `id`.
 - A project in a folder called `.fabrk` has the name of the parent folder.
 
@@ -382,26 +382,26 @@ For every item that a source prints, fabrk can say what happens with it, why, an
 Service:  running since 18:09                          <?>     Help     <r> Retry        <i> Identity   <0> all
 Project:  all                                          <:q>    Quit     <w> Waiting                     <1> backend
 Identity: all                                          <q>     Back     <s> Start/stop                  <2> ui
-Items:    1 running  2 queued  0 stuck  114 waiting    <enter> Open     </> Filter
+Items:    1 running  1 queued  1 settling  114 waiting <enter> Open     </> Filter
 Problems: no problems                                  <l>     Output   <:> Command
 ┌────────────────────────────────────────────────────────── Items(all)[3] ───────────────────────────────────────────────────────────┐
 │ ITEM         TYPE   TITLE                 RULE    IDENTITY  STATE       FINISHED           WHY                                     │
 │ backend#315  pr     Add the health check  fix     writer    running 4m  review ✓           as writer                               │
-│ design#135   pr     Design of the queue   review  reviewer  queued      review ✓ → fix ✓   settles until 18:34:57                  │
 │ ui#85        issue  Show the clock        work    writer    queued      -                  no free slot, limit: 3 in total         │
+│ design#135   pr     Design of the queue   review  reviewer  settling    review ✓ → fix ✓   settles until 18:34:57                  │
 └────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 <items>
 ```
 
-- **Items** of all added directories are in one list. An item has one line, for the rule whose state comes first: running, stuck, mistake, needs you, queued, waiting, done. Waiting and done items are hidden until `w`. Of the waiting ones, those with the fewest false conditions come first. `WHY` shows the first false condition as `needs …, now …` and how many more there are.
+- **Items** of all added directories are in one list. An item has one line, for the rule whose state comes first: running, stuck, mistake, needs you, queued, settling, waiting, done. Waiting and done items are hidden until `w`. Of the waiting ones, those with the fewest false conditions come first. `WHY` shows the first false condition as `needs …, now …` and how many more there are.
 - **Needs you** is an item that waits or is done while `attention` of its source is true. fabrk cannot know by itself what a person has to do, so the configuration says it.
-- **Directories** are a second list (`:dirs`), with state, runs, queued and stuck items, and configuration errors. `enter` shows the items of one. **Events** of all directories are a third one (`:events`).
+- **Directories** are a second list (`:dirs`), with state, runs, queued, settling and stuck items, and configuration errors. `enter` shows the items of one. **Events** of all directories are a third one (`:events`).
 - **Keys** are those of k9s wherever both have the same thing. `q` and `esc` go back and never leave the screen; `:q`, `:quit` and `ctrl-c` leave it. `:` opens the prompt, which shows the commands that fit what is written; `tab` completes one, `-` is the last list, `[` and `]` go through the lists. `d` or `enter` opens an item, `l` the output of its newest run.
 - **Moving:** arrows, `j`, `k`, `g`, `G`, `ctrl-f`, `ctrl-b` and the mouse wheel.
 - **Links:** `o` opens the page of an item in the browser: its field `url`, or else its `id` when that is a link. The item page shows the link, and a click on any link on the screen opens it. The link under the mouse is underlined, and OSC 22 asks the terminal for a hand. Only `http` and `https` are opened. A link that is cut or wrapped is not opened, because its address would be wrong.
 - **Filters:** `0` to `9` or `p` project, `t` type, `R` rule, `i` identity, `/` text. They work together, and `q` or `esc` clears them.
 - **`enter`** opens an item: every rule with all its conditions, each with `✓` or `✗` and the current value of a false one, its runs and its history. `enter` on a run follows its output. For a run that ended and wrote `FABRK_OUTPUT`, it shows that file.
-- **Rules** are a list too (`:rules`): identity, source, running commands and their limit, queued, stuck and waiting items, and the condition. `enter` shows the items of a rule, `d` all its settings as written in the HCL, and for each condition how many items it holds back. With a rule as filter, an item is shown as this rule sees it, also when another rule is running.
+- **Rules** are a list too (`:rules`): identity, source, running commands and their limit, queued, settling, stuck and waiting items, and the condition. `enter` shows the items of a rule, `d` all its settings as written in the HCL, and for each condition how many items it holds back. With a rule as filter, an item is shown as this rule sees it, also when another rule is running.
 - **Sources** are one more list (`:sources`): identity, driver or command, number of items, interval, next poll, the result of the last one, rules, and what it asks for. `enter` shows the items of a source, `d` all its settings as written.
 - **The prompt** `:` shows the commands that fit next to the cursor, and all of them when none does.
 - **`RULE`** and `IDENTITY` say which rule is next or running, and as whom. **`FINISHED`** is the list of rules that already did their work on the item. There are no percentages, because fabrk cannot know how far a command is.

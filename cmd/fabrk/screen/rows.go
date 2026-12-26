@@ -27,12 +27,13 @@ const (
 	Mistake
 	NeedsYou // attention of its source is true, and nothing goes on by itself
 	Queued
+	Settling
 	Waiting
 	Done
 )
 
 func (s State) String() string {
-	return [...]string{"running", "stuck", "mistake", "needs you", "queued", "waiting", "done"}[s]
+	return [...]string{"running", "stuck", "mistake", "needs you", "queued", "settling", "waiting", "done"}[s]
 }
 
 // Row is one item with the rule that matters most.
@@ -160,17 +161,16 @@ func projectRows(project app.ProjectView, only string, now time.Time) []Row {
 }
 
 func stateOf(verdict model.Verdict) State {
-	if _, queued := verdict.Queued(); queued {
-		return Queued
-	}
 	switch verdict.State {
+	case model.VerdictSettling:
+		return Settling
 	case model.VerdictRunning:
 		return Running
 	case model.VerdictStuck:
 		return Stuck
 	case model.VerdictError:
 		return Mistake
-	case model.VerdictStart:
+	case model.VerdictStart, model.VerdictRetry, model.VerdictLimit:
 		return Queued
 	case model.VerdictDone:
 		return Done
@@ -211,6 +211,8 @@ func noRetry(row Row, verdicts []model.Verdict) string {
 		return row.Name + " runs now, there is nothing to retry"
 	case Queued:
 		return row.Name + " starts by itself, there is nothing to retry: " + row.Why
+	case Settling:
+		return row.Name + " starts by itself, " + row.Why + "; r on " + row.Rule + " in :rules starts it now"
 	case Mistake:
 		return "a retry does not help, " + row.Rule + " has a mistake: " + row.Why
 	}
@@ -313,6 +315,7 @@ type ProjectRow struct {
 	LastEvent string
 	Items     int
 	Queued    int
+	Settling  int
 	Stuck     int
 }
 
@@ -326,7 +329,7 @@ func Projects(view app.Overview, now time.Time) []ProjectRow {
 			return row
 		}
 		_, counts := Rows(app.Overview{Projects: []app.ProjectView{project}}, Filter{}, now)
-		row.Queued, row.Stuck = counts[Queued], counts[Stuck]
+		row.Queued, row.Settling, row.Stuck = counts[Queued], counts[Settling], counts[Stuck]
 		row.Runs = fmt.Sprintf("%d/%d", lo.CountBy(report.Active, func(run model.Run) bool { return !run.Interactive && !project.Ended[run.ID] }), report.MaxParallel)
 		row.Items = len(lo.Uniq(lo.FlatMap(report.Sources, func(source model.SourceReport, _ int) []string { return source.ItemIDs })))
 		if project.Running && len(report.Sources) > 0 {

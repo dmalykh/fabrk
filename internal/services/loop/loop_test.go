@@ -556,7 +556,7 @@ func TestLogShowsWhatHappens(t *testing.T) {
 	assert.Equal(t, "start | repo#3 | review | as writer, run "+third.ID, got[7])
 }
 
-func TestLogSaysQueuedOnce(t *testing.T) {
+func TestLogSaysSettlingOnce(t *testing.T) {
 	log := &lines{}
 	f := newFixture(t)
 	f.log = log
@@ -572,7 +572,7 @@ func TestLogSaysQueuedOnce(t *testing.T) {
 	require.Len(t, got, 4)
 	assert.Equal(t, []string{"source | prs | no items", "new | a"}, got[:2])
 	for _, line := range got[2:] {
-		assert.Contains(t, line, "queued | a | review | settles until ")
+		assert.Contains(t, line, "settling | a | review | settles until ")
 	}
 }
 
@@ -587,6 +587,16 @@ func TestLogCountsFirstPoll(t *testing.T) {
 	got := log.all()
 	require.Len(t, got, 2)
 	assert.Equal(t, "source | prs | 3 items: 1 starting, 2 queued", got[0])
+}
+
+func TestLogCountsSettlingItems(t *testing.T) {
+	log := &lines{}
+	f := newFixture(t, item("a", "key", "k"), item("b", "key", "k"))
+	f.log = log
+	f.cfg.Rules[0].Settle = time.Hour
+	f.run(t)
+	eventually(t, func() bool { return len(log.all()) == 1 })
+	assert.Equal(t, "source | prs | 2 items: 2 settling", log.all()[0])
 }
 
 func TestLogSaysMistakeOnce(t *testing.T) {

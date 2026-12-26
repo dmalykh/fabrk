@@ -38,9 +38,9 @@ func TestTypeAndRuleKeys(t *testing.T) {
 func TestRulesList(t *testing.T) {
 	p := open(t, withRules()).command("rules")
 	assert.Contains(t, p.sees(), "Rules(all)[6]")
-	assert.Regexp(t, `RULE +PROJECT +IDENTITY +SOURCE +RUNNING +QUEUED +STUCK +WAITING +WHEN`, p.sees())
-	assert.Regexp(t, `review +zeta +reviewer +prs +0/2 +1 +- +- +item.ready && !item.draft`, p.sees())
-	assert.Regexp(t, `work +alpha +writer +issues +1 +- +- +- +always`, p.sees())
+	assert.Regexp(t, `RULE +PROJECT +IDENTITY +SOURCE +RUNNING +QUEUED +SETTLING +STUCK +WAITING +WHEN`, p.sees())
+	assert.Regexp(t, `review +zeta +reviewer +prs +0/2 +1 +- +- +- +item.ready && !item.draft`, p.sees())
+	assert.Regexp(t, `work +alpha +writer +issues +1 +- +- +- +- +always`, p.sees())
 
 	p.press("i")
 	assert.Contains(t, p.sees(), "Rules(reviewer)[2]")
@@ -87,7 +87,7 @@ func TestRulePageCountsWhatIsFalse(t *testing.T) {
 	}
 	view.Projects[0].Report.Attention = map[string]bool{"a": true}
 	p := open(t, view).command("rules")
-	assert.Regexp(t, `review +zeta +reviewer +prs +0/2 +- +- +2 `, p.sees(), "an item that needs you waits too")
+	assert.Regexp(t, `review +zeta +reviewer +prs +0/2 +- +- +- +2 `, p.sees(), "an item that needs you waits too")
 	p.press("down", "d")
 	assert.Regexp(t, `Items +1 needs you  1 waiting  1 done`, p.sees())
 	assert.Regexp(t, `false for 2 of 3 +item.ready +│\n│ +false for 1 of 3 +!item.draft `, p.sees())

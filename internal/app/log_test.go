@@ -23,9 +23,9 @@ func TestLogLines(t *testing.T) {
 		got = append(got, strings.TrimSuffix(line[10:], "\n"))
 	}
 	assert.Equal(t, []string{
-		"demo  ▶ start   repo#1                work      as writer",
-		"demo  ✓ end     a-longer-repo#123     review    1m11s",
-		"demo  + new     repo#2",
+		"demo  ▶ start     repo#1                work      as writer",
+		"demo  ✓ end       a-longer-repo#123     review    1m11s",
+		"demo  + new       repo#2",
 		"demo  ERROR  a poll failed  source=prs  error=no network",
 	}, got)
 }
@@ -33,5 +33,17 @@ func TestLogLines(t *testing.T) {
 func TestName(t *testing.T) {
 	for dir, want := range map[string]string{"/work/demo": "demo", "/work/demo/.fabrk": "demo", "/.fabrk": ".fabrk"} {
 		assert.Equal(t, want, nameOf(dir), dir)
+	}
+}
+
+func TestLogColumnsStayInLine(t *testing.T) {
+	var out bytes.Buffer
+	log := slog.New(newLineHandler(&out))
+	for message := range symbols {
+		log.Info(message, "item", "repo#1", "rule", "work", "reason", "x")
+	}
+	for line := range strings.Lines(out.String()) {
+		assert.Contains(t, line[len("18:00:00"):], "  repo#1                work      x\n")
+		assert.Equal(t, 22, len([]rune(line[:strings.Index(line, "repo#1")])), line)
 	}
 }

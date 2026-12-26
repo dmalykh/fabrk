@@ -93,6 +93,7 @@ var groups = []struct {
 	{"running", is(model.VerdictRunning)},
 	{"stuck", is(model.VerdictStuck)},
 	{"with a mistake", is(model.VerdictError)},
+	{"settling", is(model.VerdictSettling)},
 	{"queued", func(verdict model.Verdict) bool { _, queued := verdict.Queued(); return queued }},
 	{"waiting", func(model.Verdict) bool { return true }},
 }
@@ -166,7 +167,7 @@ func (h *history) tellQueued(ctx context.Context, cfg model.Config, sources map[
 		case queued && h.queued[key] != version:
 			h.queued[key] = version
 			if !sources[ruleSource(cfg, verdict.Rule)].first { // the first ones are only counted
-				h.tell(ctx, "queued", verdict.Label(), verdict.Rule, reason)
+				h.tell(ctx, lo.Ternary(verdict.State == model.VerdictSettling, "settling", "queued"), verdict.Label(), verdict.Rule, reason)
 			}
 		case !queued && verdict.State != model.VerdictPoll:
 			delete(h.queued, key)

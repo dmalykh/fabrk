@@ -157,7 +157,8 @@ func TestRetryKeySaysWhatBlocks(t *testing.T) {
 		"one rule":       {[]model.Verdict{waits("fix", label)}, `nothing failed, so there is nothing to retry: fix waits until !contains(item.labels, "hold")`},
 		"the same block": {[]model.Verdict{waits("review", label), waits("fix", label), waits("merge", label, open3)}, `nothing to retry: review and fix wait until !contains(item.labels, "hold")`},
 		"several":        {[]model.Verdict{waits("merge", open3, label)}, `merge waits until item.open and !contains(item.labels, "hold")`},
-		"queued":         {[]model.Verdict{verdict("fix", "b#7", model.VerdictSettling, "until 16:05")}, "b#7 starts by itself, there is nothing to retry: settles until 16:05"},
+		"queued":         {[]model.Verdict{verdict("fix", "b#7", model.VerdictLimit, "limit: 3 in total")}, "b#7 starts by itself, there is nothing to retry: no free slot, limit: 3 in total"},
+		"settling":       {[]model.Verdict{verdict("fix", "b#7", model.VerdictSettling, "until 16:05")}, "b#7 starts by itself, settles until 16:05; r on fix in :rules starts it now"},
 		"done":           {[]model.Verdict{verdict("fix", "b#7", model.VerdictDone, "done_when is true")}, "nothing failed, so there is nothing to retry: fix, done_when is true"},
 		"mistake":        {[]model.Verdict{verdict("fix", "b#7", model.VerdictError, "no field x")}, "a retry does not help, fix has a mistake: no field x"},
 	} {

@@ -97,18 +97,18 @@ After an upgrade run `fabrk stop` and `fabrk start`, because the service goes on
 Service:  running since 18:09                          <?>     Help     <r> Retry        <i> Identity   <0> all
 Project:  all                                          <:q>    Quit     <w> Waiting                     <1> backend
 Identity: all                                          <q>     Back     <s> Start/stop                  <2> ui
-Items:    1 running  2 queued  0 stuck  114 waiting    <enter> Open     </> Filter
+Items:    1 running  1 queued  1 settling  114 waiting <enter> Open     </> Filter
 Problems: no problems                                  <l>     Output   <:> Command
 ┌────────────────────────────────────────────────────────── Items(all)[3] ───────────────────────────────────────────────────────────┐
 │ ITEM         TYPE   TITLE                 RULE    IDENTITY  STATE       FINISHED           WHY                                     │
 │ backend#315  pr     Add the health check  fix     writer    running 4m  review ✓           as writer                               │
-│ design#135   pr     Design of the queue   review  reviewer  queued      review ✓ → fix ✓   settles until 18:34:57                  │
 │ ui#85        issue  Show the clock        work    writer    queued      -                  no free slot, limit: 3 in total         │
+│ design#135   pr     Design of the queue   review  reviewer  settling    review ✓ → fix ✓   settles until 18:34:57                  │
 └────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 <items>
 ```
 
-- **Queued** items start by themselves. **Waiting** items have a condition that is still false: `w` shows them, with the first false condition and how many more there are. Those closest to starting come first.
+- **Queued** items start by themselves as soon as they can: when a slot is free, or at the time of a retry. **Settling** items start by themselves too, when the `settle` time of their rule is over. **Waiting** items have a condition that is still false: `w` shows them, with the first false condition and how many more there are. Those closest to starting come first.
 - **Items that need you** have their own color and show at once. You say which ones with [`attention`](docs/configuration.md#source) in a source, for example `attention = contains(item.labels, "needs-owner")`.
 
 The keys are those of [k9s](https://k9scli.io) wherever both have the same thing.
@@ -126,10 +126,10 @@ The keys are those of [k9s](https://k9scli.io) wherever both have the same thing
 The log of the service is in `~/.fabrk/service.log`:
 
 ```
-18:32:57  demo  + new     backend#315
-18:32:57  demo  … queued  backend#315           review    settles until 18:34:57
-18:34:58  demo  ▶ start   backend#315           review    as reviewer, run dyiki662l6xh
-18:39:05  demo  ✓ end     backend#315           review    4m7s
+18:32:57  demo  + new       backend#315
+18:32:57  demo  … settling  backend#315           review    settles until 18:34:57
+18:34:58  demo  ▶ start     backend#315           review    as reviewer, run dyiki662l6xh
+18:39:05  demo  ✓ end       backend#315           review    4m7s
 ```
 
 For scripts, `.fabrk/report.json` in the project has the current picture, `.fabrk/events.jsonl` the history, and `.fabrk/runs/<run-id>/` the output of a run.

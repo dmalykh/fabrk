@@ -60,7 +60,9 @@ func TestStateAndWhy(t *testing.T) {
 		"starts":          {[]model.Verdict{verdict("review", "a", waits, "x", "x"), verdict("fix", "a", model.VerdictStart, "")}, Queued, "fix", "starts now"},
 		"stuck first":     {[]model.Verdict{verdict("review", "a", model.VerdictSettling, "until 18:01"), verdict("fix", "a", model.VerdictStuck, "failed 4 times")}, Stuck, "fix", "failed 4 times"},
 		"mistake":         {[]model.Verdict{verdict("review", "a", model.VerdictError, "when: no field x"), verdict("fix", "a", waits, "x", "x")}, Mistake, "review", "when: no field x"},
-		"settles":         {[]model.Verdict{verdict("review", "a", model.VerdictSettling, "until 18:01")}, Queued, "review", "settles until 18:01"},
+		"settles":         {[]model.Verdict{verdict("review", "a", model.VerdictSettling, "until 18:01")}, Settling, "review", "settles until 18:01"},
+		"retries":         {[]model.Verdict{verdict("review", "a", model.VerdictRetry, "at 18:01")}, Queued, "review", "retries at 18:01"},
+		"slot first":      {[]model.Verdict{verdict("review", "a", model.VerdictSettling, "until 18:01"), verdict("fix", "a", model.VerdictLimit, "limit: 3 in total")}, Queued, "fix", "no free slot, limit: 3 in total"},
 		"no slot":         {[]model.Verdict{verdict("review", "a", model.VerdictLimit, "limit: 3 in total")}, Queued, "review", "no free slot, limit: 3 in total"},
 		"one missing":     {[]model.Verdict{verdict("review", "a", waits, "x", "x")}, Waiting, "review", "needs x"},
 		"three missing":   {[]model.Verdict{verdict("review", "a", waits, "x and y and z", "x", "y", "z")}, Waiting, "review", "needs x  +2 more"},
@@ -158,6 +160,23 @@ func TestItemsThatNeedAPerson(t *testing.T) {
 	assert.Equal(t, []State{Stuck, NeedsYou, NeedsYou, Queued}, lo.Map(rows, func(row Row, _ int) State { return row.State }))
 	assert.Equal(t, map[State]int{Stuck: 1, NeedsYou: 2, Queued: 1, Waiting: 1}, counts)
 	assert.Equal(t, "needs you", rows[1].StateText())
+}
+
+func TestSettlingItems(t *testing.T) {
+	report := model.Report{
+		Time: t0,
+		Verdicts: []model.Verdict{
+			verdict("fix", "waits", model.VerdictWaits, "x", "x"), verdict("fix", "settles", model.VerdictSettling, "until 18:01"), verdict("fix", "starts", model.VerdictStart, ""),
+		},
+		Attention: map[string]bool{"settles": true},
+	}
+	view := overview(project("p", report))
+	rows, counts := Rows(view, Filter{}, t0)
+	assert.Equal(t, []string{"starts", "settles"}, names(rows), "shown without w, after what is ready")
+	assert.Equal(t, map[State]int{Queued: 1, Settling: 1, Waiting: 1}, counts)
+	assert.Equal(t, "settling", rows[1].StateText())
+	dir := Projects(view, t0)[0]
+	assert.Equal(t, []int{1, 1}, []int{dir.Queued, dir.Settling})
 }
 
 func TestClosestItemsFirst(t *testing.T) {

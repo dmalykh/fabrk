@@ -35,7 +35,8 @@ const (
   stuck      fabrk gave up, r tries again
   mistake    a condition cannot be read
   needs you  attention of its source is true
-  queued     it starts by itself
+  queued     it starts by itself, as soon as it can
+  settling   it starts by itself when settle is over
   waiting    a condition is false
   done       nothing to do`
 )
@@ -232,13 +233,17 @@ func (s *Screen) since() string {
 
 func (s *Screen) countText() string {
 	_, counts := pick(s.items(), s.filter)
-	needed := counts[NeedsYou]
+	needed, settling := counts[NeedsYou], counts[Settling]
+	roomy := needed+settling == 0
 	parts := []string{good.Render(fmt.Sprintf("%d running", counts[Running]))}
 	// There is only room for all of them when the zeros leave.
-	if needed == 0 || counts[Queued] > 0 {
+	if roomy || counts[Queued] > 0 {
 		parts = append(parts, soon.Render(fmt.Sprintf("%d queued", counts[Queued])))
 	}
-	if needed == 0 || counts[Stuck] > 0 {
+	if settling > 0 {
+		parts = append(parts, soon.Render(fmt.Sprintf("%d settling", settling)))
+	}
+	if roomy || counts[Stuck] > 0 {
 		parts = append(parts, paint(alarm, counts[Stuck], "stuck"))
 	}
 	if needed > 0 {
@@ -404,16 +409,16 @@ func (s *Screen) itemsRows() *rows {
 }
 
 func colorOf(state State) lipgloss.Style {
-	return [...]lipgloss.Style{good, alarm, alarm, yours, soon, faint, faint}[state]
+	return [...]lipgloss.Style{good, alarm, alarm, yours, soon, soon, faint, faint}[state]
 }
 
 func (s *Screen) dirRows() *rows {
 	count := func(count int) string { return lo.Ternary(count == 0, "-", strconv.Itoa(count)) }
 	return &rows{
 		title:   fmt.Sprintf("Dirs(all)[%d]", len(s.dirs)),
-		columns: []column{{"DIRECTORY", 10, 30, 0, 0}, {"STATE", 12, 80, 0, 0}, {"RUNS", 4, 8, 4, 4}, {"ITEMS", 5, 6, 3, 3}, {"QUEUED", 6, 6, 5, 5}, {"STUCK", 5, 5, 6, 6}, {"NEXT POLL", 9, 9, 2, 2}, {"LAST EVENT", 10, 50, 1, 1}},
+		columns: []column{{"DIRECTORY", 10, 30, 0, 0}, {"STATE", 12, 80, 0, 0}, {"RUNS", 4, 8, 4, 4}, {"ITEMS", 5, 6, 3, 3}, {"QUEUED", 6, 6, 6, 6}, {"SETTLING", 8, 8, 5, 5}, {"STUCK", 5, 5, 7, 7}, {"NEXT POLL", 9, 9, 2, 2}, {"LAST EVENT", 10, 50, 1, 1}},
 		cells: lo.Map(s.dirs, func(row ProjectRow, _ int) []string {
-			return []string{row.Name, row.State, row.Runs, count(row.Items), count(row.Queued), count(row.Stuck), row.NextPoll, row.LastEvent}
+			return []string{row.Name, row.State, row.Runs, count(row.Items), count(row.Queued), count(row.Settling), count(row.Stuck), row.NextPoll, row.LastEvent}
 		}),
 		keys:  lo.Map(s.dirs, func(row ProjectRow, _ int) string { return row.Dir }),
 		color: func(index int) lipgloss.Style { return lo.Ternary(s.dirs[index].Problem, alarm, lipgloss.NewStyle()) },
