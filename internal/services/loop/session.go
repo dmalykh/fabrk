@@ -32,6 +32,11 @@ type session struct {
 	requests   []model.Request      // taken, but not in the saved state yet
 	hurried    map[string]time.Time // rule name, when a person wanted it to run now
 
+	changed  bool            // something happened since the last decision
+	decided  time.Time       // the last decision
+	next     time.Time       // when the time alone changes it, zero = never
+	verdicts []model.Verdict // of it
+
 	sources     map[string]*sourceState
 	generation  int
 	pollContext context.Context
@@ -93,7 +98,7 @@ func (s *session) recover(ctx context.Context) {
 func (s *session) use(ctx context.Context, cfg model.Config) {
 	s.cancelPolls()
 	s.pollContext, s.cancelPolls = context.WithCancel(ctx)
-	s.cfg = cfg
+	s.cfg, s.changed = cfg, true
 	s.generation++
 	s.sources = lo.SliceToMap(cfg.Sources, func(source model.Source) (string, *sourceState) { return source.Name, &sourceState{} })
 	for _, rule := range cfg.Rules {
@@ -138,15 +143,24 @@ func (s *session) tick(ctx context.Context) {
 		s.startPolls() // a person waits, so not only at the next tick
 	}
 	in.Hurry = s.hurry()
+	if len(ended)+len(s.requests)+len(in.Hurry) == 0 && !s.isDue(in.Now) {
+		s.prune(ctx)
+		s.history.report(ctx, s.cfg, s.sources, s.active, s.explainLocks(s.verdicts))
+		return
+	}
 	decision := s.engine.Decide(in)
 	in.State = decision.State
 	actions = append(actions, decision.Actions...)
+	// What was decided can lead to another decision, so only one without any effect is the last.
+	changed := len(actions) > 0 || !reflect.DeepEqual(in.State, s.state)
 
 	// Saved first: after a crash in between, the next start decides the same again.
 	if err := s.save(ctx, in.State); err != nil {
 		s.logger.ErrorContext(ctx, "the state cannot be saved, nothing is started", "error", err)
+		s.changed = true
 		return
 	}
+	s.changed, s.decided, s.next, s.verdicts = changed, in.Now, decision.Next, decision.Verdicts
 	s.active, s.requests = in.Active, nil
 	for index, event := range events {
 		s.history.add(ctx, event)
@@ -169,6 +183,12 @@ func (s *session) tick(ctx context.Context) {
 	s.tellHurried(ctx, in.Hurry, before, decision.Verdicts)
 	s.prune(ctx)
 	s.history.report(ctx, s.cfg, s.sources, s.active, s.explainLocks(decision.Verdicts))
+}
+
+// isDue says if a new decision can differ from the last one. Without it, every item would be read again for every rule at each tick.
+func (s *session) isDue(at time.Time) bool {
+	clockWentBack := at.Before(s.decided)
+	return s.changed || clockWentBack || !s.next.IsZero() && !at.Before(s.next)
 }
 
 // takeRequests frees the stuck items that a person wants to try again, and notes the rules that shall run now.
@@ -260,6 +280,7 @@ func (s *session) takeResults(ctx context.Context) {
 }
 
 func (s *session) takeResult(ctx context.Context, result pollResult) {
+	s.changed = true
 	current := s.sources[result.source]
 	current.polling, current.asked = false, result.started
 	if result.err != nil {

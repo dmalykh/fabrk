@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -811,4 +812,39 @@ func TestRunNowWithoutTheSource(t *testing.T) {
 	eventually(t, func() bool { return len(f.events(model.EventNow)) == 1 })
 	assert.Equal(t, []string{"now  the source prs cannot be asked"}, f.events(model.EventNow))
 	assert.Equal(t, 2, f.answers.count())
+}
+
+func TestIdleLoopDecidesNothing(t *testing.T) {
+	f := newFixture(t, item("a", "key", "1"))
+	f.cfg.Sources[0].Every = time.Hour
+	var looks atomic.Int64
+	f.cfg.Rules[0].When = mock.Condition(func(model.Item) (bool, error) {
+		looks.Add(1)
+		return false, nil
+	})
+	f.run(t)
+	require.Eventually(t, func() bool { return looks.Load() > 0 }, soon, time.Millisecond)
+	time.Sleep(quiet)
+	before := looks.Load()
+	time.Sleep(quiet)
+	assert.Equal(t, before, looks.Load(), "nothing changed, so nobody has to look again")
+}
+
+func TestRuleSeesAtOnceThatALaterOneGaveUp(t *testing.T) {
+	f := newFixture(t, item("a", "key", "1"))
+	f.cfg.Sources[0].Every = time.Hour // so nothing but the decision itself can lead to the next one
+	vote, ask := rule(t, "vote"), rule(t, "ask")
+	ask.MaxRuns = 1
+	vote.Results = true
+	vote.When = mock.Condition(func(item model.Item) (bool, error) {
+		return item.Runs["ask"].Ended && !item.Runs["ask"].OK, nil
+	})
+	f.cfg.Rules = []model.Rule{vote, ask}
+	f.run(t)
+	f.runner.End(f.waitRuns(t, 1)[0].ID, 0)
+	eventually(t, func() bool { return f.answers.count() == 2 })
+
+	f.answers.set(nil, item("a", "key", "2"))
+	require.NoError(t, f.store.AddRequest(t.Context(), model.Request{Source: "prs"}))
+	assert.Equal(t, "vote", f.waitRuns(t, 2)[1].Rule)
 }
