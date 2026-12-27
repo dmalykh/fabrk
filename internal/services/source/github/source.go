@@ -59,7 +59,7 @@ func New(logger *slog.Logger, cfg Config) *Source {
 // settings are the attributes of the source block.
 type settings struct {
 	Query    string `json:"query"`
-	Reviewer string `json:"reviewer"` // whose review counts; empty: everybody's but the author's
+	Reviewer string `json:"reviewer"` // whose review counts; empty: of everybody who can push, but not the author's
 	Project  int    `json:"project"`  // the number of the board that gives the status
 
 	QuestionLabel string   `json:"question_label"` // an item with it waits for the owner

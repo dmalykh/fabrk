@@ -22,7 +22,7 @@ const prQuery = `query($query: String!, $after: String) {
       closingIssuesReferences(first: 20) { nodes { url state } }
       head: commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } } }
       commits(last: 100) { totalCount nodes { commit { oid committedViaWeb committer { email } parents { totalCount } } } }
-      reviews(last: 100) { totalCount nodes { databaseId author { __typename login } state body submittedAt commit { oid } } }
+      reviews(last: 100) { totalCount nodes { databaseId author { __typename login } authorCanPushToRepository state body submittedAt commit { oid } } }
       reviewThreads(last: 100) { totalCount nodes { isResolved comments(last: 1) { nodes { ...note } } } }
       comments(last: 100) { totalCount nodes { databaseId author { __typename login } createdAt body } }
     } }
@@ -51,6 +51,7 @@ type note struct {
 type review struct {
 	ID          int `json:"databaseId"`
 	Author      account
+	CanPush     bool `json:"authorCanPushToRepository"`
 	Body        string
 	State       string
 	SubmittedAt time.Time
@@ -165,10 +166,11 @@ func isCut[T any](items list[T]) bool { return items.TotalCount > len(items.Node
 func (p prNode) isAuthor(user account) bool { return user.Login != "" && user.Login == p.Author.Login }
 
 // verdict is the last approval or refusal that counts. Comments do not change it, as on GitHub.
+// Without a reviewer only those count who can push to the repo: in a public one, everybody can approve.
 func (p prNode) verdict(reviewer string) *review {
 	for index := len(p.Reviews.Nodes) - 1; index >= 0; index-- {
 		current := &p.Reviews.Nodes[index]
-		counts := lo.Ternary(reviewer == "", !p.isAuthor(current.Author), current.Author.Login == reviewer)
+		counts := lo.Ternary(reviewer == "", current.CanPush && !p.isAuthor(current.Author), current.Author.Login == reviewer)
 		if counts && (current.State == approved || current.State == refused) {
 			return current
 		}

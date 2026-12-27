@@ -15,7 +15,7 @@ source "prs" {
 | Setting | Required | Meaning |
 |---|---|---|
 | `query` | yes | A search as on github.com. It must have `is:issue` or `is:pr`, and `org:`, `repo:` or `user:` |
-| `reviewer` | | Only for PRs: the login whose review counts. Without it, the review of everybody except the author counts |
+| `reviewer` | | Only for PRs: the login whose review counts. Without it, the review of everybody who can push to the repo counts, except the author. In a public repo anybody can approve a PR, and such an approval does not count |
 | `project` | | Only for issues: the number of the board that gives `status`. The token then needs the scope `read:project`. Without a board, leave it out and start work with a label or an assignee |
 | `question_label`, `questions`, `owner` | | A label that means "waits for a person", the hidden markers that begin a question, and the login of who answers ([below](#questions-to-a-person)). All three or none |
 
@@ -115,7 +115,7 @@ The screen shows a sub-issue under its parent issue, and a PR under the first op
 | `ci` | `SUCCESS`, `FAILURE`, `PENDING` or `NONE`. `NONE` means that the last commit is older than five minutes and has no checks |
 | `needs_review` | There is no approval or refusal yet, there are new commits after it, or the author answered a refusal. "Update branch" is not a new commit |
 | `approved` | The review approves the current code, and nobody else's last review requests changes. Always false when `truncated` is true |
-| `changes_requested` | The last approval or refusal of anybody is a refusal |
+| `changes_requested` | The last approval or refusal of anybody is a refusal, also of somebody who cannot push |
 | `unanswered` | How many comments wait for the author (below) |
 | `last_comment_id` | The newest of them, or 0. Useful in `key` |
 | `last_reply_at` | When the author last answered, or empty. Useful in `key` |
