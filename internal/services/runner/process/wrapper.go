@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"syscall"
+	"time"
 
 	"github.com/dmalykh/fabrk/internal/core/model"
 	"github.com/dmalykh/fabrk/pkg/procs"
@@ -61,7 +62,26 @@ func wrap(runDir string) error {
 		return writeFile(runDir, exitFile, fmt.Sprintln(codeNotStarted))
 	}
 	pidErr := writeFile(runDir, pidFile, procs.Describe(cmd.Process.Pid))
-	return errors.Join(pidErr, writeFile(runDir, exitFile, fmt.Sprintln(exitCode(cmd.Wait()))))
+	code := exitCode(cmd.Wait())
+	endGroup(runDir, cmd.Process.Pid)
+	return errors.Join(pidErr, writeFile(runDir, exitFile, fmt.Sprintln(code)))
+}
+
+// endGroup waits for the rest of a command that is being stopped, and kills it when its time is over.
+// A command that ended by itself may leave something in the background.
+func endGroup(runDir string, group int) {
+	text, err := os.ReadFile(filepath.Join(runDir, stopFile))
+	if err != nil {
+		return
+	}
+	until, err := time.Parse(time.RFC3339Nano, string(text))
+	for err == nil && time.Now().Before(until) {
+		if syscall.Kill(-group, 0) != nil {
+			return
+		}
+		time.Sleep(pollPause)
+	}
+	_ = syscall.Kill(-group, syscall.SIGKILL)
 }
 
 func exitCode(err error) int {
