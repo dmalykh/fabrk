@@ -144,6 +144,7 @@ func setLabels(items []model.Item, source model.Source) (mistake error) {
 	for index, item := range items {
 		set(&items[index].Name, source.ItemName, item)
 		set(&items[index].Type, source.ItemType, item)
+		set(&items[index].Parent, source.Parent, item)
 		if source.Attention != nil {
 			wanted, err := source.Attention.Match(item)
 			items[index].Attention = wanted && err == nil

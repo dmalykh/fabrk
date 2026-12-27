@@ -83,6 +83,8 @@ A PR where the reviewer wants a change and one comment waits for an answer:
 
 Issues and PRs are shown as `repo#number`. Their type on the screen is `pr` or `issue`. Set `name` or `type` in the source for something else.
 
+The screen shows a sub-issue under its parent issue, and a PR under the first open issue that it closes. GitHub knows that issue when the PR says `Closes #<issue>` and targets the default branch, or when somebody linked them by hand. A source with its own `id` needs its own `parent` too, because the driver gives a URL.
+
 ## Fields of an issue
 
 | Field | Meaning |

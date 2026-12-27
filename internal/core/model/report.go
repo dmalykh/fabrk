@@ -49,6 +49,7 @@ type Report struct {
 	Titles       map[string]string `json:",omitempty"` // item id; only items that have one
 	Types        map[string]string `json:",omitempty"` // item id; only items that have one
 	Links        map[string]string `json:",omitempty"` // too
+	Parents      map[string]string `json:",omitempty"` // item id, id of its parent; only items that have one
 	Attention    map[string]bool   `json:",omitempty"` // item id; only items that wait for a person
 	Rules        []RuleReport      `json:",omitempty"`
 }

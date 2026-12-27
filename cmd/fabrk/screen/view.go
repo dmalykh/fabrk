@@ -378,7 +378,12 @@ func (s *Screen) listTitle(name string, count int) string {
 func orDash(text string) string { return lo.CoalesceOrEmpty(text, "-") }
 
 func (s *Screen) itemsRows() *rows {
-	items, counts := pick(s.items(), s.filter)
+	fit, counts := pick(s.items(), s.filter)
+	known := s.known
+	if s.flat {
+		known = nil
+	}
+	items := tree(fit, known)
 	empty := "no items"
 	if !s.view.Running && lo.EveryBy(s.view.Projects, func(project app.ProjectView) bool { return project.Report.Time.IsZero() }) {
 		empty = "fabrk did not work here yet, s starts it"
@@ -390,16 +395,18 @@ func (s *Screen) itemsRows() *rows {
 		empty = fmt.Sprintf("nothing runs or is queued; w shows %d waiting or done", hidden)
 	}
 	return &rows{
-		title: s.listTitle("Items", len(items)),
+		title: s.listTitle("Items", len(fit)),
 		columns: []column{
-			{"ITEM", 10, 32, 0, 0}, {"TYPE", 4, 12, 5, 3}, {"TITLE", 8, 50, 2, 4}, {"RULE", 6, 24, 6, 6}, {"IDENTITY", 8, 20, 4, 2},
+			{"ITEM", 20, 40, 0, 0}, {"TYPE", 4, 12, 5, 3}, {"TITLE", 8, 50, 2, 4}, {"RULE", 6, 24, 6, 6}, {"IDENTITY", 8, 20, 4, 2},
 			{"STATE", 7, 14, 0, 0}, {"FINISHED", 8, 40, 3, 1}, {"WHY", 24, 200, 1, 5},
 		},
-		cells: lo.Map(items, func(row Row, _ int) []string {
-			return []string{row.Name, orDash(row.Type), row.Title, row.Rule, orDash(row.Identity), row.StateText(), orDash(row.Finished), row.Why}
+		cells: lo.Map(items, func(row branch, _ int) []string {
+			return []string{row.lines + row.Name, orDash(row.Type), row.Title, row.Rule, orDash(row.Identity), row.StateText(), orDash(row.Finished), row.Why}
 		}),
-		keys:  lo.Map(items, func(row Row, _ int) string { return row.key() }),
-		color: func(index int) lipgloss.Style { return colorOf(items[index].State) },
+		keys: lo.Map(items, func(row branch, _ int) string { return row.key() }),
+		color: func(index int) lipgloss.Style {
+			return lo.Ternary(items[index].above, faint, colorOf(items[index].State))
+		},
 		enter: func(index int) tea.Cmd {
 			s.openItem(items[index].Dir, items[index].ItemID)
 			return nil

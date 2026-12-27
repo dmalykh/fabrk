@@ -71,6 +71,7 @@ type Source struct {
 	ID        Template  // nil when not set: the driver knows it
 	ItemName  Template  // nil when not set: the driver knows it, or items have no name
 	ItemType  Template  // nil when not set: the driver knows it, or items have no type
+	Parent    Template  // nil when not set: the driver knows it, or items have no parent
 	Attention Condition // nil when not set: fabrk does not know which items wait for a person
 	Every     time.Duration
 	Text      []Setting // as written in the HCL, for people

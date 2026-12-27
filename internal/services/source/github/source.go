@@ -253,6 +253,7 @@ func newItem(node itemNode, set settings, asked question, id model.Template) (mo
 		url    string
 		name   string
 		kind   string
+		parent string
 		err    error
 	)
 	if set.isPR() {
@@ -260,11 +261,13 @@ func newItem(node itemNode, set settings, asked question, id model.Template) (mo
 		err = json.Unmarshal(node.raw, &from)
 		fields, url = newPR(from, set.Reviewer, asked, time.Now()), from.URL
 		name, kind = nameOf(from.Repository.Name, from.Number), "pr"
+		parent = from.parent()
 	} else {
 		var from issueNode
 		err = json.Unmarshal(node.raw, &from)
 		fields, url = newIssue(from, set.Project, asked), from.URL
 		name, kind = nameOf(from.Repository.Name, from.Number), "issue"
+		parent = from.Parent.URL
 	}
 	if err != nil {
 		return model.Item{}, fmt.Errorf("read the answer of GitHub: %w", err)
@@ -272,7 +275,7 @@ func newItem(node itemNode, set settings, asked question, id model.Template) (mo
 	if url == "" {
 		return model.Item{}, errors.New("GitHub answered with an item without a URL")
 	}
-	item := model.Item{ID: url, Name: name, Type: kind}
+	item := model.Item{ID: url, Name: name, Type: kind, Parent: parent}
 	if item.Raw, err = json.Marshal(fields); err != nil {
 		return model.Item{}, fmt.Errorf("write %s: %w", url, err)
 	}

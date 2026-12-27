@@ -77,6 +77,7 @@ func newActions() []action {
 		{Binding: bind("i", "Identity", "i"), about: "Next identity", pages: narrowed, menu: true, do: plain(func(s *Screen) { s.filter.Identity = next(s.identities(), s.filter.Identity) })},
 		{Binding: bind("t", "Type", "t"), about: "Next type: pr, issue, …", pages: filtered, menu: true, do: plain(func(s *Screen) { s.filter.Type = next(s.types(), s.filter.Type) })},
 		{Binding: bind("R", "Rule", "R"), about: "Next rule", pages: filtered, menu: true, do: plain(func(s *Screen) { s.filter.Rule = next(s.ruleNames(), s.filter.Rule) })},
+		{Binding: bind("T", "Tree", "T"), about: "Items under their parent, or one list", pages: []page{pageItems}, menu: true, do: plain(func(s *Screen) { s.flat = !s.flat })},
 		{Binding: bind("p", "Project", "p"), about: "Next project", pages: narrowed, do: plain(func(s *Screen) { s.filter.Project = next(s.projectDirs(), s.filter.Project) })},
 		{Binding: bind("0-9", "Project", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"), about: "One project, 0 is all", pages: narrowed},
 		{Binding: bind("-", "Last view", "-"), about: "Last view", do: plain(func(s *Screen) { s.goTo(s.last) })},

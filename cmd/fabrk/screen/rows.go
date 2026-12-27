@@ -41,6 +41,7 @@ type Row struct {
 	Dir      string
 	Project  string
 	ItemID   string // only to find it again, never shown
+	Parent   string // the ItemID of the one above it, or empty
 	Name     string
 	Type     string // for example pr or issue
 	Title    string
@@ -56,6 +57,8 @@ type Row struct {
 }
 
 func (r Row) key() string { return r.Dir + "\x00" + r.ItemID }
+
+func byKey(rows []Row) map[string]Row { return lo.KeyBy(rows, Row.key) }
 
 // StateText is the state for people.
 func (r Row) StateText() string {
@@ -122,6 +125,7 @@ func projectRows(project app.ProjectView, only string, now time.Time) []Row {
 	var rows []Row
 	add := func(row Row) {
 		row.Dir, row.Project, row.Title, row.Type = project.Dir, project.Name, report.Titles[row.ItemID], report.Types[row.ItemID]
+		row.Parent = report.Parents[row.ItemID]
 		row.Source = rules[row.Rule].Source
 		row.Finished = finished(events[row.ItemID], rules[row.Rule], row)
 		rows = append(rows, row)

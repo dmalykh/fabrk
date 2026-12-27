@@ -314,6 +314,15 @@ func TestSourceType(t *testing.T) {
 	assert.Equal(t, "ticket", kind)
 }
 
+func TestSourceParent(t *testing.T) {
+	cfg, err := load(t, writeProject(t, change(t, `id       = item.url`, "id = item.url\n parent = item.parent_id")))
+	require.NoError(t, err)
+	require.NotNil(t, cfg.Sources[0].Parent)
+	parent, err := cfg.Sources[0].Parent.Render(model.Item{Raw: []byte(`{"parent_id":"TASK-1"}`)}, "")
+	require.NoError(t, err)
+	assert.Equal(t, "TASK-1", parent)
+}
+
 func TestSourceAttention(t *testing.T) {
 	cfg, err := load(t, writeProject(t, change(t, `id       = item.url`, "id = item.url\n attention = contains(item.labels, \"owner\")")))
 	require.NoError(t, err)

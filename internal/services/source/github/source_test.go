@@ -2,6 +2,7 @@ package github
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -384,4 +385,33 @@ func TestItemsHaveShortNames(t *testing.T) {
 	assert.Equal(t, "https://github.com/o/r/pull/1", items[0].ID)
 	assert.Equal(t, "r#1", items[0].Name)
 	assert.Contains(t, []string{"pr", "issue"}, items[0].Type)
+}
+
+func TestItemsKnowTheirParent(t *testing.T) {
+	closes := func(number int, state string) object {
+		return object{"url": fmt.Sprintf("https://github.com/o/r/issues/%d", number), "state": state}
+	}
+	above := object{"url": "https://github.com/o/plan/issues/9", "projectItems": nodes()}
+	for name, test := range map[string]struct {
+		settings string
+		node     object
+		want     string
+	}{
+		"a sub-issue":                  {issueSettings, anIssue(object{"parent": above}), "https://github.com/o/plan/issues/9"},
+		"an issue alone":               {issueSettings, anIssue(nil), ""},
+		"a PR that closes an issue":    {prSettings, aPR(object{"closingIssuesReferences": nodes(closes(5, "OPEN"))}), "https://github.com/o/r/issues/5"},
+		"a PR with a closed issue":     {prSettings, aPR(object{"closingIssuesReferences": nodes(closes(5, "CLOSED"), closes(6, "OPEN"))}), "https://github.com/o/r/issues/6"},
+		"a PR with only closed ones":   {prSettings, aPR(object{"closingIssuesReferences": nodes(closes(5, "CLOSED"))}), ""},
+		"a PR that closes no issue":    {prSettings, aPR(nil), ""},
+		"a PR whose issues are hidden": {prSettings, aPR(object{"closingIssuesReferences": nil}), ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			src, _, bodies := serve(t, http.StatusOK, page("", test.node))
+			items, err := src.Poll(t.Context(), source(test.settings))
+			require.NoError(t, err)
+			require.Len(t, items, 1)
+			assert.Equal(t, test.want, items[0].Parent)
+			assert.Equal(t, test.settings == prSettings, strings.Contains((*bodies)[0], "closingIssuesReferences"))
+		})
+	}
 }

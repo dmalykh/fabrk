@@ -103,7 +103,7 @@ func (p *person) look() {
 var special = map[string]tea.Key{
 	"enter": {Code: tea.KeyEnter}, "esc": {Code: tea.KeyEscape}, "up": {Code: tea.KeyUp}, "down": {Code: tea.KeyDown}, "backspace": {Code: tea.KeyBackspace}, "tab": {Code: tea.KeyTab},
 	"ctrl+f": {Code: 'f', Mod: tea.ModCtrl}, "ctrl+b": {Code: 'b', Mod: tea.ModCtrl}, "ctrl+u": {Code: 'u', Mod: tea.ModCtrl},
-	"ctrl+c": {Code: 'c', Mod: tea.ModCtrl}, "G": {Code: 'g', ShiftedCode: 'G', Text: "G", Mod: tea.ModShift},
+	"ctrl+c": {Code: 'c', Mod: tea.ModCtrl}, "G": {Code: 'g', ShiftedCode: 'G', Text: "G", Mod: tea.ModShift}, "T": {Code: 't', ShiftedCode: 'T', Text: "T", Mod: tea.ModShift},
 }
 
 func keyOf(name string) tea.KeyPressMsg {

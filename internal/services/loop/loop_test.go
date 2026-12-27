@@ -645,6 +645,25 @@ func TestReportHasItemsThatNeedAPerson(t *testing.T) {
 	eventually(t, func() bool { return len(f.report(t).Attention) == 0 })
 }
 
+func TestReportHasParents(t *testing.T) {
+	byDriver := item("c", "key", "k1")
+	byDriver.Parent = "a"
+	f := newFixture(t, item("a", "key", "k1"), item("b", "key", "k1"), byDriver)
+	f.cfg.Sources[0].Parent = mock.Template(func(item model.Item, _ string) (string, error) {
+		if item.ID != "b" {
+			return "", errors.New("no field parent_id")
+		}
+		return "a", nil
+	})
+	f.run(t)
+	eventually(t, func() bool { return len(f.report(t).Parents) > 0 })
+	assert.Equal(t, map[string]string{"b": "a", "c": "a"}, f.report(t).Parents, "one from the configuration, one from the driver")
+	f.waitRuns(t, 3)
+
+	f.answers.set(nil, item("a", "key", "k1"))
+	eventually(t, func() bool { return len(f.report(t).Parents) == 0 })
+}
+
 func TestReportHasTitlesAndRules(t *testing.T) {
 	number := model.Item{ID: "c", Raw: json.RawMessage(`{"title":7,"key":"k"}`)}
 	f := newFixture(t, item("a", "key", "k1", "title", "Fix it", "url", "https://x/a"), item("b", "key", "k1"), number)

@@ -52,7 +52,7 @@ var (
 	}
 	identitySchema = &hcl.BodySchema{Attributes: []hcl.AttributeSchema{{Name: "env"}}}
 	sourceSchema   = &hcl.BodySchema{Attributes: []hcl.AttributeSchema{
-		{Name: "id"}, {Name: "name"}, {Name: "type"}, {Name: "attention"}, {Name: "identity", Required: true}, {Name: "every", Required: true}, {Name: "command"}, {Name: "driver"},
+		{Name: "id"}, {Name: "name"}, {Name: "type"}, {Name: "parent"}, {Name: "attention"}, {Name: "identity", Required: true}, {Name: "every", Required: true}, {Name: "command"}, {Name: "driver"},
 	}}
 	ruleSchema = &hcl.BodySchema{Attributes: []hcl.AttributeSchema{
 		{Name: "source", Required: true}, {Name: "identity", Required: true}, {Name: "workdir", Required: true}, {Name: "run", Required: true},
@@ -244,6 +244,7 @@ func (p *project) decodeSource(block *hcl.Block) model.Source {
 		ID:        p.template(attrs["id"], usage{item: true}),
 		ItemName:  p.template(attrs["name"], usage{item: true}),
 		ItemType:  p.template(attrs["type"], usage{item: true}),
+		Parent:    p.template(attrs["parent"], usage{item: true}),
 		Attention: p.condition(attrs["attention"]),
 		Every:     p.duration(attrs["every"], 0, time.Nanosecond),
 		Text:      p.settings(attrs, others),

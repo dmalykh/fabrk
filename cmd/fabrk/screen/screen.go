@@ -53,10 +53,11 @@ type Screen struct {
 	source Source
 
 	view   app.Overview
-	at     time.Time // of the view, zero before the first one
-	all    []Row     // of the view; with a long history they take too long for every key
-	seen   []Row     // by the rule of the filter, or all
-	seenBy string    // this rule
+	at     time.Time      // of the view, zero before the first one
+	all    []Row          // of the view; with a long history they take too long for every key
+	known  map[string]Row // all of them by key
+	seen   []Row          // by the rule of the filter, or all
+	seenBy string         // this rule
 	rules  []RuleRow
 	feeds  []SourceRow
 	dirs   []ProjectRow
@@ -70,6 +71,7 @@ type Screen struct {
 	last     page   // the list before this one, for -
 	actions  []action
 	filter   Filter
+	flat     bool // the items without the tree
 	lists    map[page]*list
 	item     itemRef
 	output   output
@@ -148,6 +150,7 @@ func (s *Screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		s.view, s.at = msg.view, msg.at
 		s.changes = nil
 		s.all, s.dirs, s.rules = allRows(s.view, "", s.at), Projects(s.view, s.at), Rules(s.view, s.at)
+		s.known = byKey(s.all)
 		s.seen, s.seenBy, s.feeds = s.all, "", Sources(s.view, s.at)
 		s.takeAnswer()
 		// The next look waits for the end of this one, so a slow disk never piles them up.
@@ -466,7 +469,11 @@ func (s *Screen) current() (Row, bool) {
 			return Row{}, false
 		}
 		list.show(shown, size.width, size.height)
-		return lo.Find(s.items(), func(row Row) bool { return row.key() == list.key })
+		if row, found := lo.Find(s.items(), func(row Row) bool { return row.key() == list.key }); found {
+			return row, true
+		}
+		row, found := s.known[list.key] // the rule of the filter does not see it, only the items under it
+		return row, found
 	case pageItem, pageOutput:
 		return lo.Find(s.all, func(row Row) bool { return row.Dir == s.item.dir && row.ItemID == s.item.id })
 	default:

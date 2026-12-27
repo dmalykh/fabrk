@@ -19,6 +19,7 @@ const prQuery = `query($query: String!, $after: String) {
       author { __typename login }
       headRefOid baseRefName mergeable
       labels(first: 100) { nodes { name } }
+      closingIssuesReferences(first: 20) { nodes { url state } }
       head: commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } } }
       commits(last: 100) { totalCount nodes { commit { oid committedViaWeb committer { email } parents { totalCount } } } }
       reviews(last: 100) { totalCount nodes { databaseId author { __typename login } state body submittedAt commit { oid } } }
@@ -78,6 +79,7 @@ type prNode struct {
 	BaseRefName string
 	Mergeable   string
 	Labels      list[named]
+	Closes      list[struct{ URL, State string }] `json:"closingIssuesReferences"`
 	Head        list[struct {
 		Commit struct {
 			CommittedDate     time.Time
@@ -149,6 +151,12 @@ func newPR(from prNode, reviewer string, asked question, now time.Time) pr {
 	}
 	item.LastReplyAt = stamp(replied)
 	return item
+}
+
+// parent is the first open issue that the PR closes, or empty.
+func (p prNode) parent() string {
+	issue, _ := lo.Find(p.Closes.Nodes, func(issue struct{ URL, State string }) bool { return issue.State == "OPEN" })
+	return issue.URL
 }
 
 // isCut: the PR has more than one question to GitHub returns.
