@@ -272,7 +272,7 @@ func (s *session) takeResult(ctx context.Context, result pollResult) {
 	current.polled = true
 	current.poll = model.Poll{Started: result.started, OK: true, Items: result.items}
 	if result.mistake != nil {
-		s.history.tellMistake(ctx, result.source, "attention: "+result.mistake.Error())
+		s.history.tellMistake(ctx, result.source, result.mistake.Error())
 	}
 	s.history.items(ctx, result.source, result.items, !current.first)
 }

@@ -52,7 +52,7 @@ var (
 	}
 	identitySchema = &hcl.BodySchema{Attributes: []hcl.AttributeSchema{{Name: "env"}}}
 	sourceSchema   = &hcl.BodySchema{Attributes: []hcl.AttributeSchema{
-		{Name: "id"}, {Name: "name"}, {Name: "type"}, {Name: "parent"}, {Name: "attention"}, {Name: "identity", Required: true}, {Name: "every", Required: true}, {Name: "command"}, {Name: "driver"},
+		{Name: "id"}, {Name: "name"}, {Name: "type"}, {Name: "parent"}, {Name: "attention"}, {Name: "attention_text"}, {Name: "identity", Required: true}, {Name: "every", Required: true}, {Name: "command"}, {Name: "driver"},
 	}}
 	ruleSchema = &hcl.BodySchema{Attributes: []hcl.AttributeSchema{
 		{Name: "source", Required: true}, {Name: "identity", Required: true}, {Name: "workdir", Required: true}, {Name: "run", Required: true},
@@ -246,8 +246,12 @@ func (p *project) decodeSource(block *hcl.Block) model.Source {
 		ItemType:  p.template(attrs["type"], usage{item: true}),
 		Parent:    p.template(attrs["parent"], usage{item: true}),
 		Attention: p.condition(attrs["attention"]),
+		Todo:      p.template(attrs["attention_text"], usage{item: true}),
 		Every:     p.duration(attrs["every"], 0, time.Nanosecond),
 		Text:      p.settings(attrs, others),
+	}
+	if attrs["attention_text"] != nil && attrs["attention"] == nil {
+		p.fail(attrs["attention_text"].NameRange, "attention_text needs attention: it is only shown for items that wait for a person")
 	}
 	if attrs["driver"] != nil {
 		p.decodeDriver(block, &source, attrs, others)

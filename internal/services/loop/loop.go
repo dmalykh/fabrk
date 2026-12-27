@@ -121,7 +121,7 @@ type pollResult struct {
 	generation int // of the configuration
 	items      []model.Item
 	err        error
-	mistake    error // in attention, the items can be used
+	mistake    error // in attention or its text, the items can be used
 }
 
 func (l *Loop) poll(ctx context.Context, source model.Source) pollResult {
@@ -148,7 +148,17 @@ func setLabels(items []model.Item, source model.Source) (mistake error) {
 		if source.Attention != nil {
 			wanted, err := source.Attention.Match(item)
 			items[index].Attention = wanted && err == nil
-			mistake = cmp.Or(mistake, err)
+			if err != nil {
+				mistake = cmp.Or(mistake, fmt.Errorf("attention: %w", err))
+			}
+		}
+		if source.Todo != nil && items[index].Attention {
+			text, err := source.Todo.Render(item, "")
+			if err != nil {
+				mistake = cmp.Or(mistake, fmt.Errorf("attention_text: %w", err))
+				continue
+			}
+			items[index].Todo = text
 		}
 	}
 	return mistake

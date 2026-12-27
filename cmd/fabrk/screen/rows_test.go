@@ -162,6 +162,20 @@ func TestItemsThatNeedAPerson(t *testing.T) {
 	assert.Equal(t, "needs you", rows[1].StateText())
 }
 
+func TestWhatAPersonShouldDo(t *testing.T) {
+	report := model.Report{
+		Verdicts: []model.Verdict{
+			verdict("fix", "told", model.VerdictWaits, "x", "x"), verdict("fix", "untold", model.VerdictWaits, "x", "x"), verdict("fix", "stuck", model.VerdictStuck, "failed"),
+		},
+		Attention: map[string]bool{"told": true, "untold": true, "stuck": true},
+		Todos:     map[string]string{"told": "close it", "stuck": "close it"},
+	}
+	rows, _ := Rows(overview(project("p", report)), Filter{}, t0)
+	assert.Equal(t, []string{"stuck: failed", "told: close it", "untold: needs x"}, lo.Map(rows, func(row Row, _ int) string { return row.Name + ": " + row.Why }))
+	rows, _ = Rows(overview(project("p", report)), Filter{Text: "close"}, t0)
+	assert.Equal(t, []string{"told"}, names(rows), "the filter finds the text")
+}
+
 func TestSettlingItems(t *testing.T) {
 	report := model.Report{
 		Time: t0,

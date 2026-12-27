@@ -171,6 +171,7 @@ A project is a directory. All `*.hcl` files directly in it are read together as 
 |---|---|---|
 | `name` | no | A short name of an item, only for people (7.1) |
 | `attention` | no | A condition: the item waits for a person. Only for the screen (7.2) |
+| `attention_text` | no | What the person should do. Only for the screen (7.2), and only with `attention` |
 | `parent` | no | The `id` of the item above this one. Only for the screen (7.2). The `github` driver gives the parent of an issue, and the issue that a PR closes |
 | `type` | no | What kind of thing an item is, only for people (7.2). The `github` driver gives `pr` or `issue` |
 | `id` | with `command` | What identifies an item. The lock is named after it. A driver knows it |
@@ -396,7 +397,7 @@ Problems: no problems                                  <l>     Output   <:> Comm
 
 - **Items** of all added directories are in one list. An item has one line, for the rule whose state comes first: running, stuck, mistake, needs you, queued, settling, waiting, done. Waiting and done items are hidden until `w`. Of the waiting ones, those with the fewest false conditions come first. `WHY` shows the first false condition as `needs …, now …` and how many more there are.
 - **The tree:** an item is under its `parent` when fabrk knows that one in the same directory, from any source. A family is where its first member would be, and so are the branches in it, so a stuck task brings its epic to the top. A parent that does not fit the filter, or waits while those are hidden, is still shown, in grey and not counted. An item whose parent is unknown, or that is above itself, is on the first level. `T` shows one list without the tree. The tree never changes which rule runs.
-- **Needs you** is an item that waits or is done while `attention` of its source is true. fabrk cannot know by itself what a person has to do, so the configuration says it.
+- **Needs you** is an item that waits or is done while `attention` of its source is true. fabrk cannot know by itself what a person has to do, so the configuration says it: `attention_text` then replaces the condition in `WHY` and is on the item page. A mistake in it is in the log, and the condition is shown as before.
 - **Directories** are a second list (`:dirs`), with state, runs, queued, settling and stuck items, and configuration errors. `enter` shows the items of one. **Events** of all directories are a third one (`:events`).
 - **Keys** are those of k9s wherever both have the same thing. `q` and `esc` go back and never leave the screen; `:q`, `:quit` and `ctrl-c` leave it. `:` opens the prompt, which shows the commands that fit what is written; `tab` completes one, `-` is the last list, `[` and `]` go through the lists. `d` or `enter` opens an item, `l` the output of its newest run.
 - **Moving:** arrows, `j`, `k`, `g`, `G`, `ctrl-f`, `ctrl-b` and the mouse wheel.

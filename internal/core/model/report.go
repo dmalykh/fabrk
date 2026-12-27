@@ -51,6 +51,7 @@ type Report struct {
 	Links        map[string]string `json:",omitempty"` // too
 	Parents      map[string]string `json:",omitempty"` // item id, id of its parent; only items that have one
 	Attention    map[string]bool   `json:",omitempty"` // item id; only items that wait for a person
+	Todos        map[string]string `json:",omitempty"` // item id, what the person should do; only for items in Attention
 	Rules        []RuleReport      `json:",omitempty"`
 }
 

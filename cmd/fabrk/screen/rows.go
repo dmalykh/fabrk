@@ -155,11 +155,13 @@ func projectRows(project app.ProjectView, only string, now time.Time) []Row {
 		if only != "" && state == Running {
 			state = Waiting // for the run of another rule
 		}
+		reason := why(main)
 		if state >= Waiting && report.Attention[id] {
 			state = NeedsYou
+			reason = lo.CoalesceOrEmpty(report.Todos[id], reason)
 		}
 		away := lo.Ternary(state == Waiting, distance(main), 0)
-		add(Row{ItemID: id, Name: main.Label(), Rule: main.Rule, Identity: rules[main.Rule].Identity, Why: why(main), State: state, away: away})
+		add(Row{ItemID: id, Name: main.Label(), Rule: main.Rule, Identity: rules[main.Rule].Identity, Why: reason, State: state, away: away})
 	}
 	return rows
 }

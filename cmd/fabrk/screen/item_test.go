@@ -71,6 +71,24 @@ func TestItemPageExplainsWhyNothingStarts(t *testing.T) {
 	assert.NotContains(t, p.sees(), "another")
 }
 
+func TestItemPageSaysWhatAPersonShouldDo(t *testing.T) {
+	const text = "all tasks are closed: release if planned, then close the epic"
+	view := overview(project("p", model.Report{
+		Verdicts:  []model.Verdict{verdict("work", "a", model.VerdictWaits, "x", "x is false"), verdict("work", "b", model.VerdictStart, "")},
+		Attention: map[string]bool{"a": true, "b": true}, Todos: map[string]string{"a": text, "b": text},
+	}))
+	p := open(t, view)
+	p.press("enter")
+	assert.Regexp(t, `NEEDS YOU +│\n│ +`+text+` +│\n│ +│\n│ RULES`, p.sees())
+	assert.Contains(t, p.sees(), "x is false", "the conditions are still there")
+	p.send(tea.WindowSizeMsg{Width: 50, Height: 30})
+	assert.Contains(t, p.sees(), "close the epic", "a long one is wrapped")
+
+	p.press("esc", "down", "enter")
+	assert.Contains(t, p.sees(), "Item(b)")
+	assert.NotContains(t, p.sees(), "NEEDS YOU", "it starts by itself")
+}
+
 func numbered(count int) string {
 	var text strings.Builder
 	for index := range count {

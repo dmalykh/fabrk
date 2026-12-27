@@ -645,6 +645,28 @@ func TestReportHasItemsThatNeedAPerson(t *testing.T) {
 	eventually(t, func() bool { return len(f.report(t).Attention) == 0 })
 }
 
+func TestReportSaysWhatAPersonShouldDo(t *testing.T) {
+	log := &lines{}
+	f := newFixture(t, item("a", "key", "k"), item("b", "key", "k"), item("c", "key", "k"))
+	f.log = log
+	f.cfg.Sources[0].Attention = mock.Condition(func(item model.Item) (bool, error) { return item.ID != "b", nil })
+	f.cfg.Sources[0].Todo = mock.Template(func(item model.Item, _ string) (string, error) {
+		if item.ID == "c" {
+			return "", errors.New("no field x")
+		}
+		return "close " + item.ID, nil
+	})
+	f.run(t)
+	eventually(t, func() bool { return len(f.report(t).Attention) > 0 })
+	assert.Equal(t, map[string]bool{"a": true, "c": true}, f.report(t).Attention, "a mistake in the text changes nothing else")
+	assert.Equal(t, map[string]string{"a": "close a"}, f.report(t).Todos, "b needs nobody")
+	f.waitRuns(t, 3)
+	assert.Equal(t, 1, lo.CountBy(log.all(), func(line string) bool { return strings.Contains(line, "attention_text: no field x") }))
+
+	f.answers.set(nil, item("b", "key", "k"))
+	eventually(t, func() bool { return len(f.report(t).Todos) == 0 })
+}
+
 func TestReportHasParents(t *testing.T) {
 	byDriver := item("c", "key", "k1")
 	byDriver.Parent = "a"

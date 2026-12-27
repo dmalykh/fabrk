@@ -213,6 +213,7 @@ func (w *watched) cleanReport(report *model.Report) {
 	for id, link := range report.Links {
 		report.Links[id] = w.line(link)
 	}
+	report.Todos = lo.MapValues(report.Todos, func(text, _ string) string { return w.line(text) })
 	for id, kind := range report.Types {
 		report.Types[id] = w.line(kind)
 	}

@@ -110,7 +110,7 @@ Problems: no problems                                  <l>     Output   <:> Comm
 
 - **Queued** items start by themselves as soon as they can: when a slot is free, or at the time of a retry. **Settling** items start by themselves too, when the `settle` time of their rule is over. **Waiting** items have a condition that is still false: `w` shows them, with the first false condition and how many more there are. Those closest to starting come first.
 - **Tasks are under what they belong to**: a sub-issue under its issue, and a PR under the issue it closes. The most urgent item decides where its family is. A grey parent is only there to show the way. `T` switches to one plain list. For a source with a `command`, [`parent`](docs/configuration.md#source) says what belongs to what.
-- **Items that need you** have their own color and show at once. You say which ones with [`attention`](docs/configuration.md#source) in a source, for example `attention = contains(item.labels, "needs-owner")`.
+- **Items that need you** have their own color and show at once. You say which ones with [`attention`](docs/configuration.md#source) in a source, for example `attention = contains(item.labels, "needs-owner")`, and with `attention_text` what to do, which `WHY` then shows.
 
 The keys are those of [k9s](https://k9scli.io) wherever both have the same thing.
 

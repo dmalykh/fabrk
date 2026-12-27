@@ -17,6 +17,7 @@ type Item struct {
 	Raw  json.RawMessage
 
 	Attention bool   // it waits for a person, only for the screen
+	Todo      string // what this person should do, empty when nobody said it
 	Parent    string // id of the item it belongs to, only for the screen; that item can be unknown
 }
 

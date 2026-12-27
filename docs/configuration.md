@@ -177,6 +177,7 @@ Where items come from. Several rules can use one source, and it is polled once f
 | `type` | no | What kind of thing an item is, for the screen: a column and a filter. For example `"ticket"` or `item.kind`. Without it: the type that the driver gives |
 | `parent` | no | The `id` of the item that this one belongs to, for example `item.parent_id`. The screen then shows it under that item. It may come from another source of the same configuration. Without it: the parent that the driver gives |
 | `attention` | no | A condition: the item waits for a person. Then the screen shows it as "needs you", in its own color and near the top. For example `contains(item.labels, "needs-owner")`. It never starts or stops anything |
+| `attention_text` | no | Needs `attention`. What the person should do, for example `"ask ${item.assignee}"`. The screen shows it in the column `WHY` and on the page of the item. With `condition ? "one text" : "another"` it can differ from item to item. Without it, `WHY` has the first false condition, as for other items |
 | `name` | no | A short name for people, for example `"${item.repo}#${item.number}"`. It is only shown, never used to decide. Without it: the name that the driver gives, or else the `id` |
 
 When an item has a field `url`, or its `id` is a link, `o` on the screen opens that page in the browser.
@@ -186,7 +187,8 @@ To see such items, the source must give them. So do not take them out in the que
 ```hcl
 source "prs" {
   # …
-  attention = contains(item.labels, "needs-owner")
+  attention      = contains(item.labels, "needs-owner")
+  attention_text = "answer the question on GitHub"
 }
 
 rule "review" {

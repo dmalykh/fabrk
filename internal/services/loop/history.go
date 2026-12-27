@@ -29,6 +29,7 @@ type history struct {
 	links        map[string]string // too
 	parents      map[string]string // too
 	attention    map[string]bool   // too
+	todos        map[string]string // too
 	queued       map[pair]string   // the version that the log has as queued
 	mistakes     map[string]bool   // already in the log
 }
@@ -40,6 +41,7 @@ func newHistory(loop *Loop, last model.Report) *history {
 	h.names, h.queued, h.mistakes = map[string]string{}, map[pair]string{}, map[string]bool{}
 	h.titles, h.types = lo.Assign(last.Titles), lo.Assign(last.Types)
 	h.links, h.parents, h.attention = lo.Assign(last.Links), lo.Assign(last.Parents), lo.Assign(last.Attention)
+	h.todos = lo.Assign(last.Todos)
 	for _, source := range last.Sources {
 		h.known[source.Name] = source.ItemIDs
 	}
@@ -69,6 +71,7 @@ func (h *history) items(ctx context.Context, source string, items []model.Item, 
 		setOrDelete(h.types, item.ID, item.Type)
 		setOrDelete(h.links, item.ID, item.Link())
 		setOrDelete(h.parents, item.ID, item.Parent)
+		setOrDelete(h.todos, item.ID, item.Todo)
 		if item.Attention {
 			h.attention[item.ID] = true
 		} else {
@@ -90,6 +93,7 @@ func (h *history) items(ctx context.Context, source string, items []model.Item, 
 		delete(h.links, id)
 		delete(h.parents, id)
 		delete(h.attention, id)
+		delete(h.todos, id)
 		for known := range h.reasons {
 			if known.item == id {
 				delete(h.reasons, known)
@@ -139,7 +143,7 @@ func (h *history) report(ctx context.Context, cfg model.Config, sources map[stri
 	h.tellQueued(ctx, cfg, sources, verdicts)
 	current := model.Report{
 		Started: h.started, ConfigLoaded: h.configLoaded, ConfigError: h.configError, MaxParallel: cfg.MaxParallel, Active: slices.Clone(active),
-		Titles: maps.Clone(h.titles), Types: maps.Clone(h.types), Links: maps.Clone(h.links), Parents: maps.Clone(h.parents), Attention: maps.Clone(h.attention),
+		Titles: maps.Clone(h.titles), Types: maps.Clone(h.types), Links: maps.Clone(h.links), Parents: maps.Clone(h.parents), Attention: maps.Clone(h.attention), Todos: maps.Clone(h.todos),
 		Rules: lo.Map(cfg.Rules, func(rule model.Rule, _ int) model.RuleReport {
 			return model.RuleReport{
 				Name: rule.Name, Source: rule.Source, Identity: rule.Identity.Name, DoneWhen: rule.DoneWhen != nil, Text: rule.Text, Settle: rule.Settle,

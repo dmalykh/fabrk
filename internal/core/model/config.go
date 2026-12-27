@@ -73,6 +73,7 @@ type Source struct {
 	ItemType  Template  // nil when not set: the driver knows it, or items have no type
 	Parent    Template  // nil when not set: the driver knows it, or items have no parent
 	Attention Condition // nil when not set: fabrk does not know which items wait for a person
+	Todo      Template  // attention_text, what the person should do; nil when not set
 	Every     time.Duration
 	Text      []Setting // as written in the HCL, for people
 }

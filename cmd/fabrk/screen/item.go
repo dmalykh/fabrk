@@ -135,6 +135,13 @@ func (s *Screen) itemRows() *rows {
 		}
 	}
 
+	todo := project.Report.Todos[s.item.id]
+	if s.known[Row{Dir: s.item.dir, ItemID: s.item.id}.key()].State == NeedsYou && todo != "" {
+		section("NEEDS YOU")
+		for _, line := range s.wrap(todo, 2) {
+			add("", "  "+line)
+		}
+	}
 	section("RULES")
 	s.addRules(project, func(line string) { add("", line) })
 	section("RUNS")

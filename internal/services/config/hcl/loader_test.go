@@ -334,6 +334,20 @@ func TestSourceAttention(t *testing.T) {
 	assert.Error(t, err)
 }
 
+func TestSourceAttentionText(t *testing.T) {
+	cfg, err := load(t, writeProject(t, change(t, `id       = item.url`, "id = item.url\n attention = item.blocked\n attention_text = item.open ? \"ask ${item.who}\" : \"close it\"")))
+	require.NoError(t, err)
+	require.NotNil(t, cfg.Sources[0].Todo)
+	for raw, want := range map[string]string{`{"open":true,"who":"ann"}`: "ask ann", `{"open":false,"who":"ann"}`: "close it"} {
+		text, err := cfg.Sources[0].Todo.Render(model.Item{Raw: []byte(raw)}, "")
+		require.NoError(t, err)
+		assert.Equal(t, want, text)
+	}
+
+	_, err = load(t, writeProject(t, change(t, `id       = item.url`, "id = item.url\n attention_text = \"close it\"")))
+	assert.ErrorContains(t, err, "attention_text needs attention")
+}
+
 func TestRuleText(t *testing.T) {
 	cfg, err := load(t, writeProject(t, change(t, `run      = "echo ${item.url}"`, "when = (item.ready &&\n   (item.a || item.b) && !item.c)\n key = item.sha\n run = <<-EOT\n   first\n   second ${item.url}\n EOT\n")))
 	require.NoError(t, err)
