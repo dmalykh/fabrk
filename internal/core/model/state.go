@@ -29,8 +29,12 @@ type Entry struct {
 	Unclear     bool      // the command exited before done_when was seen; the next poll decides
 }
 
-// Request is a wish of a person: try a stuck item again, or run a rule now when there is no item.
-type Request struct{ Rule, ItemID string }
+// Request is a wish of a person: try a stuck item again, run a rule now when there is no item, or ask a source now.
+type Request struct {
+	Rule   string
+	ItemID string
+	Source string `json:",omitempty"` // then the others are empty
+}
 
 // Clone returns a copy that shares nothing with s. Its maps are never nil.
 func (s State) Clone() State {

@@ -27,6 +27,8 @@ const usage = `fabrk polls sources, checks conditions and runs commands, all con
   fabrk remove <dir>...       forget them, nothing in them is touched
   fabrk validate [dir...]     is the configuration correct? Shows the flow, asks nobody
   fabrk plan [dir...]         poll once and show what would start now; starts nothing
+  fabrk task "<text>"         add a task to a source with the driver manual; --dir and --source say which one
+  fabrk task remove <id>      take it out again
   fabrk start                 start the service in the background, for all added directories
   fabrk start --foreground    the same in this terminal until Ctrl+C, for launchd, systemd or Docker
   fabrk stop                  stop the service; running commands go on
@@ -90,7 +92,7 @@ func main() {
 
 func (p *program) run(ctx context.Context, args []string) int {
 	commands := map[string]func(context.Context, []string) error{
-		"add": p.add, "remove": p.remove, "validate": p.validate, "plan": p.plan, "start": p.start, "stop": p.stop, "help": p.help,
+		"add": p.add, "remove": p.remove, "validate": p.validate, "plan": p.plan, "task": p.task, "start": p.start, "stop": p.stop, "help": p.help,
 		"": func(ctx context.Context, _ []string) error { return p.show(ctx) },
 	}
 	name := ""

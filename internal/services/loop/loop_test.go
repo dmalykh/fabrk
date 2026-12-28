@@ -737,6 +737,21 @@ func TestReportHasTheSettingsOfASource(t *testing.T) {
 	assert.Equal(t, []model.Setting{{Name: "query", Text: "q"}}, got.Text)
 }
 
+func TestAskSourceNow(t *testing.T) {
+	f := newFixture(t)
+	f.cfg.Sources[0].Every = time.Hour
+	f.cfg.Rules[0].Settle = time.Hour
+	f.run(t)
+	eventually(t, func() bool { return f.answers.count() == 1 })
+	f.answers.set(nil, item("a", "key", "k1"))
+	require.NoError(t, f.store.AddRequest(t.Context(), model.Request{Source: "nope"}))
+	require.NoError(t, f.store.AddRequest(t.Context(), model.Request{Source: "prs"}))
+	eventually(t, func() bool { return len(f.report(t).Verdicts) == 1 })
+	assert.Equal(t, 2, f.answers.count())
+	assert.Equal(t, model.VerdictSettling, f.report(t).Verdicts[0].State, "it is not the same as running a rule now")
+	assert.Empty(t, f.events(model.EventNow))
+}
+
 func (f *fixture) runNow(t *testing.T, rule string) {
 	t.Helper()
 	require.NoError(t, f.store.AddRequest(t.Context(), model.Request{Rule: rule}))

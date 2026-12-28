@@ -283,6 +283,11 @@ func (s *Screen) promptLine(width int) string {
 		comfort = 20 // from here on the commands move with the text
 		unknown = "no such command, there is:  "
 	)
+	if s.prompt.Prompt != ":" {
+		s.prompt.SetWidth(max(1, width-lipgloss.Width(s.prompt.Prompt)-1))
+		s.prompt.SetCursor(s.prompt.Position()) // moves a long text to where the cursor is
+		return s.prompt.View()
+	}
 	written := s.prompt.Value()
 	names := lo.Filter(commandNames(), func(name string, _ int) bool { return strings.HasPrefix(name, written) })
 	wrong := len(names) == 0
@@ -295,7 +300,7 @@ func (s *Screen) promptLine(width int) string {
 		hint = soon.Render(unknown) + hint
 	}
 	room := min(width-around-lipgloss.Width(hint), max(comfort, needed))
-	if s.prompt.Prompt != ":" || room < needed {
+	if room < needed {
 		s.prompt.SetWidth(max(1, width-around))
 		return s.prompt.View()
 	}

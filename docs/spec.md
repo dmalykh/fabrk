@@ -178,7 +178,7 @@ A project is a directory. All `*.hcl` files directly in it are read together as 
 | `identity` | yes | Environment for the command |
 | `every` | yes | Time between polls, for example `"2m"` |
 | `command` | this or `driver` | Runs in the config directory and prints the items as JSON: one array, or one object per line |
-| `driver` | this or `command` | A source that is built in. All other attributes of the block are its settings. There is one: [`github`](github.md) |
+| `driver` | this or `command` | A source that is built in. All other attributes of the block are its settings. There are two: [`github`](github.md), and [`manual`](manual.md) for tasks that a person adds |
 
 - Several rules can use one source. It is polled once for all of them. This matters: a GraphQL query for 50 PRs with CI, reviews and threads cost 27 of the 5,000 points an account has per hour.
 - The fields of `item` are whatever the command prints. The fields of a driver are in its own document.
@@ -314,6 +314,8 @@ In version 1 no rule can use the output of another run. Section 9 says how this 
 | `fabrk remove <dir>...` | Forgets them. Touches nothing in the directory **[detail]** |
 | `fabrk validate [dir...]` | Reads the config, the variables and the references, and prints the flow: each source with its rules. Starts nothing |
 | `fabrk plan [dir...]` | Polls once and prints what would start and why. Starts nothing |
+| `fabrk task "<text>"` | Adds a task to a source with the driver `manual`, and asks a running service to look at once. `--dir` and `--source` are needed when several sources take tasks |
+| `fabrk task remove <id>` | Takes a task out. Its command goes on when it runs |
 | `fabrk start` | Starts the service in the background, for all added directories. Only one works at a time. Its log is `~/.fabrk/service.log`, started anew above 10 MB. When the service does not start, the error is printed |
 | `fabrk start --foreground` | The service in this terminal until Ctrl+C, with its log there. For launchd, systemd and Docker |
 | `fabrk stop` | Stops the service, also one in another terminal. Running commands go on. Only a process that holds the lock is ever stopped |
@@ -332,7 +334,8 @@ A running service notices `add` and `remove` within a second or two. With nothin
     state.json         # done keys, retries, counts
     events.jsonl       # history: seen, gone, reason changed, start, end, stuck, reload
     report.json        # the last picture of the loop, for the screen
-    requests/          # `r` in the screen, until the loop takes it
+    requests/          # `r` in the screen and new tasks, until the loop takes them
+    tasks/<source>/    # one file per task that a person added
     runs/<run-id>/
       run.json         # rule, item, id, key, command, start time
       stdout  stderr  output  exit
@@ -400,6 +403,7 @@ Problems: no problems                                  <l>     Output   <:> Comm
 - **Needs you** is an item that waits or is done while `attention` of its source is true. fabrk cannot know by itself what a person has to do, so the configuration says it: `attention_text` then replaces the condition in `WHY` and is on the item page. A mistake in it is in the log, and the condition is shown as before.
 - **Directories** are a second list (`:dirs`), with state, runs, queued, settling and stuck items, and configuration errors. `enter` shows the items of one. **Events** of all directories are a third one (`:events`).
 - **Keys** are those of k9s wherever both have the same thing. `q` and `esc` go back and never leave the screen; `:q`, `:quit` and `ctrl-c` leave it. `:` opens the prompt, which shows the commands that fit what is written; `tab` completes one, `-` is the last list, `[` and `]` go through the lists. `d` or `enter` opens an item, `l` the output of its newest run.
+- **New task:** `n` in the items and the sources asks for a text and adds it to a source with the driver `manual`. When several take tasks, `tab` picks another. The key is only in the head when there is such a source.
 - **Moving:** arrows, `j`, `k`, `g`, `G`, `ctrl-f`, `ctrl-b` and the mouse wheel.
 - **Links:** `o` opens the page of an item in the browser: its field `url`, or else its `id` when that is a link. The item page shows the link, and a click on any link on the screen opens it. The link under the mouse is underlined, and OSC 22 asks the terminal for a hand. Only `http` and `https` are opened. A link that is cut or wrapped is not opened, because its address would be wrong.
 - **Filters:** `0` to `9` or `p` project, `t` type, `R` rule, `i` identity, `/` text. They work together, and `q` or `esc` clears them.

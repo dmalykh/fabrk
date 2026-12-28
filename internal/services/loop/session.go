@@ -180,6 +180,12 @@ func (s *session) takeRequests(ctx context.Context, in model.Snapshot) (model.Sn
 	s.requests = append(s.requests, requests...)
 	var events []model.Event
 	for _, request := range s.requests {
+		if request.Source != "" {
+			if source := s.sources[request.Source]; source != nil {
+				source.next = time.Time{}
+			}
+			continue
+		}
 		if request.ItemID == "" {
 			s.hurried[request.Rule] = now()
 			s.pollSoon(request.Rule)

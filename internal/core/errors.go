@@ -9,5 +9,7 @@ var (
 	ErrStateDamaged   = errors.New("the saved state cannot be read")
 	ErrUnsafeValue    = errors.New("the value has characters that are not allowed in a command")
 	ErrAlreadyRunning = errors.New("fabrk is already running here")
+	ErrTaskNotFound   = errors.New("task not found")
+	ErrEmptyTask      = errors.New("the task has no text")
 	ErrNoProject      = errors.New("no .hcl files in the directory")
 )
