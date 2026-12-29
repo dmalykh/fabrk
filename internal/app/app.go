@@ -58,6 +58,7 @@ type App struct {
 	watcher core.ConfigWatcher
 	runner  core.Runner
 	state   core.StateStore
+	tasks   core.Tasks
 	loop    core.Loop
 }
 
@@ -84,6 +85,7 @@ func New(cfg Config) (*App, error) {
 		watcher: watch.New(logger, watch.Config{}),
 		runner:  runner,
 		state:   state,
+		tasks:   newManual(logger),
 		loop: loop.New(logger, sources{command: command.New(logger, command.Config{Environ: cfg.Environ}), drivers: drivers}, runner, state, engine.New(),
 			loop.Config{Environ: cfg.Environ}),
 	}, nil
@@ -246,6 +248,29 @@ func (a *App) Retry(ctx context.Context, rule, itemID string) error {
 // RunNow asks the loop to run a rule now.
 func (a *App) RunNow(ctx context.Context, rule string) error {
 	return a.state.AddRequest(ctx, model.Request{Rule: rule})
+}
+
+// AddTask adds a task to a source with the driver manual, and asks the loop to look at once.
+func (a *App) AddTask(ctx context.Context, source, title string) (id string, err error) {
+	id, err = a.tasks.AddTask(ctx, model.Source{Name: source, Dir: a.cfg.Dir}, title)
+	if err != nil {
+		return "", err
+	}
+	if err := a.state.AddRequest(ctx, model.Request{Source: source}); err != nil {
+		return id, fmt.Errorf("%s is added, but it is only seen at the next poll: %w", id, err)
+	}
+	return id, nil
+}
+
+// RemoveTask takes a task out of its source. Its command goes on when it runs.
+func (a *App) RemoveTask(ctx context.Context, source, id string) error {
+	if err := a.tasks.RemoveTask(ctx, model.Source{Name: source, Dir: a.cfg.Dir}, id); err != nil {
+		return err
+	}
+	if err := a.state.AddRequest(ctx, model.Request{Source: source}); err != nil {
+		return fmt.Errorf("%s is removed, but this is only seen at the next poll: %w", id, err)
+	}
+	return nil
 }
 
 // Warnings are things that are allowed but probably wrong.

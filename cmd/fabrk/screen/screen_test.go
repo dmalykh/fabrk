@@ -45,6 +45,11 @@ func (f *fake) RunNow(_ context.Context, dir, rule string) error {
 	return f.err
 }
 
+func (f *fake) AddTask(_ context.Context, dir, source, title string) (string, error) {
+	f.calls = append(f.calls, strings.Join([]string{"task", dir, source, title}, " "))
+	return "task-1", f.err
+}
+
 func (f *fake) Browse(_ context.Context, link string) error {
 	f.calls = append(f.calls, "browse "+link)
 	return f.err

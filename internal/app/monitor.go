@@ -297,6 +297,17 @@ func (m *Monitor) Retry(ctx context.Context, dir, rule, itemID string) error {
 	return project.app.Retry(ctx, rule, itemID)
 }
 
+// AddTask adds a task to a source with the driver manual.
+func (m *Monitor) AddTask(ctx context.Context, dir, source, title string) (id string, err error) {
+	m.mu.Lock()
+	project, err := m.project(dir)
+	m.mu.Unlock()
+	if err != nil {
+		return "", err
+	}
+	return project.app.AddTask(ctx, source, title)
+}
+
 // RunNow asks for a rule to run now.
 func (m *Monitor) RunNow(ctx context.Context, dir, rule string) error {
 	m.mu.Lock()

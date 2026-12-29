@@ -27,6 +27,7 @@ type Source interface {
 	Tail(ctx context.Context, dir, runID string) (string, error)
 	Retry(ctx context.Context, dir, rule, itemID string) error
 	RunNow(ctx context.Context, dir, rule string) error
+	AddTask(ctx context.Context, dir, source, title string) (id string, err error)
 	Browse(ctx context.Context, link string) error
 	Start(ctx context.Context) error
 	Stop(ctx context.Context) error
@@ -87,6 +88,7 @@ type Screen struct {
 	hand  bool         // the pointer is one
 
 	prompt   textinput.Model // it is open when it has the focus
+	targets  []SourceRow     // where the task in the prompt can go, the first one is chosen; empty when it asks for something else
 	question bool            // stop the service?
 	busy     bool            // it starts or stops
 	notice   string
@@ -302,9 +304,9 @@ func newPrompt() textinput.Model {
 	return prompt
 }
 
-// ask opens the prompt, with : for commands or / for a filter.
+// ask opens the prompt, with : for commands, / for a filter, or the question for a task.
 func (s *Screen) ask(prefix, text string) {
-	s.prompt.Prompt = prefix
+	s.prompt.Prompt, s.targets = prefix, nil
 	s.prompt.ShowSuggestions = prefix == ":"
 	s.prompt.SetValue(text)
 	s.prompt.CursorEnd()
@@ -312,6 +314,9 @@ func (s *Screen) ask(prefix, text string) {
 }
 
 func (s *Screen) pressPrompt(pressed tea.KeyPressMsg) tea.Cmd {
+	if len(s.targets) > 0 {
+		return s.pressTask(pressed)
+	}
 	command := s.prompt.Prompt == ":"
 	switch name := pressed.String(); {
 	case name == "esc":

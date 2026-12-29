@@ -22,6 +22,7 @@ var (
 	keyTop    = bind("g", "Go to the top", "g", "home")
 	keyBottom = bind("G", "Go to the bottom", "G", "end")
 	keyQuit   = bind("ctrl-c", "Quit", "ctrl+c")
+	keyTask   = bind("n", "New task", "n")
 )
 
 func bind(shown, what string, keys ...string) key.Binding {
@@ -77,6 +78,7 @@ func newActions() []action {
 		{Binding: bind("i", "Identity", "i"), about: "Next identity", pages: narrowed, menu: true, do: plain(func(s *Screen) { s.filter.Identity = next(s.identities(), s.filter.Identity) })},
 		{Binding: bind("t", "Type", "t"), about: "Next type: pr, issue, …", pages: filtered, menu: true, do: plain(func(s *Screen) { s.filter.Type = next(s.types(), s.filter.Type) })},
 		{Binding: bind("R", "Rule", "R"), about: "Next rule", pages: filtered, menu: true, do: plain(func(s *Screen) { s.filter.Rule = next(s.ruleNames(), s.filter.Rule) })},
+		{Binding: keyTask, about: "Write a task for a source with the driver manual", pages: []page{pageItems, pageSources}, menu: true, do: plain((*Screen).askTask)},
 		{Binding: bind("T", "Tree", "T"), about: "Items under their parent, or one list", pages: []page{pageItems}, menu: true, do: plain(func(s *Screen) { s.flat = !s.flat })},
 		{Binding: bind("p", "Project", "p"), about: "Next project", pages: narrowed, do: plain(func(s *Screen) { s.filter.Project = next(s.projectDirs(), s.filter.Project) })},
 		{Binding: bind("0-9", "Project", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"), about: "One project, 0 is all", pages: narrowed},
@@ -86,10 +88,10 @@ func newActions() []action {
 	}
 }
 
-// menu returns the keys that are always visible on this page.
+// menu returns the keys that are always visible on this page. The one for tasks needs a source that takes them.
 func (s *Screen) menu() []key.Binding {
 	return lo.FilterMap(s.actions, func(action action, _ int) (key.Binding, bool) {
-		return action.Binding, action.menu && action.on(s.page)
+		return action.Binding, action.menu && action.on(s.page) && (action.Help() != keyTask.Help() || len(s.taskSources()) > 0)
 	})
 }
 
