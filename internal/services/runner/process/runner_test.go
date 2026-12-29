@@ -441,3 +441,66 @@ func TestAlive(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, alive)
 }
+
+func TestEntriesShareTheItem(t *testing.T) {
+	dir := t.TempDir()
+	runner, other := newRunner(dir), newRunnerIn(dir, "other")
+	entry := func(rule string) model.Run {
+		run := newRun(dir, "item", "sleep 30")
+		run.Rule = rule
+		return run
+	}
+	first, second := entry("ask[a]"), entry("ask[b]")
+	start(t, runner, first)
+	start(t, runner, second)
+	ctx := t.Context()
+	require.ErrorIs(t, runner.Start(ctx, entry("ask[a]"), model.Identity{}), core.ErrLocked, "each one only once")
+	require.ErrorIs(t, runner.Start(ctx, entry("decide"), model.Identity{}), core.ErrLocked)
+	require.ErrorIs(t, runner.Start(ctx, entry("tell[a]"), model.Identity{}), core.ErrLocked, "another for_each")
+	require.ErrorIs(t, other.Start(ctx, entry("ask[c]"), model.Identity{}), core.ErrLocked, "the same name in another project")
+
+	require.NoError(t, runner.Stop(ctx, first, model.Identity{}))
+	assert.Equal(t, model.RunRunning, status(t, runner, second).State, "it does not notice")
+	require.ErrorIs(t, runner.Start(ctx, entry("decide"), model.Identity{}), core.ErrLocked)
+	require.NoError(t, runner.Stop(ctx, second, model.Identity{}))
+	last := entry("decide")
+	last.Command = "true"
+	start(t, runner, last)
+	waitEnd(t, runner, last)
+}
+
+func TestResult(t *testing.T) {
+	dir := t.TempDir()
+	runner := newRunner(dir)
+	for command, want := range map[string]string{
+		`echo '{"a": 1}'`:                        `{"a": 1}`,
+		`echo 'it is "B"'`:                       `"it is \"B\""`,
+		`echo log; echo '[2]' > "$FABRK_OUTPUT"`: `[2]`,
+		`true`:                                   `""`,
+	} {
+		run := newRun(dir, "item", command)
+		start(t, runner, run)
+		waitEnd(t, runner, run)
+		result, err := runner.Result(t.Context(), run.ID)
+		require.NoError(t, err)
+		assert.Equal(t, want, string(result), command)
+	}
+	run := newRun(dir, "item", "head -c 1100000 /dev/zero | tr '\\0' x")
+	start(t, runner, run)
+	waitEnd(t, runner, run)
+	_, err := runner.Result(t.Context(), run.ID)
+	require.ErrorContains(t, err, "larger than 1024 KB")
+}
+
+func TestCommandReadsOutcomes(t *testing.T) {
+	dir := t.TempDir()
+	runner := newRunner(dir)
+	run := newRun(dir, "item", `cat "$FABRK_RUNS"`)
+	run.Runs = model.Outcomes{
+		"triage": {OK: true, Ended: true, Result: json.RawMessage(`{"q":"$(x)"}`)}, "ask[a]": {Ended: true}, "ask[b]": {},
+	}
+	start(t, runner, run)
+	waitEnd(t, runner, run)
+	assert.JSONEq(t, `{"triage":{"ok":true,"ended":true,"result":{"q":"$(x)"}},"ask":{"a":{"ok":false,"ended":true,"result":null},"b":{"ok":false,"ended":false,"result":null}}}`,
+		read(t, runner, run, stdoutFile))
+}

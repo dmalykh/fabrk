@@ -173,7 +173,7 @@ Where items come from. Several rules can use one source, and it is polled once f
 | `every` | yes | Time between two polls |
 | `driver` | this or `command` | A built-in source. There is one: [`github`](github.md) |
 | `command` | this or `driver` | A command that prints the items as JSON. It runs in the project directory |
-| `id` | with `command` | What identifies an item. Only one run per `id` works at a time. A driver knows it |
+| `id` | with `command` | What identifies an item. Only one run per `id` works at a time, except for the entries of one `for_each`. A driver knows it |
 | `type` | no | What kind of thing an item is, for the screen: a column and a filter. For example `"ticket"` or `item.kind`. Without it: the type that the driver gives |
 | `parent` | no | The `id` of the item that this one belongs to, for example `item.parent_id`. The screen then shows it under that item. It may come from another source of the same configuration. Without it: the parent that the driver gives |
 | `attention` | no | A condition: the item waits for a person. Then the screen shows it as "needs you", in its own color and near the top. For example `contains(item.labels, "needs-owner")`. It never starts or stops anything |
@@ -247,6 +247,7 @@ What to do with an item. When several rules want the same item, the first one in
 | `max_parallel` | `1` | How many commands of this rule run at once |
 | `interactive` | `false` | A session with a person: no timeout by default, and not counted in the top-level `max_parallel` |
 | `stop` | none | A command that ends the session, when stopping the process is not enough |
+| `for_each` | none | A map, or a list of texts: the rule runs once for each entry, all at the same time |
 
 ### `when`
 
@@ -339,15 +340,70 @@ rule "build" {
 
 The command in `run` must live as long as the session. One that opens a window and returns at once does not work.
 
+### `for_each`
+
+One rule, several commands at the same time for the same item:
+
+```hcl
+rule "test" {
+  source   = source.prs
+  identity = identity.me
+  workdir  = "~/work/REPO"
+  run      = "./test.sh ${each.value} ${item.head_sha}"
+  key      = item.head_sha
+  for_each = {
+    linux = "ubuntu-24.04"
+    mac   = "macos-15"
+  }
+}
+```
+
+- `each.key` is the name of the entry and `each.value` its value, which can also be a map: `each.value.image`. In a list of texts, both are the text. A name has only letters, digits, `_` and `-`.
+- Each entry is a rule of its own, called `test[linux]` and `test[mac]` on the screen. It fails, starts again and gets stuck without the others, and `max_parallel` of the rule counts for each entry. The top-level `max_parallel` counts all of them, so it must be high enough.
+- Other rules wait until no entry works on the item.
+- `for_each` can use `var`, but not `item`. All entries have the same `identity`.
+
+### `runs`
+
+What the other rules did for the same item, for a rule that comes after them:
+
+```hcl
+rule "publish" {
+  source   = source.prs
+  identity = identity.me
+  workdir  = "~/work/REPO"
+  run      = "jq .test \"$FABRK_RUNS\" | ./publish.sh"
+  key      = item.head_sha
+  when     = alltrue([for run in runs.test : run.ok])
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `runs.<rule>.ok` | The rule finished its work |
+| `runs.<rule>.ended` | It finished its work or gave up, because the item is stuck. So nothing starts by itself any more |
+| `runs.<rule>.result` | What its command wrote to `FABRK_OUTPUT`, or else printed. JSON is read, so `runs.triage.result.route` works. Anything else is a text |
+
+For a rule with `for_each` there is one more name, `runs.test.linux.ok`, or all of them in a `for`, as above.
+
+- `runs` works in `when`, `done_when`, `run`, `stop` and `workdir`, and only for other rules with the same `source`.
+- A condition about a `result` that does not exist yet is false, whatever it says. The screen shows `runs.triage is not finished`.
+- It is about the `key` that the other rule has now. After a new commit, `runs.test.linux.ok` is false until the new commit was tested. Give both rules the same `key`, or the later one handles the item only once.
+- When `when` of the other rule turns false, fabrk forgets what that rule did, and also its result.
+- **In a command, read results from the file `$FABRK_RUNS`.** It has the same names as JSON, without the own rule. A result in `${...}` has the same limits as a value of an item.
+- A result larger than 1 MB makes the run fail. fabrk keeps results only when a rule of the source uses `runs` or `FABRK_RUNS`; it does not look into scripts.
+
 ## Expressions
 
 | Name | Where | What |
 |---|---|---|
 | `item.<field>` | `id`, `when`, `done_when`, `key`, `run`, `stop`, `workdir`, `on_stuck` | A field of the item |
 | `run.id` | `run`, `stop`, `workdir` | 12 letters and digits, different for each run |
+| `runs.<rule>` | `when`, `done_when`, `run`, `stop`, `workdir` | What [other rules](#runs) did for the item |
+| `each.key`, `each.value` | everywhere in a rule with [`for_each`](#for_each) where `item` works | Its entry |
 | `var.<name>` | everywhere, except inside a `variable` | A variable |
 
-Operators are those of HCL: `==`, `!=`, `<`, `>`, `<=`, `>=`, `&&`, `||`, `!`, and `condition ? a : b`.
+Operators are those of HCL: `==`, `!=`, `<`, `>`, `<=`, `>=`, `&&`, `||`, `!`, and `condition ? a : b`. A `for` makes a new list: `[for label in item.labels : lower(label)]`, or with a condition `[for run in runs.test : run if run.ok]`.
 
 | Function | Example | Result |
 |---|---|---|
@@ -363,6 +419,8 @@ Operators are those of HCL: `==`, `!=`, `<`, `>`, `<=`, `>=`, `&&`, `||`, `!`, a
 | `regex` | `regex("[0-9]+", "PR 42")` | `"42"`. An error when nothing matches |
 | `coalesce` | `coalesce(null, "x")` | `"x"` |
 | `try` | `try({ a = "x" }.b, "none")` | `"none"`, because the first one is an error |
+| `alltrue` | `alltrue([true, false])` | `false`. `true` for an empty list |
+| `anytrue` | `anytrue([true, false])` | `true` |
 | `can` | `can(regex("^fix", "feat: x"))` | `false`, because `regex` is an error |
 
 A field that an item does not have is an error, and the screen shows it. Use `try(item.milestone, "")` for a field that is sometimes missing.
@@ -375,7 +433,8 @@ A field that an item does not have is an error, and the screen shows it. Use `tr
 |---|---|
 | `FABRK_ITEM` | The whole item as JSON |
 | `FABRK_RUN_ID` | The same as `run.id` |
-| `FABRK_RULE` | Name of the rule |
+| `FABRK_RULE` | Name of the rule, with `for_each` like `test[linux]` |
+| `FABRK_RUNS` | A file with what the other rules did, as JSON. Only when a rule of the source uses [`runs`](#runs) |
 | `FABRK_OUTPUT` | A file for the result. The screen shows it after the run, or stdout and stderr when the command did not write it |
 
 ```hcl

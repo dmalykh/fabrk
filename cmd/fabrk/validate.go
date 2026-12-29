@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/samber/lo"
+
 	"github.com/dmalykh/fabrk/internal/app"
 	"github.com/dmalykh/fabrk/internal/core/model"
 )
@@ -34,7 +36,7 @@ func (p *program) validate(ctx context.Context, args []string) error {
 // printFlow shows each source with its rules.
 func printFlow(out io.Writer, project *app.App) {
 	cfg := project.Project()
-	fmt.Fprintf(out, "%s: ok, %s, %s\n", project.Dir(), count(len(cfg.Sources), "source", "sources"), count(len(cfg.Rules), "rule", "rules"))
+	fmt.Fprintf(out, "%s: ok, %s, %s\n", project.Dir(), count(len(cfg.Sources), "source", "sources"), count(len(lo.UniqBy(cfg.Rules, groupOf)), "rule", "rules"))
 	for _, source := range cfg.Sources {
 		fmt.Fprintf(out, "\n  %s   every %s   as %s\n", source.Name, interval(source.Every), source.Identity.Name)
 		for _, rule := range cfg.Rules {
@@ -44,6 +46,12 @@ func printFlow(out io.Writer, project *app.App) {
 		}
 	}
 	fmt.Fprintln(out)
+}
+
+// groupOf is the rule as it is written: the entries of a for_each are one.
+func groupOf(rule model.Rule) string {
+	group, _ := model.SplitRule(rule.Name)
+	return group
 }
 
 func conditions(rule model.Rule) string {

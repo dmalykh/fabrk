@@ -273,3 +273,21 @@ func TestProblemOfAProject(t *testing.T) {
 	assert.Equal(t, []string{"rules.hcl:1: no", "not running, last seen 18:00"}, []string{rows[0].State, rows[1].State})
 	assert.True(t, rows[0].Problem)
 }
+
+func TestEntriesOfOneItemAreOneRow(t *testing.T) {
+	running := func(id, rule string) model.Run {
+		return model.Run{ID: id, Rule: rule, Identity: "me", ItemID: "a", ItemName: "a", Started: t0.Add(-time.Minute)}
+	}
+	view := project("p", model.Report{
+		Verdicts: []model.Verdict{verdict("ask[x]", "a", model.VerdictRunning, "run r1"), verdict("ask[y]", "a", model.VerdictRunning, "run r2"), verdict("fix", "a", model.VerdictRunning, "ask[x] is running")},
+		Active:   []model.Run{running("r1", "ask[x]"), running("r2", "ask[y]")},
+	})
+	row := one(t, overview(view))
+	assert.Equal(t, []string{"ask[x]", "as me, with ask[y]"}, []string{row.Rule, row.Why})
+	rows, _ := Rows(overview(view), Filter{Rule: "ask[y]"}, t0)
+	assert.Equal(t, "r2", rows[0].RunID, "as this rule sees it")
+
+	p := open(t, overview(view))
+	p.press("enter")
+	assert.Regexp(t, `(?s)ask\[x\] +as +running.*ask\[y\] +as +running.*fix +as writer +waiting`, p.sees())
+}

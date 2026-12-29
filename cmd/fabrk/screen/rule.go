@@ -125,6 +125,9 @@ func (s *Screen) showRule(text *sheet) (title string) {
 	if rule.MaxParallel == 0 {
 		text.section("The service is older than this screen", "Restart it to see the settings: fabrk stop, then fabrk start")
 	} else {
+		if rule.Text.Each != "" {
+			text.fact("Each value", rule.Text.Each)
+		}
 		text.fact("Workdir", rule.Text.Workdir)
 		text.fact("Key", lo.CoalesceOrEmpty(rule.Text.Key, "none, an item is handled once"))
 		text.fact("Settle", lo.Ternary(rule.Settle == 0, "-", long(rule.Settle)))

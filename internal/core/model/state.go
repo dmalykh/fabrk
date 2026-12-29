@@ -1,6 +1,7 @@
 package model
 
 import (
+	"encoding/json"
 	"maps"
 	"slices"
 	"time"
@@ -27,6 +28,9 @@ type Entry struct {
 	DoneAt      time.Time // done_when was first true for the active run
 	TimedOut    bool      // the active run was stopped by its timeout
 	Unclear     bool      // the command exited before done_when was seen; the next poll decides
+
+	ResultKey string          `json:",omitempty"` // the key that Result is about
+	Result    json.RawMessage `json:",omitempty"` // of the last run, only when a rule uses it
 }
 
 // Request is a wish of a person: try a stuck item again, or run a rule now when there is no item.
@@ -42,7 +46,7 @@ func (s State) Clone() State {
 	for rule, entries := range s.Entries {
 		clone.Entries[rule] = make(map[string]Entry, len(entries))
 		for id, entry := range entries {
-			entry.Done = slices.Clone(entry.Done)
+			entry.Done, entry.Result = slices.Clone(entry.Done), slices.Clone(entry.Result)
 			clone.Entries[rule][id] = entry
 		}
 	}

@@ -15,6 +15,7 @@ import (
 
 const (
 	lockDescriptor   = 3 // the first of exec.Cmd.ExtraFiles
+	entryDescriptor  = 4 // the second, only for an entry of a for_each
 	codeNotStarted   = 127
 	codeSignalOffset = 128
 )
@@ -23,6 +24,7 @@ const (
 // The lock is released when this process ends.
 func Wrap(runDir string) int {
 	syscall.CloseOnExec(lockDescriptor) // a background child of the command must not keep the lock
+	syscall.CloseOnExec(entryDescriptor)
 	if err := wrap(runDir); err != nil {
 		fmt.Fprintln(os.Stderr, "fabrk wrap:", err)
 		return 1
