@@ -204,8 +204,9 @@ A project is a directory. All `*.hcl` files directly in it are read together as 
 | `done_when` | | none | Condition on the item that says the work is finished (4.3) |
 | `stop` | | none | Command that ends the session, when stopping the `run` process is not enough |
 | `interactive` | | `false` | Not counted in the total `max_parallel`, and no default timeout |
+| `for_each` | | none | A map or a list of texts: one run per entry, at the same time (4.6) |
 
-`when`, `key`, `done_when`, `run`, `stop` and `workdir` can use `item`, `run.id` (where a run exists), `var` and the common HCL functions such as `contains`, `lookup` and `length`. `run.id` is 12 characters, lowercase letters and digits, so it fits in terminal names **[detail]**.
+`when`, `key`, `done_when`, `run`, `stop` and `workdir` can use `item`, `run.id` (where a run exists), `each`, `runs` (not in `key`), `var` and the common HCL functions such as `contains`, `lookup` and `length`. `run.id` is 12 characters, lowercase letters and digits, so it fits in terminal names **[detail]**.
 
 ### 3.4 `identity`
 
@@ -241,6 +242,8 @@ fabrk watches the project directory. When a `*.hcl` file or `secret.vars` is sav
 Before a command starts, fabrk takes a lock file named after the item's `id` (hashed) in `~/.fabrk/locks`. Any rule that wants the same `id` skips the item while it is taken. This holds for all rules, and for all configs on the same computer. When several rules match one item, the first rule in file order wins **[detail]**.
 
 A small wrapper process holds the lock while the command runs. When the command exits, the wrapper writes the exit code and releases the lock. If the wrapper is killed, the operating system releases it. fabrk then finds no exit code, stops what is left of the run, runs its `stop` command, and treats it as not ended normally.
+
+The entries of one `for_each` are the only runs that may share an item (4.6).
 
 The lock cannot protect two people on two computers. Their queries should differ, for example by author or assignee.
 
@@ -286,6 +289,17 @@ Reaching `max_runs` also makes the item stuck. That count starts again only when
 - Without a connection polls fail, so nothing new starts. A run that dies because of it is started again as in 4.4.
 - A changed config is loaded without a restart (3.6).
 
+### 4.6 Several runs for one item, and rules that use results
+
+`for_each` and `runs` are for flows such as: a triage, the same question to three models, and one that compares the answers. fabrk itself knows nothing about models or votes.
+
+- **An entry of `for_each` is a rule of its own** with the name `ask[claude]`. So retries, stuck items, history and the screen need nothing special. Entries of the same `for_each` hold the lock of the item together, as a shared lock, and each has a second lock of its own that says if it still runs. Every other rule and every other configuration stays out until the last one ended.
+- **`runs.<rule>` is the outcome for the current `key` of the other rule**, so nothing starts from the result of an old commit.
+- **A result that does not exist yet is unknown**, as in Terraform. A condition with it is false, not a mistake. Otherwise every item would show a mistake until its first run ended.
+- **`ended` is also true for a rule that gave up.** So one broken command does not hold up a flow that can go on without it.
+- **Results are in `state.json`**, because run folders are deleted after 30 days, and only when a rule of the source uses them. A command gets them in a file, because free text must not get into a command line, and an environment variable has a limit.
+- A rule sees only rules of the same source: an item of another source is another item.
+
 ## 5. Output of a run
 
 Every run keeps its output, so that a person, a dashboard or a later step can read it.
@@ -294,7 +308,7 @@ Every run keeps its output, so that a person, a dashboard or a later step can re
 - An interactive session has no useful `stdout`. Any command can instead write its result to the file named in `FABRK_OUTPUT`.
 - The screen shows the result: the `FABRK_OUTPUT` file if it was written, otherwise `stdout` and `stderr`.
 
-In version 1 no rule can use the output of another run. Section 9 says how this grows.
+Another rule of the same source can use the result (4.6).
 
 ## 6. Environment of a run
 
@@ -304,6 +318,7 @@ In version 1 no rule can use the output of another run. Section 9 says how this 
 | `FABRK_RUN_ID` | `run.id` |
 | `FABRK_RULE` | Name of the rule |
 | `FABRK_OUTPUT` | File for the result (section 5) |
+| `FABRK_RUNS` | File with the outcomes of the other rules (4.6), only when a rule of the source uses them |
 
 ## 7. Commands and files
 
@@ -339,6 +354,7 @@ A running service notices `add` and `remove` within a second or two. With nothin
     runs/<run-id>/
       run.json         # rule, item, id, key, command, start time
       stdout  stderr  output  exit
+      runs.json        # what the other rules did, for the command
 ~/.fabrk/
   dirs.json            # the added directories
   service.log          # of `fabrk start`
@@ -437,7 +453,6 @@ Problems: no problems                                  <l>     Output   <:> Comm
 
 The design leaves room for these. None is built in version 1.
 
-- **Steps in a rule:** poll, `when`, a script, `when`, a Claude call with JSON output, fan-out and fan-in, a final run. A rule with `run` is then a rule with one step. A step reads the output of an earlier one from its run folder (section 5).
 - **Runs in tmux sessions** that the screen can open (7.2).
 - **A dashboard** in the browser that reads the same files.
 - **Push sources** such as webhooks.

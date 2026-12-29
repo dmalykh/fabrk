@@ -26,6 +26,7 @@ type Run struct {
 	Timeout     time.Duration
 	Started     time.Time
 	Item        json.RawMessage
+	Runs        Outcomes `json:"-"` // of the other rules, for the command; they are in a file of their own
 }
 
 // Label is the item as people see it.
@@ -57,4 +58,7 @@ type RunStatus struct {
 	State RunState
 	Code  int
 	Ended time.Time
+
+	Result  json.RawMessage // what it printed, only when a rule uses it
+	Problem string          // why there is no result, although a rule uses it
 }

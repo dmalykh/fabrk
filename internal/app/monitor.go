@@ -224,6 +224,7 @@ func (w *watched) cleanReport(report *model.Report) {
 				parts[part] = w.line(parts[part])
 			}
 		}
+		text.Each = w.line(text.Each)
 		text.Key, text.Workdir, text.Run, text.Stop = w.line(text.Key), w.line(text.Workdir), w.lines(text.Run), w.lines(text.Stop)
 	}
 	for index := range report.Verdicts {

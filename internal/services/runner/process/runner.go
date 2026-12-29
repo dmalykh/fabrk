@@ -25,6 +25,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/samber/lo"
+
 	"github.com/dmalykh/fabrk/internal/core"
 	"github.com/dmalykh/fabrk/internal/core/model"
 	"github.com/dmalykh/fabrk/pkg/flock"
@@ -39,6 +41,7 @@ const (
 	stdoutFile = "stdout"
 	stderrFile = "stderr"
 	outputFile = "output"
+	runsFile   = "runs.json"
 
 	itemVariable       = "FABRK_ITEM"
 	maxVariable        = 128 * 1024 // Linux: name, value and the final zero byte
@@ -47,6 +50,7 @@ const (
 	pidDelay           = 2 * time.Second // the wrapper writes the pid file right after its start
 	pollPause          = 20 * time.Millisecond
 	maxErrorOutput     = 500
+	maxResult          = 1 << 20 // bytes
 )
 
 var (
@@ -90,27 +94,62 @@ func (r *Runner) Start(ctx context.Context, run model.Run, identity model.Identi
 		}
 	}
 
-	lock, ok, err := flock.Try(r.lockPath(run.ItemID))
+	lock, ok, err := r.lockItem(run)
 	if err != nil {
 		return fmt.Errorf("start a run: %w", err)
 	}
 	if !ok {
 		return fmt.Errorf("%w: %s", core.ErrLocked, r.holder(run.ItemID))
 	}
-	if err := errors.Join(r.startWrapper(run, identity, lock), lock.Close()); err != nil {
+	locks := []*os.File{lock}
+	if isEntry(run) {
+		own, ok, err := flock.Try(r.runLock(run))
+		if err != nil || !ok {
+			return errors.Join(lo.Ternary(err == nil, core.ErrLocked, err), lock.Close())
+		}
+		locks = append(locks, own)
+	}
+	err = r.startWrapper(run, identity, locks)
+	for _, lock := range locks {
+		err = errors.Join(err, lock.Close())
+	}
+	if err != nil {
 		return fmt.Errorf("start a run: %w", errors.Join(err, os.RemoveAll(r.runDir(run.ID))))
 	}
 	r.logger.DebugContext(ctx, "run started", "run", run.ID, "rule", run.Rule, "item", run.ItemID)
 	return nil
 }
 
-// startWrapper hands the lock over to a new wrapper process.
-func (r *Runner) startWrapper(run model.Run, identity model.Identity, lock *os.File) error {
-	project := filepath.Dir(filepath.Dir(r.cfg.RunsDir))
-	if err := lock.Truncate(0); err != nil {
+// isEntry says if the run is for one entry of a for_each.
+func isEntry(run model.Run) bool {
+	_, entry := model.SplitRule(run.Rule)
+	return entry != ""
+}
+
+// lockItem takes the lock of the item. The entries of one for_each share it, and everybody else stays out.
+func (r *Runner) lockItem(run model.Run) (lock *os.File, ok bool, err error) {
+	if !isEntry(run) {
+		return flock.Try(r.lockPath(run.ItemID))
+	}
+	group, _ := model.SplitRule(run.Rule)
+	return flock.TryShared(r.lockPath(run.ItemID), r.lockText(run.ID, group), func(text string) bool {
+		_, owner, _ := strings.Cut(text, "\n")
+		_, wanted, _ := strings.Cut(r.lockText(run.ID, group), "\n")
+		return owner == wanted
+	})
+}
+
+func (r *Runner) lockText(runID, rule string) string {
+	return fmt.Sprintf("%s\n%s\n%s\n", runID, rule, filepath.Dir(filepath.Dir(r.cfg.RunsDir)))
+}
+
+// startWrapper hands the locks over to a new wrapper process. The last one belongs to this run alone.
+func (r *Runner) startWrapper(run model.Run, identity model.Identity, locks []*os.File) error {
+	own := locks[len(locks)-1]
+	if err := own.Truncate(0); err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintf(lock, "%s\n%s\n%s\n", run.ID, run.Rule, project); err != nil {
+	if _, err := own.WriteString(r.lockText(run.ID, run.Rule)); err != nil {
 		return err
 	}
 	if err := os.Mkdir(r.runDir(run.ID), 0o700); err != nil {
@@ -119,9 +158,14 @@ func (r *Runner) startWrapper(run model.Run, identity model.Identity, lock *os.F
 	if err := jsonfile.Write(filepath.Join(r.runDir(run.ID), runFile), run); err != nil {
 		return err
 	}
+	if run.Runs != nil {
+		if err := jsonfile.Write(filepath.Join(r.runDir(run.ID), runsFile), run.Runs); err != nil {
+			return err
+		}
+	}
 	wrapper := exec.Command(r.cfg.Exe, "wrap", r.runDir(run.ID))
 	wrapper.Env = r.environ(run, identity)
-	wrapper.ExtraFiles = []*os.File{lock}
+	wrapper.ExtraFiles = locks
 	wrapper.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := wrapper.Start(); err != nil {
 		return err
@@ -131,12 +175,17 @@ func (r *Runner) startWrapper(run model.Run, identity model.Identity, lock *os.F
 }
 
 func (r *Runner) environ(run model.Run, identity model.Identity) []string {
-	return append(identity.Environ(r.cfg.Environ),
+	environ := append(identity.Environ(r.cfg.Environ),
 		itemVariable+"="+string(run.Item),
 		"FABRK_RUN_ID="+run.ID,
 		"FABRK_RULE="+run.Rule,
 		"FABRK_OUTPUT="+filepath.Join(r.runDir(run.ID), outputFile),
 	)
+	runs := filepath.Join(r.runDir(run.ID), runsFile)
+	if _, err := os.Stat(runs); err == nil {
+		environ = append(environ, "FABRK_RUNS="+runs)
+	}
+	return environ
 }
 
 // Status looks at the lock first and then at the exit code. The other order would report a run that ends in between as lost.
@@ -331,6 +380,27 @@ func (r *Runner) tail(runID, name string, limit int64) ([]model.Output, error) {
 	return []model.Output{{Name: name, Text: strings.ToValidUTF8(string(text), ""), Cut: start > 0}}, nil
 }
 
+func (r *Runner) Result(_ context.Context, runID string) (json.RawMessage, error) {
+	for _, name := range []string{outputFile, stdoutFile} {
+		outputs, err := r.tail(runID, name, maxResult)
+		if err != nil {
+			return nil, err
+		}
+		if len(outputs) == 0 {
+			continue
+		}
+		if outputs[0].Cut {
+			return nil, fmt.Errorf("it is larger than %d KB", maxResult>>10)
+		}
+		text := strings.TrimSpace(outputs[0].Text)
+		if json.Valid([]byte(text)) {
+			return json.RawMessage(text), nil
+		}
+		return json.Marshal(text)
+	}
+	return json.RawMessage(`""`), nil
+}
+
 func (r *Runner) Prune(ctx context.Context, before time.Time) ([]string, error) {
 	runs, err := r.List(ctx)
 	if err != nil {
@@ -364,13 +434,21 @@ func (r *Runner) lockPath(itemID string) string {
 	return filepath.Join(r.cfg.LocksDir, hex.EncodeToString(sum[:]))
 }
 
+// runLock is the lock that only this run has.
+func (r *Runner) runLock(run model.Run) string {
+	if isEntry(run) {
+		return r.lockPath(run.ItemID + "\x00" + run.Rule)
+	}
+	return r.lockPath(run.ItemID)
+}
+
 // holdsLock: the lock file names the run that has the lock.
 func (r *Runner) holdsLock(run model.Run) (bool, error) {
-	held, err := flock.Held(r.lockPath(run.ItemID))
+	held, err := flock.Held(r.runLock(run))
 	if err != nil || !held {
 		return false, err
 	}
-	text, err := os.ReadFile(r.lockPath(run.ItemID))
+	text, err := os.ReadFile(r.runLock(run))
 	if err != nil {
 		return false, fmt.Errorf("read the lock: %w", err)
 	}

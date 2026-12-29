@@ -24,7 +24,12 @@ func (e *Engine) Finish(in model.Snapshot, run model.Run, status model.RunStatus
 
 	item := model.Item{ID: run.ItemID, Raw: run.Item}
 	exitedWell := rule.DoneWhen == nil && status.State == model.RunExited && status.Code == 0
+	if status.Result != nil {
+		entry.ResultKey, entry.Result = run.Key, status.Result // it counts only when the work is finished
+	}
 	switch {
+	case exitedWell && !timedOut && status.Problem != "":
+		entry = d.fail(rule, item, run.Key, entry, fmt.Sprintf("run %s: %s", run.ID, status.Problem))
 	case done, exitedWell && !timedOut:
 		entry = finish(entry, run.Key)
 	case timedOut:

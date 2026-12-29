@@ -30,17 +30,17 @@ func (e *Engine) Decide(in model.Snapshot) model.Decision {
 
 // load counts what runs already.
 type load struct {
-	owners map[string]string // item id, rule that runs it
-	runs   map[string]model.Run
-	rules  map[string]int // runs per rule
-	total  int            // without interactive ones
+	owners map[string][]string  // item id, rules that run it: more than one only for the entries of a for_each
+	runs   map[string]model.Run // rule and item id
+	rules  map[string]int       // runs per rule
+	total  int                  // without interactive ones
 }
 
 func newLoad(in model.Snapshot) *load {
-	busy := &load{owners: map[string]string{}, runs: map[string]model.Run{}, rules: map[string]int{}}
+	busy := &load{owners: map[string][]string{}, runs: map[string]model.Run{}, rules: map[string]int{}}
 	for _, run := range in.Active {
 		busy.add(run.Rule, run.ItemID, run.Interactive)
-		busy.runs[run.ItemID] = run
+		busy.runs[runKey(run.Rule, run.ItemID)] = run
 		if leftOpen(in, run) {
 			busy.rules[run.Rule]--
 		}
@@ -56,8 +56,10 @@ func leftOpen(in model.Snapshot, run model.Run) bool {
 		!lo.ContainsBy(poll.Items, func(item model.Item) bool { return item.ID == run.ItemID })
 }
 
+func runKey(rule, itemID string) string { return rule + "\x00" + itemID }
+
 func (l *load) add(rule, itemID string, interactive bool) {
-	l.owners[itemID] = rule
+	l.owners[itemID] = append(l.owners[itemID], rule)
 	l.rules[rule]++
 	if !interactive {
 		l.total++
@@ -74,7 +76,7 @@ func (d *decision) checkActive(run model.Run) {
 		poll := d.in.Polls[rule.Source]
 		current, found := lo.Find(poll.Items, func(item model.Item) bool { return item.ID == run.ItemID })
 		if found && poll.OK {
-			if done, err := rule.DoneWhen.Match(current); err == nil && done {
+			if done, err := rule.DoneWhen.Match(d.withRuns(rule, current)); err == nil && done {
 				entry.DoneAt = d.in.Now
 			}
 		}
@@ -105,13 +107,15 @@ func (d *decision) decideItem(rule model.Rule, poll model.Poll, item model.Item,
 		return model.Verdict{Rule: rule.Name, ItemID: item.ID, Name: item.Name, Key: d.entry(rule.Name, item.ID).Key, State: state, Why: fmt.Sprintf(format, args...)}
 	}
 
-	if owner, ok := busy.owners[item.ID]; ok {
-		if owner != rule.Name {
-			result := verdict(model.VerdictRunning, "%s is running", owner)
-			result.Key = ""
-			return result
-		}
-		return verdict(model.VerdictRunning, "%s", whyRunning(rule, busy.runs[item.ID], item))
+	item = d.withRuns(rule, item)
+	owners := busy.owners[item.ID]
+	if slices.Contains(owners, rule.Name) {
+		return verdict(model.VerdictRunning, "%s", whyRunning(rule, busy.runs[runKey(rule.Name, item.ID)], item))
+	}
+	if other, ok := lo.Find(owners, func(owner string) bool { return !model.SameGroup(owner, rule.Name) }); ok {
+		result := verdict(model.VerdictRunning, "%s is running", other)
+		result.Key = ""
+		return result
 	}
 	if !poll.OK || !poll.Started.After(d.state.LastEnd[item.ID]) {
 		return verdict(model.VerdictPoll, "waiting for a poll")
@@ -166,12 +170,9 @@ func whyRunning(rule model.Rule, run model.Run, item model.Item) string {
 
 // updateKey starts a new count for a new key.
 func (d *decision) updateKey(rule model.Rule, item model.Item) error {
-	key := item.ID
-	if rule.Key != nil {
-		var err error
-		if key, err = rule.Key.Render(item, ""); err != nil {
-			return err
-		}
+	key, err := keyOf(rule, item)
+	if err != nil {
+		return err
 	}
 	entry := d.entry(rule.Name, item.ID)
 	if entry.KeySince.IsZero() || entry.Key != key {
@@ -186,6 +187,13 @@ func (d *decision) updateKey(rule model.Rule, item model.Item) error {
 	}
 	d.setEntry(rule.Name, item.ID, entry)
 	return nil
+}
+
+func keyOf(rule model.Rule, item model.Item) (string, error) {
+	if rule.Key == nil {
+		return item.ID, nil
+	}
+	return rule.Key.Render(item, "")
 }
 
 func reachedMax(rule model.Rule, entry model.Entry) bool {
