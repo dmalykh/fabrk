@@ -47,12 +47,16 @@ var functions = map[string]function.Function{
 	"values":   stdlib.ValuesFunc,
 	"try":      tryfunc.TryFunc,
 	"can":      tryfunc.CanFunc,
+	"alltrue":  allTrue,
+	"anytrue":  anyTrue,
 }
 
 // usage says what an expression may use and what it is for.
 type usage struct {
 	item    bool // may use item
 	run     bool // may use run.id
+	runs    bool // may use the outcomes of other rules
+	each    bool // may use the entry of for_each
 	command bool // becomes part of a command
 	path    bool // is a directory
 }
@@ -111,7 +115,7 @@ func (c *condition) Explain(item model.Item) []model.Part {
 }
 
 func isTrue(expr hcl.Expression, variables map[string]cty.Value) (bool, error) {
-	value, err := evaluate(expr, variables)
+	value, err := compute(expr, variables)
 	if err != nil {
 		return false, err
 	}
@@ -119,7 +123,7 @@ func isTrue(expr hcl.Expression, variables map[string]cty.Value) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("the result is not true or false: %w", err)
 	}
-	return result.True(), nil
+	return result.IsKnown() && result.True(), nil // unknown: it needs the result of a run that did not finish yet
 }
 
 // splitAnd returns the parts between && at the top level.
@@ -135,10 +139,16 @@ func splitAnd(expr hcl.Expression) []hcl.Expression {
 	return []hcl.Expression{expr}
 }
 
-// itemValues returns the values of item that the expression uses, each one once. Values of var may be secret.
+// itemValues returns the values of item and runs that the expression uses, each one once. Values of var may be secret.
 func (c *condition) itemValues(expr hcl.Expression, variables map[string]cty.Value) []string {
 	var values []string
 	for _, traversal := range expr.Variables() {
+		if traversal.RootName() == "runs" {
+			if text := c.runsText(traversal, variables); text != "" {
+				values = append(values, text)
+			}
+			continue
+		}
 		if traversal.RootName() != "item" {
 			continue
 		}
@@ -224,7 +234,7 @@ func (t *template) absolute(path string) string {
 // the text written in the HCL itself is free.
 func (t *template) refuseUnsafe(variables map[string]cty.Value) error {
 	for _, traversal := range t.expr.Variables() {
-		if traversal.RootName() != "item" {
+		if root := traversal.RootName(); root != "item" && root != "runs" {
 			continue
 		}
 		value, diags := traversal.TraverseAbs(&hcl.EvalContext{Variables: variables})
@@ -256,20 +266,32 @@ func isSafe(value cty.Value) bool {
 	return true
 }
 
+// evaluate returns a value that is known.
 func evaluate(expr hcl.Expression, variables map[string]cty.Value) (cty.Value, error) {
+	value, err := compute(expr, variables)
+	if err != nil {
+		return cty.NilVal, err
+	}
+	if !value.IsWhollyKnown() {
+		return cty.NilVal, errors.New("it needs the result of a run that did not finish yet")
+	}
+	return value, nil
+}
+
+func compute(expr hcl.Expression, variables map[string]cty.Value) (cty.Value, error) {
 	value, diags := expr.Value(&hcl.EvalContext{Variables: variables, Functions: functions})
 	for _, diag := range diags {
 		if diag.Severity == hcl.DiagError {
 			return cty.NilVal, errors.New(describe(diag))
 		}
 	}
-	if value.IsNull() || !value.IsWhollyKnown() {
+	if value.IsNull() {
 		return cty.NilVal, errors.New("the result has no value")
 	}
 	return value, nil
 }
 
-// withItem returns a copy of variables with the item in it.
+// withItem returns a copy of variables with the item and the outcomes of the other rules in it.
 func withItem(variables map[string]cty.Value, item model.Item) (map[string]cty.Value, error) {
 	itemType, err := ctyjson.ImpliedType(item.Raw)
 	if err != nil {
@@ -281,14 +303,19 @@ func withItem(variables map[string]cty.Value, item model.Item) (map[string]cty.V
 	}
 	result := maps.Clone(variables)
 	result["item"] = value
+	if item.Runs != nil {
+		if result["runs"], err = runsValue(item.Runs); err != nil {
+			return nil, err
+		}
+	}
 	return result, nil
 }
 
-func (p *project) condition(attr *hcl.Attribute) model.Condition {
-	if attr == nil || !p.check(attr, usage{item: true}, cty.Bool) {
+func (p *project) condition(attr *hcl.Attribute, use usage) model.Condition {
+	if attr == nil || !p.check(attr, use, cty.Bool) {
 		return nil
 	}
-	return &condition{expr: attr.Expr, variables: p.variableValues(), source: p.sources[attr.Range.Filename], hidden: hiding(p.secrets())}
+	return &condition{expr: attr.Expr, variables: p.ruleValues(), source: p.sources[attr.Range.Filename], hidden: hiding(p.secrets())}
 }
 
 func (p *project) template(attr *hcl.Attribute, use usage) model.Template {
@@ -301,7 +328,7 @@ func (p *project) template(attr *hcl.Attribute, use usage) model.Template {
 	if !p.check(attr, use, cty.String) {
 		return nil
 	}
-	result := &template{expr: attr.Expr, variables: p.variableValues(), source: p.sources[attr.Range.Filename], safe: use.command}
+	result := &template{expr: attr.Expr, variables: p.ruleValues(), source: p.sources[attr.Range.Filename], safe: use.command}
 	if use.path {
 		result.dir = p.dir
 		result.home, _ = lookupEnviron(p.environ, "HOME")
@@ -330,6 +357,18 @@ func (p *project) checkNames(attr *hcl.Attribute, use usage) bool {
 		if use.run {
 			allowed = append(allowed, "run")
 		}
+		if use.each && p.each != cty.NilVal {
+			allowed = append(allowed, "each")
+		}
+		if use.runs && root == "runs" {
+			ok = p.checkRuns(traversal) && ok
+			continue
+		}
+		if use.each && root == "each" && p.each == cty.NilVal {
+			p.fail(traversal.SourceRange(), "each needs for_each in the same rule")
+			ok = false
+			continue
+		}
 		if !slices.Contains(allowed, root) {
 			p.fail(traversal.SourceRange(), "%s cannot be used in %s", root, attr.Name)
 			ok = false
@@ -343,8 +382,9 @@ func (p *project) check(attr *hcl.Attribute, use usage, want cty.Type) bool {
 	if !p.checkNames(attr, use) {
 		return false
 	}
-	variables := p.variableValues()
+	variables := p.ruleValues()
 	variables["item"] = cty.DynamicVal
+	variables["runs"] = p.possibleRuns()
 	variables["run"] = cty.ObjectVal(map[string]cty.Value{"id": cty.UnknownVal(cty.String)})
 	value, diags := attr.Expr.Value(&hcl.EvalContext{Variables: variables, Functions: functions})
 	p.report(diags)

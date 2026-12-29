@@ -12,7 +12,7 @@ source (a driver, or a command that prints JSON) -> when (condition) -> run (a c
 |---|---|
 | [Configuration](docs/configuration.md) | Every field, with examples and recipes |
 | [The `github` driver](docs/github.md) | Its settings, and the fields of issues and PRs |
-| [Examples](examples) | [simple](examples/simple), and [github-flow](examples/github-flow): from an issue over reviews and red CI to a closed issue |
+| [Examples](examples) | [simple](examples/simple), [github-flow](examples/github-flow): from an issue over reviews and red CI to a closed issue, and [consensus](examples/consensus): three models answer the same question and a fourth run compares them |
 | [Spec](docs/spec.md) | How it works inside, and why |
 
 ## Install
@@ -137,7 +137,7 @@ For scripts, `.fabrk/report.json` in the project has the current picture, `.fabr
 
 ## `id`, `key` and `done_when`
 
-- **`id` says which item it is.** Only one run per `id` works at a time, for all rules and all configurations on this computer.
+- **`id` says which item it is.** Only one run per `id` works at a time, for all rules and all configurations on this computer. Only the entries of one [`for_each`](docs/configuration.md#for_each) run together.
 - **`key` says which version of the item it is**, for example the last commit of a PR. A rule handles each version once. Without `key`, it handles the item once, until `when` turns false or the item leaves the source.
 - **`done_when` says when the work is finished**, if the end of the command does not say it. fabrk then closes the session. If the command ends earlier, it is started again.
 

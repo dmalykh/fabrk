@@ -4,6 +4,7 @@ package flock
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"syscall"
@@ -17,6 +18,33 @@ func Try(path string) (file *os.File, ok bool, err error) {
 		return nil, false, fmt.Errorf("open the lock: %w", err)
 	}
 	if ok, err = lock(file, syscall.LOCK_EX); !ok {
+		return nil, false, errors.Join(err, file.Close())
+	}
+	return file, true, nil
+}
+
+// TryShared takes a lock that several may have at the same time, as long as they fit together. The first one writes text into the
+// file, and for the others joins says if they belong to it. Try stays out while anybody has it, and the other way round.
+func TryShared(path, text string, joins func(text string) bool) (file *os.File, ok bool, err error) {
+	file, err = os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, false, fmt.Errorf("open the lock: %w", err)
+	}
+	first, err := lock(file, syscall.LOCK_EX)
+	if err == nil && first {
+		if err = file.Truncate(0); err == nil {
+			_, err = file.WriteString(text)
+		}
+	}
+	if err == nil {
+		ok, err = lock(file, syscall.LOCK_SH) // for the first one, others can come in from now on
+	}
+	if err == nil && ok && !first {
+		var current []byte
+		current, err = io.ReadAll(file)
+		ok = joins(string(current))
+	}
+	if err != nil || !ok {
 		return nil, false, errors.Join(err, file.Close())
 	}
 	return file, true, nil

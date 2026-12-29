@@ -19,6 +19,8 @@ type Item struct {
 	Attention bool   // it waits for a person, only for the screen
 	Todo      string // what this person should do, empty when nobody said it
 	Parent    string // id of the item it belongs to, only for the screen; that item can be unknown
+
+	Runs Outcomes // of the other rules, nil when no rule of the source uses them
 }
 
 // Label is what people see: the name, or else the id.

@@ -57,7 +57,7 @@ var (
 	ruleSchema = &hcl.BodySchema{Attributes: []hcl.AttributeSchema{
 		{Name: "source", Required: true}, {Name: "identity", Required: true}, {Name: "workdir", Required: true}, {Name: "run", Required: true},
 		{Name: "when"}, {Name: "key"}, {Name: "settle"}, {Name: "timeout"}, {Name: "retries"}, {Name: "max_runs"}, {Name: "max_parallel"},
-		{Name: "done_when"}, {Name: "stop"}, {Name: "interactive"},
+		{Name: "done_when"}, {Name: "stop"}, {Name: "interactive"}, {Name: "for_each"},
 	}}
 )
 
@@ -127,7 +127,10 @@ type project struct {
 	variables  map[string]variable
 	identities map[string]model.Identity
 	private    map[string]string // all of secret.vars
-	broken     bool              // the syntax is wrong, so parts of the configuration can be missing
+	rules      map[string]ruleOutline
+	current    string    // the name of the block of the rule that is read now
+	each       cty.Value // its entry of for_each, or nothing
+	broken     bool      // the syntax is wrong, so parts of the configuration can be missing
 }
 
 func (p *project) report(diags hcl.Diagnostics) { p.diags = append(p.diags, diags...) }
@@ -144,7 +147,7 @@ func (p *project) err() error {
 			problems = append(problems, errors.New(describe(diag)))
 		}
 	}
-	return errors.Join(problems...)
+	return errors.Join(lo.UniqBy(problems, error.Error)...) // the entries of a for_each have the same mistakes
 }
 
 func describe(diag *hcl.Diagnostic) string {
@@ -198,8 +201,9 @@ func (p *project) decode(ctx context.Context, body hcl.Body, sources map[string]
 	for _, block := range blocks["source"] {
 		cfg.Sources = append(cfg.Sources, p.decodeSource(block))
 	}
+	p.rules = p.outlines(blocks["rule"])
 	for _, block := range blocks["rule"] {
-		cfg.Rules = append(cfg.Rules, p.decodeRule(block, names))
+		cfg.Rules = append(cfg.Rules, p.decodeEntries(block, names)...)
 	}
 	return cfg
 }
@@ -245,7 +249,7 @@ func (p *project) decodeSource(block *hcl.Block) model.Source {
 		ItemName:  p.template(attrs["name"], usage{item: true}),
 		ItemType:  p.template(attrs["type"], usage{item: true}),
 		Parent:    p.template(attrs["parent"], usage{item: true}),
-		Attention: p.condition(attrs["attention"]),
+		Attention: p.condition(attrs["attention"], usage{item: true}),
 		Todo:      p.template(attrs["attention_text"], usage{item: true}),
 		Every:     p.duration(attrs["every"], 0, time.Nanosecond),
 		Text:      p.settings(attrs, others),
@@ -316,19 +320,22 @@ func (p *project) decodeRule(block *hcl.Block, names map[string]bool) model.Rule
 	content, diags := block.Body.Content(ruleSchema)
 	p.report(diags)
 	attrs := content.Attributes
-	command := usage{item: true, run: true, command: true}
+	condition := usage{item: true, runs: true, each: true}
+	command := usage{item: true, run: true, runs: true, each: true, command: true}
+	path := command
+	path.path = true
 	rule := model.Rule{
 		Name:         block.Labels[0],
 		Source:       p.reference(attrs["source"], "source"),
 		Identity:     p.identity(attrs["identity"]),
 		Run:          p.template(attrs["run"], command),
-		Workdir:      p.template(attrs["workdir"], usage{item: true, run: true, command: true, path: true}),
+		Workdir:      p.template(attrs["workdir"], path),
 		Stop:         p.template(attrs["stop"], command),
-		When:         p.condition(attrs["when"]),
-		DoneWhen:     p.condition(attrs["done_when"]),
+		When:         p.condition(attrs["when"], condition),
+		DoneWhen:     p.condition(attrs["done_when"], condition),
 		WhenText:     p.sourceText(attrs["when"]),
 		DoneWhenText: p.sourceText(attrs["done_when"]),
-		Key:          p.template(attrs["key"], usage{item: true}),
+		Key:          p.template(attrs["key"], usage{item: true, each: true}),
 		Settle:       p.duration(attrs["settle"], 0, 0),
 		Retries:      p.number(attrs["retries"], defaultRetries, 0),
 		MaxRuns:      p.number(attrs["max_runs"], 0, 1),

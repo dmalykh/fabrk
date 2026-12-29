@@ -393,3 +393,79 @@ func TestHurryLeavesStuckItems(t *testing.T) {
 	assert.Empty(t, starts(decision))
 	assert.Equal(t, model.VerdictStuck, verdict(t, decision, "first", "a").State)
 }
+
+// chain is triage, then ask for each of three, then decide.
+func chain() []model.Rule {
+	rules := lo.Map([]string{"triage", "ask[a]", "ask[b]", "ask[c]", "decide"}, func(name string, _ int) model.Rule {
+		result := rule(name)
+		result.Results, result.Retries = true, 0
+		return result
+	})
+	for index := 1; index <= 3; index++ {
+		rules[index].When = mock.Condition(func(item model.Item) (bool, error) { return item.Runs["triage"].OK, nil })
+	}
+	rules[4].When = mock.Condition(func(item model.Item) (bool, error) {
+		return item.Runs["ask[a]"].Ended && item.Runs["ask[b]"].Ended && item.Runs["ask[c]"].Ended, nil
+	})
+	return rules
+}
+
+func active(w *world) []string {
+	return lo.Map(w.Active, func(run model.Run, _ int) string { return run.Rule })
+}
+
+func TestEntriesRunTogetherAndTheNextRuleWaits(t *testing.T) {
+	w := newWorld(chain()...).poll(wanted("1", "k"))
+	w.Config.MaxParallel = 10
+	w.decide()
+	assert.Equal(t, []string{"triage"}, active(w))
+
+	w.end(model.RunStatus{State: model.RunExited, Result: json.RawMessage(`{"route":"x"}`)})
+	w.decide()
+	assert.Empty(t, active(w), "nothing starts before the next poll")
+	w.poll(wanted("1", "k")).decide()
+	assert.Equal(t, []string{"ask[a]", "ask[b]", "ask[c]"}, active(w))
+
+	w.exit(0)
+	w.exit(1)
+	w.poll(wanted("1", "k"))
+	verdicts := lo.KeyBy(w.decide().Verdicts, func(verdict model.Verdict) string { return verdict.Rule })
+	assert.Equal(t, model.VerdictDone, verdicts["ask[a]"].State)
+	assert.Equal(t, model.VerdictStuck, verdicts["ask[b]"].State)
+	assert.Equal(t, model.VerdictRunning, verdicts["ask[c]"].State)
+	assert.Equal(t, "ask[c] is running", verdicts["decide"].Why)
+
+	w.exit(0)
+	decision := w.poll(wanted("1", "k")).decide()
+	require.Equal(t, []string{"decide"}, active(w))
+	start, _ := lo.Find(decision.Actions, func(action model.Action) bool { return action.Kind == model.ActionStart })
+	assert.Equal(t, model.Outcomes{
+		"triage": {OK: true, Ended: true, Result: json.RawMessage(`{"route":"x"}`)},
+		"ask[a]": {OK: true, Ended: true}, "ask[b]": {Ended: true}, "ask[c]": {OK: true, Ended: true},
+	}, start.Item.Runs, "without its own")
+}
+
+func TestOutcomeIsAboutTheCurrentKey(t *testing.T) {
+	w := newWorld(chain()...).poll(wanted("1", "old"))
+	w.Config.MaxParallel = 10
+	w.decide()
+	w.end(model.RunStatus{State: model.RunExited, Result: json.RawMessage(`1`)})
+	w.poll(wanted("1", "new")).decide()
+	assert.Equal(t, []string{"triage"}, active(w), "the others wait for the new version")
+}
+
+func TestResultThatCannotBeReadIsAFailure(t *testing.T) {
+	w := newWorld(chain()...).poll(wanted("1", "k"))
+	w.decide()
+	w.end(model.RunStatus{State: model.RunExited, Problem: "too large"})
+	assert.Contains(t, w.State.Entries["triage"]["1"].Stuck, "too large")
+}
+
+func TestOutcomeWithDoneWhen(t *testing.T) {
+	rules := chain()
+	rules[0].DoneWhen = doneWhen
+	w := newWorld(rules...).poll(item("1", fields{Key: "k", When: true, Done: true}))
+	w.Config.MaxParallel = 10
+	w.decide()
+	assert.Equal(t, []string{"ask[a]", "ask[b]", "ask[c]"}, active(w), "its work is finished, although it never ran")
+}

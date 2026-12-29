@@ -133,12 +133,21 @@ func projectRows(project app.ProjectView, only string, now time.Time) []Row {
 
 	running := map[string]bool{}
 	for _, run := range report.Active {
+		if running[run.ItemID] {
+			continue // another entry of the same for_each, it is in the line of the first one
+		}
 		running[run.ItemID] = true
+		others := lo.FilterMap(report.Active, func(other model.Run, _ int) (string, bool) {
+			return other.Rule, other.ItemID == run.ItemID && other.ID != run.ID && !project.Ended[other.ID]
+		})
 		if project.Ended[run.ID] {
 			add(Row{ItemID: run.ItemID, Name: run.Label(), Rule: run.Rule, Identity: run.Identity, RunID: run.ID, Why: "its command ended, the next start counts it", State: Queued})
 			continue
 		}
 		why := "as " + run.Identity
+		if len(others) > 0 {
+			why += ", with " + strings.Join(others, ", ")
+		}
 		if !project.Running {
 			why += ", last seen " + clock(report.Time, now)
 		}

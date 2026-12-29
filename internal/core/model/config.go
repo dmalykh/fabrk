@@ -81,7 +81,7 @@ type Source struct {
 // Setting is one attribute as written in the HCL. Its text can have many lines.
 type Setting struct{ Name, Text string }
 
-// Rule says which command runs for which items.
+// Rule says which command runs for which items. A rule with for_each is one Rule per entry, see EntryRule.
 type Rule struct {
 	Name         string
 	Source       string // name of the source
@@ -100,11 +100,13 @@ type Rule struct {
 	MaxRuns      int // 0 = no limit
 	MaxParallel  int
 	Interactive  bool
+	Results      bool // a rule of the same source uses the results of the others, so they are kept
 	Text         RuleText
 }
 
 // RuleText is a rule as written in the HCL, for people.
 type RuleText struct {
+	Each     string   `json:",omitempty"` // the value of its entry in for_each
 	When     []string `json:",omitempty"` // the parts between && at the top level
 	DoneWhen []string `json:",omitempty"`
 	Key      string   `json:",omitempty"`

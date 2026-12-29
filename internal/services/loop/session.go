@@ -299,10 +299,23 @@ func (s *session) endedRuns(ctx context.Context) []ending {
 			continue
 		}
 		if status.State != model.RunRunning {
-			ended = append(ended, ending{run: run, status: status})
+			ended = append(ended, ending{run: run, status: s.withResult(ctx, run, status)})
 		}
 	}
 	return ended
+}
+
+// withResult reads what a run printed when a rule uses it.
+func (s *session) withResult(ctx context.Context, run model.Run, status model.RunStatus) model.RunStatus {
+	rule, _ := lo.Find(s.cfg.Rules, func(rule model.Rule) bool { return rule.Name == run.Rule })
+	if !rule.Results || status.State != model.RunExited {
+		return status
+	}
+	var err error
+	if status.Result, err = s.runner.Result(ctx, run.ID); err != nil {
+		status.Problem = "its result cannot be used: " + err.Error()
+	}
+	return status
 }
 
 const reasonDone = "done_when is true"
@@ -375,7 +388,7 @@ func newRun(action model.Action) (model.Run, error) {
 	rule := action.Rule
 	run := model.Run{
 		ID: model.NewRunID(), Rule: rule.Name, Identity: rule.Identity.Name, ItemID: action.Item.ID, ItemName: action.Item.Name, ItemType: action.Item.Type, Key: action.Key,
-		Interactive: rule.Interactive, Timeout: rule.Timeout, Started: now(), Item: action.Item.Raw,
+		Interactive: rule.Interactive, Timeout: rule.Timeout, Started: now(), Item: action.Item.Raw, Runs: action.Item.Runs,
 	}
 	for _, text := range []struct {
 		name     string

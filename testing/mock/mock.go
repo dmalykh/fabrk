@@ -3,6 +3,7 @@ package mock
 
 import (
 	"context"
+	"encoding/json"
 	"maps"
 	"slices"
 	"sync"
@@ -91,6 +92,7 @@ type Runner struct {
 	mu       sync.Mutex
 	runs     []model.Run
 	statuses map[string]model.RunStatus
+	results  map[string]string
 	stopped  []string
 }
 
@@ -134,6 +136,27 @@ func (r *Runner) Alive(context.Context, model.Run) (bool, error) { return false,
 
 func (r *Runner) Tail(context.Context, string, int64) ([]model.Output, error) {
 	return nil, core.ErrRunNotFound
+}
+
+// Result returns what Print was given.
+func (r *Runner) Result(_ context.Context, runID string) (json.RawMessage, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	result, ok := r.results[runID]
+	if !ok {
+		return nil, core.ErrRunNotFound
+	}
+	return json.RawMessage(result), nil
+}
+
+// Print sets the result of a run.
+func (r *Runner) Print(runID, result string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.results == nil {
+		r.results = map[string]string{}
+	}
+	r.results[runID] = result
 }
 
 func (r *Runner) Prune(context.Context, time.Time) ([]string, error) { return nil, nil }
