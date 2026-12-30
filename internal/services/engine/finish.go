@@ -15,6 +15,7 @@ func (e *Engine) Finish(in model.Snapshot, run model.Run, status model.RunStatus
 	d := newDecision(in)
 	d.state.Handled[run.ID] = true
 	d.state.LastEnd[run.ItemID] = in.Now
+	d.spend(run, status)
 
 	rule, known := d.rule(run.Rule)
 	if !known {

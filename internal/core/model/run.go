@@ -82,4 +82,6 @@ type Note struct {
 	NotReady string `json:"not_ready,omitempty"` // why the item cannot be worked on yet; then the run is no failure
 	Progress string `json:"progress,omitempty"`  // for people, while it runs
 	Session  string `json:"session,omitempty"`   // for the next run of the rule about the item
+
+	Usage *float64 `json:"usage,omitempty"` // of the whole run until now, in the unit of max_usage_per_day; nil when it does not say
 }

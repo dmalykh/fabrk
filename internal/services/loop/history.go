@@ -133,11 +133,11 @@ func (h *history) report(ctx context.Context, cfg model.Config, triggers map[str
 	current := model.Report{
 		Started: h.started, ConfigLoaded: h.configLoaded, ConfigError: h.configError, MaxParallel: cfg.MaxParallel, Active: slices.Clone(active),
 		Titles: maps.Clone(h.titles), Types: maps.Clone(h.types), Links: maps.Clone(h.links), Parents: maps.Clone(h.parents),
-		Questions: extra.Questions, Progress: extra.Progress, Skipped: extra.Skipped, Paused: extra.Paused,
-		Rules: lo.Map(cfg.Rules, func(rule model.Rule, _ int) model.RuleReport {
+		Questions: extra.Questions, Progress: extra.Progress, Skipped: extra.Skipped, Paused: extra.Paused, Usage: extra.Usage,
+		Rules: lo.Map(cfg.Rules, func(rule model.Rule, index int) model.RuleReport {
 			return model.RuleReport{
 				Name: rule.Name, Trigger: rule.Trigger, Identity: rule.Identity.Name, DoneWhen: rule.DoneWhen != nil, Text: rule.Text, Settle: rule.Settle,
-				Timeout: rule.Timeout, Retries: rule.Retries, MaxRuns: rule.MaxRuns, MaxParallel: rule.MaxParallel, Interactive: rule.Interactive, Ask: rule.Ask, Uncertain: string(rule.Uncertain), OnlyAsks: rule.Question != nil,
+				Timeout: rule.Timeout, Retries: rule.Retries, MaxRuns: rule.MaxRuns, MaxParallel: rule.MaxParallel, Interactive: rule.Interactive, Ask: rule.Ask, Uncertain: string(rule.Uncertain), Usage: extra.Rules[index].Usage, OnlyAsks: rule.Question != nil,
 			}
 		}),
 	}

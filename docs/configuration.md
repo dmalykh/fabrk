@@ -97,6 +97,7 @@ Times are texts like `"90s"`, `"5m"` or `"1h30m"`.
 | `max_parallel` | `3` | How many commands run at once, for all rules together. Interactive rules do not count |
 | `retry_pauses` | `["1m", "5m", "15m"]` | How long to wait before a failed run starts again. The last one repeats |
 | `close_after` | `"3m"` | How long a command may go on after `done_when` turned true |
+| `max_usage_per_day` | no limit | How much all rules together may use in 24 hours, see [usage](#max_usage_per_day) |
 
 ```hcl
 max_parallel = 6
@@ -239,6 +240,7 @@ What to do with an item. When several rules want the same item, the first one in
 | `for_each` | none | A map, or a list of texts: the rule runs once for each entry, all at the same time |
 | `ask` | none | Who gets the questions of this rule, as `channel.<name>`, and hears when it gives up. Without it they are only on the screen and in `fabrk answer` ([channels.md](channels.md)) |
 | `on_uncertain` | `"retry"` | What happens after a run that was [stopped or killed](#on_uncertain) in the middle of its work: `"retry"` or `"stuck"` |
+| `max_usage_per_day` | no limit | How much the runs of this rule may [use](#max_usage_per_day) in 24 hours |
 
 ### `when`
 
@@ -342,6 +344,32 @@ A rule runs one item at a time, unless it says more. The top-level `max_parallel
 ```hcl
 max_parallel = 3
 ```
+
+### `max_usage_per_day`
+
+A limit for money, tokens or anything else that a command can count. The commands say what they used, and fabrk adds it up:
+
+```hcl
+max_usage_per_day = 50 # dollars, for all rules
+
+rule "review" {
+  # …
+  max_usage_per_day = 10
+  run               = "~/fabrk/review.sh"
+}
+```
+
+In `review.sh`, as `usage` in the [status file](#the-status-file):
+
+```bash
+claude -p --output-format json "Review the PR …" > "$FABRK_OUTPUT"
+jq '{usage: .total_cost_usd}' "$FABRK_OUTPUT" > "$FABRK_STATUS"
+```
+
+- When the runs of the last 24 hours reached the limit, nothing more starts, also not with `r`. The item says when it goes on. Commands that run are not stopped, so the sum can go a little over the limit.
+- A run that does not say its usage, for example because it was killed, counts like an average run of its rule. So does a run that still works. The first runs of a rule have no average and count as 0.
+- fabrk does not know the unit. All rules under one limit must use the same.
+- In a rule with `for_each`, each entry has the limit for itself.
 
 ### `interactive` and `stop`
 
@@ -505,13 +533,14 @@ A dollar sign before a name, as here, is for the shell. `${...}` is for fabrk. T
 A command can write one JSON object to `$FABRK_STATUS`, and change it as often as it wants. Everything in it is optional:
 
 ```json
-{ "progress": "step 3 of 5", "session": "0b1c…", "not_ready": "" }
+{ "progress": "step 3 of 5", "session": "0b1c…", "usage": 1.25 }
 ```
 
 | Field | Meaning |
 |---|---|
 | `progress` | What the command does now. The screen shows it while the run goes on |
 | `session` | A name for the next run. The rule gets it in `FABRK_SESSION` when it runs again for this item, until the work is finished |
+| `usage` | What the whole run used until now, for [`max_usage_per_day`](#max_usage_per_day). A number, 0 or more |
 | `not_ready` | Why the work cannot begin yet. The end of the run is then no failure and no finished work, whatever its exit code is |
 
 The last version that is correct JSON counts, so nothing is lost while the command writes. fabrk ignores other fields. The file may have 16 KB.

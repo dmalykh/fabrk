@@ -265,9 +265,17 @@ func (d *decision) holdBack(rule model.Rule, item model.Item, verdict newVerdict
 
 // decideStart starts an item, or says which limit it waits for.
 func (d *decision) decideStart(rule model.Rule, item model.Item, busy *load, alreadyDone bool, verdict newVerdict) model.Verdict {
+	used, limit, until, reached := d.usedUp(rule)
 	switch {
 	case !d.state.Paused.IsZero():
 		return verdict(model.VerdictPaused, "since %s, until: fabrk resume", day(d.state.Paused))
+	case reached:
+		again := ""
+		if !until.IsZero() {
+			d.wakeAt(until)
+			again = ", again at " + day(until)
+		}
+		return verdict(model.VerdictUsage, "limit: %s of %s in 24 hours%s", rounded(used), rounded(limit), again)
 	case busy.rules[rule.Name] >= rule.MaxParallel:
 		return verdict(model.VerdictLimit, "limit: %d of this rule", rule.MaxParallel)
 	case !rule.Interactive && busy.total >= d.in.Config.MaxParallel:

@@ -33,6 +33,7 @@ type Template interface {
 type Config struct {
 	Dir         string // absolute, symlinks resolved
 	MaxParallel int
+	MaxUsage    float64         // in 24 hours, 0 = no limit
 	RetryPauses []time.Duration // the last one repeats
 	CloseAfter  time.Duration
 	Triggers    []Trigger
@@ -99,6 +100,7 @@ type Rule struct {
 	Retries      int
 	MaxRuns      int // 0 = no limit
 	MaxParallel  int
+	MaxUsage     float64 // in 24 hours, 0 = no limit
 	Interactive  bool
 	Uncertain    OnUncertain
 	Ask          string // name of the channel for its questions, empty: they are only on the screen

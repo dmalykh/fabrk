@@ -289,6 +289,8 @@ Reaching `max_runs` also makes the item stuck. That count starts again only when
 
 **Not ready.** A command that finds its item not ready says so in the status file. That is no failure. The item starts again after 1, 2, 4 … 24 hours, or when it changes. The first poll after the run is what "changes" is measured against, because the run itself often changes the item. Between two such starts there is at least the first of the `retry_pauses`.
 
+**Usage.** A run can say what it used, in a unit that only the configuration knows. `max_usage_per_day` limits the sum of the last 24 hours, for a rule and for all. It is a sliding window, so there is no moment when everything starts at once. A run that says nothing counts like an average one of its rule, or a killed run would be free.
+
 **What a person can change.** These are saved in the state, so a restart keeps them.
 
 - **Retry** starts an item again, with an optional note that the command reads like an answer.
@@ -354,7 +356,7 @@ Another rule of the same trigger can use the result (4.6).
 | `FABRK_RULE` | Name of the rule |
 | `FABRK_OUTPUT` | File for the result (section 5) |
 | `FABRK_QUESTION` | File for a question to a person (4.7) |
-| `FABRK_STATUS` | File for what the command says about its run, as JSON: `progress`, `session`, `not_ready` |
+| `FABRK_STATUS` | File for what the command says about its run, as JSON: `progress`, `session`, `usage`, `not_ready` |
 | `FABRK_SESSION` | The last `session` that a run of the rule about the item named, until the work is finished |
 | `FABRK_ANSWERS` | File with the questions and answers so far (4.7) |
 | `FABRK_RUNS` | File with the outcomes of the other rules (4.6), only when a rule of the trigger uses them |

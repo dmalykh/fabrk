@@ -53,6 +53,7 @@ const (
 	VerdictSettling VerdictState = "settling"
 	VerdictRetry    VerdictState = "retry"
 	VerdictLimit    VerdictState = "limit"
+	VerdictUsage    VerdictState = "usage" // max_usage_per_day is reached
 	VerdictPaused   VerdictState = "paused"
 	VerdictSkipped  VerdictState = "skipped"
 	VerdictPoll     VerdictState = "poll" // waits for the next poll
@@ -83,6 +84,8 @@ func (v Verdict) Queued() (reason string, queued bool) {
 		return "retries " + v.Why, true
 	case VerdictLimit:
 		return "no free slot, " + v.Why, true
+	case VerdictUsage:
+		return "used up, " + v.Why, true
 	case VerdictPaused:
 		return "paused " + v.Why, true
 	default:

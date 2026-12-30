@@ -368,7 +368,24 @@ func (s *session) endedRuns(ctx context.Context) []ending {
 
 // extra is the part of the report that comes from the state.
 func (s *session) extra() model.Report {
-	return model.Report{Questions: s.questionReports(), Progress: s.progress(), Skipped: s.skipReports(), Paused: s.state.Paused}
+	rules := lo.Map(s.cfg.Rules, func(rule model.Rule, _ int) model.RuleReport {
+		return model.RuleReport{Name: rule.Name, Usage: s.usage(rule.MaxUsage, rule.Name)}
+	})
+	return model.Report{Rules: rules, Questions: s.questionReports(), Progress: s.progress(), Skipped: s.skipReports(), Paused: s.state.Paused, Usage: s.usage(s.cfg.MaxUsage, "")}
+}
+
+// usage sums up the last 24 hours of a rule, or of all.
+func (s *session) usage(limit float64, rule string) model.UsageReport {
+	report := model.UsageReport{Max: limit}
+	oldest := now().Add(-24 * time.Hour)
+	for _, spent := range s.state.Usage {
+		if (rule == "" || spent.Rule == rule) && spent.At.After(oldest) {
+			report.Used += spent.Amount
+			report.Runs++
+			report.Guessed += lo.Ternary(spent.Guess, 1, 0)
+		}
+	}
+	return report
 }
 
 // progress is what the running commands say, by the id of the run.

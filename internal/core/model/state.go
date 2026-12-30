@@ -15,6 +15,16 @@ type State struct {
 	Closing []Question                  `json:",omitempty"` // delivered, but no answer is needed any more; their channels do not know it yet
 	Skipped map[string]Skip             `json:",omitempty"` // item id; also of items that left their trigger
 	Paused  time.Time                   `json:",omitzero"`  // since when a person wants that nothing starts, zero = no
+	Usage   []Spent                     `json:",omitempty"` // of the last 24 hours
+	Usual   map[string]float64          `json:",omitempty"` // rule name, what one run needs on average
+}
+
+// Spent is what one run used.
+type Spent struct {
+	At     time.Time
+	Rule   string
+	Amount float64
+	Guess  bool `json:",omitempty"` // the run did not say it
 }
 
 // Skip is about an item that a person took out: no rule touches it until the person says so.
@@ -95,6 +105,8 @@ func (s State) Clone() State {
 		Closing: slices.Clone(s.Closing),
 		Skipped: make(map[string]Skip, len(s.Skipped)),
 		Paused:  s.Paused,
+		Usage:   slices.Clone(s.Usage),
+		Usual:   make(map[string]float64, len(s.Usual)),
 	}
 	for rule, entries := range s.Entries {
 		clone.Entries[rule] = make(map[string]Entry, len(entries))
@@ -107,5 +119,6 @@ func (s State) Clone() State {
 	maps.Copy(clone.LastEnd, s.LastEnd)
 	maps.Copy(clone.Handled, s.Handled)
 	maps.Copy(clone.Skipped, s.Skipped)
+	maps.Copy(clone.Usual, s.Usual)
 	return clone
 }

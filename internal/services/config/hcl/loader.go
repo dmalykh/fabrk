@@ -46,7 +46,7 @@ var (
 	ghScopePattern = regexp.MustCompile(`\b(org|repo|user):|\s(--repo|--owner)[\s=]|\s-R|\b(repos|orgs)/`)
 
 	rootSchema = &hcl.BodySchema{
-		Attributes: []hcl.AttributeSchema{{Name: "max_parallel"}, {Name: "retry_pauses"}, {Name: "close_after"}},
+		Attributes: []hcl.AttributeSchema{{Name: "max_parallel"}, {Name: "retry_pauses"}, {Name: "close_after"}, {Name: "max_usage_per_day"}},
 		Blocks: []hcl.BlockHeaderSchema{
 			{Type: "variable", LabelNames: []string{"name"}},
 			{Type: "identity", LabelNames: []string{"name"}},
@@ -65,7 +65,7 @@ var (
 	ruleSchema = &hcl.BodySchema{Attributes: []hcl.AttributeSchema{
 		{Name: "trigger"}, {Name: "identity"}, {Name: "workdir"}, {Name: "run"}, {Name: "question"},
 		{Name: "when"}, {Name: "key"}, {Name: "settle"}, {Name: "timeout"}, {Name: "retries"}, {Name: "max_runs"}, {Name: "max_parallel"},
-		{Name: "done_when"}, {Name: "stop"}, {Name: "interactive"}, {Name: "for_each"}, {Name: "ask"}, {Name: "on_uncertain"},
+		{Name: "done_when"}, {Name: "stop"}, {Name: "interactive"}, {Name: "for_each"}, {Name: "ask"}, {Name: "on_uncertain"}, {Name: "max_usage_per_day"},
 	}}
 )
 
@@ -209,6 +209,7 @@ func (p *project) decode(ctx context.Context, body hcl.Body, texts map[string][]
 		Dir:         p.dir,
 		MaxParallel: p.number(content.Attributes["max_parallel"], defaultMaxParallel, 1),
 		RetryPauses: p.durations(content.Attributes["retry_pauses"], defaultRetryPauses, 0),
+		MaxUsage:    p.usage(content.Attributes["max_usage_per_day"]),
 		CloseAfter:  p.duration(content.Attributes["close_after"], defaultCloseAfter, 0),
 		Secrets:     p.secrets(),
 	}
@@ -403,6 +404,7 @@ func (p *project) decodeRule(block *hcl.Block, names map[string]bool) model.Rule
 		Retries:      p.number(attrs["retries"], defaultRetries, 0),
 		MaxRuns:      p.number(attrs["max_runs"], 0, 1),
 		MaxParallel:  p.number(attrs["max_parallel"], defaultRuleMaxParallel, 1),
+		MaxUsage:     p.usage(attrs["max_usage_per_day"]),
 		Interactive:  p.flag(attrs["interactive"]),
 		Ask:          p.reference(attrs["ask"], "channel"),
 		Uncertain:    p.uncertain(attrs["on_uncertain"]),
@@ -546,6 +548,22 @@ func (p *project) number(attr *hcl.Attribute, fallback, least int) int {
 		p.fail(attr.Range, "%s must be a whole number, at least %d", attr.Name, least)
 	}
 	return number
+}
+
+// usage is a limit in a unit that only the commands know.
+func (p *project) usage(attr *hcl.Attribute) float64 {
+	if attr == nil {
+		return 0
+	}
+	value, ok := p.constant(attr)
+	if !ok {
+		return 0
+	}
+	limit := 0.0
+	if err := gocty.FromCtyValue(value, &limit); err != nil || limit <= 0 {
+		p.fail(attr.Range, "%s must be a number above 0", attr.Name)
+	}
+	return limit
 }
 
 func (p *project) flag(attr *hcl.Attribute) bool {

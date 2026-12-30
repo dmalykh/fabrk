@@ -879,3 +879,20 @@ func TestPollRequest(t *testing.T) {
 	require.NoError(t, f.store.AddRequest(t.Context(), model.Request{Act: model.ActPoll}))
 	eventually(t, func() bool { return f.answers.count() == 2 })
 }
+
+func TestUsageInTheReport(t *testing.T) {
+	f := newFixture(t, item("a", "key", "k1"))
+	f.cfg.MaxUsage, f.cfg.Rules[0].MaxUsage = 5, 3
+	f.run(t)
+	run := f.waitRuns(t, 1)[0]
+	amount := 3.5
+	f.runner.Note(run.ID, &model.Note{Usage: &amount})
+	eventually(t, func() bool { return f.report(t).Active != nil })
+	time.Sleep(quiet)
+	f.runner.End(run.ID, 0)
+	eventually(t, func() bool { return f.report(t).Usage == model.UsageReport{Used: 3.5, Max: 5, Runs: 1} })
+	assert.Equal(t, model.UsageReport{Used: 3.5, Max: 3, Runs: 1}, f.report(t).Rules[0].Usage)
+	f.answers.set(nil, item("a", "key", "k2"))
+	eventually(t, func() bool { return f.report(t).Verdicts[0].State == model.VerdictUsage })
+	assert.Len(t, f.runner.Runs(), 1)
+}

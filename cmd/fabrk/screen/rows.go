@@ -187,7 +187,7 @@ func stateOf(verdict model.Verdict) State {
 		return Mistake
 	case model.VerdictAsks:
 		return NeedsYou
-	case model.VerdictStart, model.VerdictRetry, model.VerdictLimit, model.VerdictPaused:
+	case model.VerdictStart, model.VerdictRetry, model.VerdictLimit, model.VerdictPaused, model.VerdictUsage:
 		return Queued
 	case model.VerdictDone:
 		return Done
@@ -249,7 +249,7 @@ func restartOf(row Row, verdicts []model.Verdict) restart {
 		return restart{refusal: row.Name + " is skipped, take it back first"}
 	case row.State == Running, main.State == model.VerdictRunning:
 		return restart{refusal: row.Name + " runs now, there is nothing to restart"}
-	case !found, main.State == model.VerdictStart, main.State == model.VerdictLimit, main.State == model.VerdictPaused:
+	case !found, main.State == model.VerdictStart, main.State == model.VerdictLimit, main.State == model.VerdictPaused, main.State == model.VerdictUsage:
 		return restart{refusal: row.Name + " starts by itself: " + row.Why}
 	}
 	// The other entries of its for_each may run at the same time.

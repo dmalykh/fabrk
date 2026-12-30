@@ -585,6 +585,7 @@ func TestNoteAndSession(t *testing.T) {
 		"":                                       "",
 		"null":                                   "",
 		`{"progress": "a`:                        "unexpected end",
+		`{"usage": -1}`:                          "usage is less than zero",
 		`{"progress": 1}`:                        "cannot unmarshal",
 		`{"session": "a\u0000"}`:                 "session has a character",
 		`"` + strings.Repeat("x", maxNote) + `"`: "larger than 16 KB",

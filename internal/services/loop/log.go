@@ -65,6 +65,7 @@ var left = []struct {
 	{model.VerdictAsks, "waits for an answer", "wait for an answer"},
 	{model.VerdictError, "has a mistake", "have a mistake"},
 	{model.VerdictDone, "is done", "are done"},
+	{model.VerdictUsage, "waits for max_usage_per_day", "wait for max_usage_per_day"},
 	{model.VerdictPaused, "is paused", "are paused"},
 	{model.VerdictSkipped, "is skipped", "are skipped"},
 }

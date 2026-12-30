@@ -141,3 +141,8 @@ func TestRunNowFails(t *testing.T) {
 	p.press("/").write("no such rule").press("enter", "r")
 	assert.Len(t, p.data.calls, 1)
 }
+
+func TestUsageText(t *testing.T) {
+	assert.Equal(t, "-", usageText(model.UsageReport{}))
+	assert.Equal(t, "12.50 in 24h, limit 20, 1 of 3 runs did not say it and count as an average one", usageText(model.UsageReport{Used: 12.5, Max: 20, Runs: 3, Guessed: 1}))
+}

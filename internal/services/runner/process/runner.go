@@ -264,6 +264,9 @@ func (r *Runner) note(runID string) (note *model.Note, problem string) {
 	if strings.ContainsFunc(note.Session, unicode.IsControl) {
 		return nil, "session has a character that no variable can have"
 	}
+	if note.Usage != nil && *note.Usage < 0 {
+		return nil, "usage is less than zero"
+	}
 	return note, ""
 }
 

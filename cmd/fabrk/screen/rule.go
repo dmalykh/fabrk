@@ -139,6 +139,7 @@ func (s *Screen) showRule(text *sheet) (title string) {
 		text.fact("Max runs", lo.Ternary(rule.MaxRuns == 0, "no limit", strconv.Itoa(rule.MaxRuns)))
 		text.fact("If killed", lo.CoalesceOrEmpty(rule.Uncertain, "retry"))
 		text.fact("Max parallel", strconv.Itoa(rule.MaxParallel))
+		text.fact("Usage", usageText(rule.Usage))
 		text.fact("Interactive", lo.Ternary(rule.Interactive, "yes", "no"))
 		text.fact("Asks", lo.CoalesceOrEmpty(rule.Ask, "only here"))
 		text.section("WHEN, all of", rule.whenLines()...)
@@ -147,6 +148,21 @@ func (s *Screen) showRule(text *sheet) (title string) {
 		text.section("STOP", rule.Text.Stop)
 	}
 	return title
+}
+
+// usageText is what the runs of a rule used in the last 24 hours.
+func usageText(usage model.UsageReport) string {
+	if usage.Runs == 0 && usage.Max == 0 {
+		return "-"
+	}
+	text := strconv.FormatFloat(usage.Used, 'f', 2, 64) + " in 24h"
+	if usage.Max > 0 {
+		text += ", limit " + strconv.FormatFloat(usage.Max, 'f', -1, 64)
+	}
+	if usage.Guessed > 0 {
+		text += fmt.Sprintf(", %d of %d runs did not say it and count as an average one", usage.Guessed, usage.Runs)
+	}
+	return text
 }
 
 // showQuestion writes the settings of a rule that runs nothing.
