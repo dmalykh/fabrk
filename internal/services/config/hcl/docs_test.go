@@ -24,7 +24,7 @@ func readDoc(t *testing.T) string {
 func TestDocsNameEveryField(t *testing.T) {
 	doc := readDoc(t)
 	for heading, schema := range map[string]*hcl.BodySchema{
-		"Top level": rootSchema, "`variable`": variableSchema, "`identity`": identitySchema, "`source`": sourceSchema, "`rule`": ruleSchema, "`channel`": channelSchema,
+		"Top level": rootSchema, "`variable`": variableSchema, "`identity`": identitySchema, "`trigger`": triggerSchema, "`rule`": ruleSchema, "`channel`": channelSchema,
 	} {
 		section := regexp.MustCompile(`(?s)\n## ` + regexp.QuoteMeta(heading) + `\n(.*?)\n## `).FindStringSubmatch(doc)
 		require.NotNil(t, section, heading)

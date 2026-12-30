@@ -65,7 +65,7 @@ type usage struct {
 type condition struct {
 	expr      hcl.Expression
 	variables map[string]cty.Value
-	source    []byte       // the file it is written in
+	file      []byte       // the file it is written in
 	hidden    *mask.Writer // the secrets
 }
 
@@ -102,7 +102,7 @@ func (c *condition) Explain(item model.Item) []model.Part {
 		return []model.Part{{Text: err.Error()}}
 	}
 	return lo.Map(splitAnd(c.expr), func(expr hcl.Expression, _ int) model.Part {
-		text := oneLine(expr.Range(), c.source)
+		text := oneLine(expr.Range(), c.file)
 		ok, err := isTrue(expr, variables)
 		if err != nil {
 			return model.Part{Text: text + "   [" + printable(c.hidden.Hide(err.Error())) + "]"}
@@ -160,7 +160,7 @@ func (c *condition) itemValues(expr hcl.Expression, variables map[string]cty.Val
 		if err != nil {
 			continue
 		}
-		values = append(values, oneLine(traversal.SourceRange(), c.source)+" = "+c.shown(readable(encoded)))
+		values = append(values, oneLine(traversal.SourceRange(), c.file)+" = "+c.shown(readable(encoded)))
 	}
 	return lo.Uniq(values)
 }
@@ -189,7 +189,7 @@ func cut(text string) string {
 type template struct {
 	expr      hcl.Expression
 	variables map[string]cty.Value
-	source    []byte
+	file      []byte
 	safe      bool   // values of the item become part of a command
 	dir       string // set for a path: where a relative one starts
 	home      string
@@ -242,7 +242,7 @@ func (t *template) refuseUnsafe(variables map[string]cty.Value) error {
 			continue // the expression cannot get this value either
 		}
 		if !isSafe(value) {
-			return fmt.Errorf("%s: %w", oneLine(traversal.SourceRange(), t.source), core.ErrUnsafeValue)
+			return fmt.Errorf("%s: %w", oneLine(traversal.SourceRange(), t.file), core.ErrUnsafeValue)
 		}
 	}
 	return nil
@@ -315,7 +315,7 @@ func (p *project) condition(attr *hcl.Attribute, use usage) model.Condition {
 	if attr == nil || !p.check(attr, use, cty.Bool) {
 		return nil
 	}
-	return &condition{expr: attr.Expr, variables: p.ruleValues(), source: p.sources[attr.Range.Filename], hidden: hiding(p.secrets())}
+	return &condition{expr: attr.Expr, variables: p.ruleValues(), file: p.texts[attr.Range.Filename], hidden: hiding(p.secrets())}
 }
 
 func (p *project) template(attr *hcl.Attribute, use usage) model.Template {
@@ -328,7 +328,7 @@ func (p *project) template(attr *hcl.Attribute, use usage) model.Template {
 	if !p.check(attr, use, cty.String) {
 		return nil
 	}
-	result := &template{expr: attr.Expr, variables: p.ruleValues(), source: p.sources[attr.Range.Filename], safe: use.command}
+	result := &template{expr: attr.Expr, variables: p.ruleValues(), file: p.texts[attr.Range.Filename], safe: use.command}
 	if use.path {
 		result.dir = p.dir
 		result.home, _ = lookupEnviron(p.environ, "HOME")

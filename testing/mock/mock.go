@@ -14,7 +14,7 @@ import (
 )
 
 var (
-	_ core.Source     = (*Source)(nil)
+	_ core.Trigger    = (*Trigger)(nil)
 	_ core.Runner     = (*Runner)(nil)
 	_ core.StateStore = (*StateStore)(nil)
 	_ core.Releases   = (*Releases)(nil)
@@ -85,12 +85,12 @@ func (c *Calls) List() []string {
 	return slices.Clone(c.list)
 }
 
-// Source answers polls with PollFunc.
-type Source struct {
-	PollFunc func(ctx context.Context, src model.Source) ([]model.Item, error)
+// Trigger answers polls with PollFunc.
+type Trigger struct {
+	PollFunc func(ctx context.Context, src model.Trigger) ([]model.Item, error)
 }
 
-func (s *Source) Poll(ctx context.Context, src model.Source) ([]model.Item, error) {
+func (s *Trigger) Poll(ctx context.Context, src model.Trigger) ([]model.Item, error) {
 	return s.PollFunc(ctx, src)
 }
 

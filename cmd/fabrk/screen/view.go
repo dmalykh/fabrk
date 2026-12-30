@@ -34,7 +34,7 @@ const (
   running    its command runs
   stuck      fabrk gave up, r tries again
   mistake    a condition cannot be read
-  needs you  a rule asks you, or attention of its source is true
+  needs you  it has a question for you, a answers
   queued     it starts by itself, as soon as it can
   settling   it starts by itself when settle is over
   waiting    a condition is false
@@ -214,7 +214,7 @@ func (s *Screen) projectName() string {
 
 // crumbs is the way to this page.
 func (s *Screen) crumbs() string {
-	names := map[page]string{pageItems: "items", pageRules: "rules", pageRule: s.rule.Name, pageSources: "sources", pageSource: s.feed.Name, pageDirs: "dirs", pageEvents: "events", pageItem: s.itemName(s.project(s.item.dir)), pageOutput: "output", pageHelp: "help"}
+	names := map[page]string{pageItems: "items", pageRules: "rules", pageRule: s.rule.Name, pageSources: "triggers", pageSource: s.feed.Name, pageDirs: "dirs", pageEvents: "events", pageItem: s.itemName(s.project(s.item.dir)), pageOutput: "output", pageHelp: "help"}
 	way := append(slices.Clone(s.previous), s.page)
 	return strings.Join(lo.Map(way, func(page page, index int) string {
 		return lo.Ternary(index == len(way)-1, header, accent).Render("<" + names[page] + ">")
@@ -225,7 +225,7 @@ func (s *Screen) crumbs() string {
 func (s *Screen) footer() string {
 	left, right := s.crumbs(), s.versionText()
 	if s.newer != "" {
-		if full := right + soon.Render(": "+s.source.UpgradeCommand()); lipgloss.Width(left)+blockGap+lipgloss.Width(full) <= s.width {
+		if full := right + soon.Render(": "+s.data.UpgradeCommand()); lipgloss.Width(left)+blockGap+lipgloss.Width(full) <= s.width {
 			right = full
 		}
 	}
@@ -237,7 +237,7 @@ func (s *Screen) footer() string {
 }
 
 func (s *Screen) versionText() string {
-	text := faint.Render(s.source.Version())
+	text := faint.Render(s.data.Version())
 	if s.newer != "" {
 		text += soon.Render("  " + s.newer + " is available")
 	}
@@ -381,7 +381,7 @@ func (s *Screen) rows() *rows {
 	case pageRules:
 		return s.ruleRows()
 	case pageSources:
-		return s.sourceRows()
+		return s.triggerRows()
 	case pageDirs:
 		return s.dirRows()
 	case pageEvents:
@@ -395,7 +395,7 @@ func (s *Screen) rows() *rows {
 
 // listTitle is like in k9s: what, which of them, how many, and the filter.
 func (s *Screen) listTitle(name string, count int) string {
-	which := lo.CoalesceOrEmpty(strings.Join(lo.Compact([]string{s.projectName(), s.filter.Source, s.filter.Rule, s.filter.Identity, s.filter.Type}), ", "), "all")
+	which := lo.CoalesceOrEmpty(strings.Join(lo.Compact([]string{s.projectName(), s.filter.Trigger, s.filter.Rule, s.filter.Identity, s.filter.Type}), ", "), "all")
 	title := fmt.Sprintf("%s(%s)[%d]", name, which, count)
 	if s.filter.Text != "" {
 		title += " </" + s.filter.Text + ">"

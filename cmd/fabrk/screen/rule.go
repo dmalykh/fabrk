@@ -30,7 +30,7 @@ func (s *Screen) pressRunNow() tea.Cmd {
 	}
 	wish := &asked{dir: rule.Dir, rule: rule.Name, since: time.Now()}
 	return func() tea.Msg {
-		return doneMsg{notice: rule.Name + ": asking the source…", err: s.source.RunNow(s.ctx, rule.Dir, rule.Name), asked: wish}
+		return doneMsg{notice: rule.Name + ": asking the trigger…", err: s.data.RunNow(s.ctx, rule.Dir, rule.Name), asked: wish}
 	}
 }
 
@@ -65,17 +65,17 @@ func (s *Screen) ruleRows() *rows {
 	filter := s.filter
 	filter.Rule, filter.Type = "", "" // they are about items
 	rules := lo.Filter(s.rules, func(rule RuleRow, _ int) bool {
-		return filter.fits(Row{Dir: rule.Dir, Name: rule.Name, Title: rule.Source, Source: rule.Source, Identity: rule.Identity, Why: whenOf(rule)})
+		return filter.fits(Row{Dir: rule.Dir, Name: rule.Name, Title: rule.Trigger, Trigger: rule.Trigger, Identity: rule.Identity, Why: whenOf(rule)})
 	})
 	return &rows{
 		title: s.listTitle("Rules", len(rules)),
 		columns: []column{
-			{"RULE", 6, 24, 0, 0}, {"PROJECT", 6, 20, 3, 3}, {"IDENTITY", 8, 20, 4, 7}, {"SOURCE", 6, 20, 2, 2},
+			{"RULE", 6, 24, 0, 0}, {"PROJECT", 6, 20, 3, 3}, {"IDENTITY", 8, 20, 4, 7}, {"TRIGGER", 6, 20, 2, 2},
 			{"RUNNING", 7, 8, 0, 0}, {"QUEUED", 6, 6, 0, 6}, {"SETTLING", 8, 8, 0, 5}, {"STUCK", 5, 5, 0, 4}, {"WAITING", 7, 7, 0, 1}, {"WHEN", 16, 300, 1, 8},
 		},
 		cells: lo.Map(rules, func(rule RuleRow, _ int) []string {
 			return []string{
-				rule.Name, rule.Project, rule.Identity, rule.Source, rule.Limit(), numberOrDash(rule.Counts[Queued]), numberOrDash(rule.Counts[Settling]), numberOrDash(rule.Counts[Stuck]),
+				rule.Name, rule.Project, orDash(rule.Identity), rule.Trigger, rule.Limit(), numberOrDash(rule.Counts[Queued]), numberOrDash(rule.Counts[Settling]), numberOrDash(rule.Counts[Stuck]),
 				numberOrDash(rule.Counts[Waiting] + rule.Counts[NeedsYou]), whenOf(rule),
 			}
 		}),
@@ -120,11 +120,14 @@ func (s *Screen) showRule(text *sheet) (title string) {
 		return fmt.Sprintf("%d %s", rule.Counts[state], state), rule.Counts[state] > 0
 	})
 	text.fact("Items", lo.CoalesceOrEmpty(strings.Join(counts, "  "), "none"))
-	text.fact("Source", rule.Source)
-	text.fact("Identity", rule.Identity)
-	if rule.MaxParallel == 0 {
+	text.fact("Trigger", rule.Trigger)
+	text.fact("Identity", orDash(rule.Identity))
+	switch {
+	case rule.OnlyAsks:
+		s.showQuestion(text, rule)
+	case rule.MaxParallel == 0:
 		text.section("The service is older than this screen", "Restart it to see the settings: fabrk stop, then fabrk start")
-	} else {
+	default:
 		if rule.Text.Each != "" {
 			text.fact("Each value", rule.Text.Each)
 		}
@@ -143,6 +146,18 @@ func (s *Screen) showRule(text *sheet) (title string) {
 		text.section("STOP", rule.Text.Stop)
 	}
 	return title
+}
+
+// showQuestion writes the settings of a rule that runs nothing.
+func (s *Screen) showQuestion(text *sheet, rule RuleRow) {
+	if rule.Text.Each != "" {
+		text.fact("Each value", rule.Text.Each)
+	}
+	text.fact("Key", lo.CoalesceOrEmpty(rule.Text.Key, "none, it asks once"))
+	text.fact("Settle", lo.Ternary(rule.Settle == 0, "-", long(rule.Settle)))
+	text.fact("Asks", lo.CoalesceOrEmpty(rule.Ask, "only here"))
+	text.section("WHEN, all of", rule.whenLines()...)
+	text.section("QUESTION", rule.Text.Question)
 }
 
 // whenLines are the conditions, each with how many items it holds back.

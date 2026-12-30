@@ -1,5 +1,4 @@
 max_parallel = 3
-on_stuck     = "gh issue comment ${item.url} --body 'fabrk gave up on this'"
 
 # Change these three.
 variable "owner" {
@@ -33,14 +32,14 @@ identity "reviewer" {
   }
 }
 
-source "issues" {
+trigger "issues" {
   driver   = "github"
   query    = "org:${var.owner} is:issue is:open"
   identity = identity.writer
   every    = "5m"
 }
 
-source "prs" {
+trigger "prs" {
   driver   = "github"
   query    = "org:${var.owner} is:pr is:open draft:false author:${var.writer}"
   reviewer = var.reviewer
@@ -51,7 +50,7 @@ source "prs" {
 # The writer builds the issue in a terminal you can talk to.
 # The session is closed when the PR is ready for review.
 rule "implement" {
-  source      = source.issues
+  trigger     = trigger.issues
   identity    = identity.writer
   workdir     = "~/work/${var.owner}"
   interactive = true
@@ -65,7 +64,7 @@ rule "implement" {
 
 # The reviewer reviews new code once. "Update branch" is not new code.
 rule "review" {
-  source   = source.prs
+  trigger  = trigger.prs
   identity = identity.reviewer
   workdir  = "~/work/${var.owner}"
   run      = "claude -p '/chris:review-pr ${item.url}'"
@@ -78,7 +77,7 @@ rule "review" {
 
 # The writer answers and fixes comments, from anyone.
 rule "answer-review" {
-  source   = source.prs
+  trigger  = trigger.prs
   identity = identity.writer
   workdir  = "~/work/${var.owner}"
   run      = "claude -p '/chris:check-pr ${item.url}'"
@@ -91,7 +90,7 @@ rule "answer-review" {
 
 # The writer fixes red CI. Comments come first, because this rule is below answer-review.
 rule "fix-ci" {
-  source   = source.prs
+  trigger  = trigger.prs
   identity = identity.writer
   workdir  = "~/work/${var.owner}"
   run      = "claude -p '/chris:check-pr ${item.url}'"
@@ -103,7 +102,7 @@ rule "fix-ci" {
 
 # After somebody merged the PR. No Claude needed.
 rule "close-issue" {
-  source   = source.issues
+  trigger  = trigger.issues
   identity = identity.writer
   workdir  = "~/work/${var.owner}"
   run      = "gh issue close ${item.url}"

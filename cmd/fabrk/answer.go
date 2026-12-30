@@ -42,7 +42,8 @@ func (p *program) answer(ctx context.Context, args []string) error {
 		return err
 	}
 	question, _ := lo.Find(project.Report.Questions, func(question model.QuestionReport) bool { return question.ID == id })
-	fmt.Fprintf(p.out, "answered, %s goes on with %s/%s\n", question.Rule, project.Name, question.Name)
+	next := lo.Ternary(question.Final, "answered, %s is done with %s/%s\n", "answered, %s goes on with %s/%s\n")
+	fmt.Fprintf(p.out, next, question.Rule, project.Name, question.Name)
 	if !view.Running {
 		fmt.Fprintln(p.out, "fabrk does not run, start it with: fabrk start")
 	}

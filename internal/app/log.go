@@ -18,7 +18,7 @@ var plainAttrs = []string{"item", "rule", "reason"}
 
 // symbols are the messages about an item. They are shown as a table: symbol, message, item, rule, reason.
 var symbols = map[string]string{
-	"source": "·", "new": "+", "queued": "…", "settling": "…", "start": "▶", "end": "✓", "failed": "✗", "stuck": "!", "error": "!", "reload": "↻", "retry": "↻", "now": "»", "asks": "?", "answered": "↩",
+	"trigger": "·", "new": "+", "queued": "…", "settling": "…", "start": "▶", "end": "✓", "failed": "✗", "stuck": "!", "error": "!", "reload": "↻", "retry": "↻", "now": "»", "asks": "?", "answered": "↩",
 }
 
 // widths of the columns message, item and rule.

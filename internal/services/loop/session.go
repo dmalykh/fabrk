@@ -5,11 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os/exec"
 	"reflect"
 	"slices"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/samber/lo"
@@ -40,7 +38,7 @@ type session struct {
 	channels map[string]*channelState
 	errands  chan errandResult
 
-	sources     map[string]*sourceState
+	triggers    map[string]*triggerState
 	generation  int
 	pollContext context.Context
 	cancelPolls context.CancelFunc
@@ -48,7 +46,7 @@ type session struct {
 	background  sync.WaitGroup
 }
 
-type sourceState struct {
+type triggerState struct {
 	poll    model.Poll // the last good items, OK says if the last poll worked
 	polled  bool
 	first   bool // its first items are not in the log yet
@@ -93,7 +91,8 @@ func (s *session) recover(ctx context.Context) {
 	}
 	for _, entries := range s.state.Entries {
 		for id, entry := range entries {
-			entries[id] = model.Entry{Done: entry.Done, Finished: entry.Finished, Questions: entry.Questions}
+			questions := lo.Filter(entry.Questions, func(question model.Question, _ int) bool { return question.Kind == model.AskedByRun })
+			entries[id] = model.Entry{Done: entry.Done, Finished: entry.Finished, Questions: questions}
 		}
 	}
 }
@@ -104,7 +103,7 @@ func (s *session) use(ctx context.Context, cfg model.Config) {
 	s.pollContext, s.cancelPolls = context.WithCancel(ctx)
 	s.cfg, s.changed = cfg, true
 	s.generation++
-	s.sources = lo.SliceToMap(cfg.Sources, func(source model.Source) (string, *sourceState) { return source.Name, &sourceState{} })
+	s.triggers = lo.SliceToMap(cfg.Triggers, func(trigger model.Trigger) (string, *triggerState) { return trigger.Name, &triggerState{} })
 	for _, rule := range cfg.Rules {
 		s.identities[rule.Name] = rule.Identity
 	}
@@ -158,7 +157,7 @@ func (s *session) tick(ctx context.Context) {
 	in.Hurry = s.hurry()
 	if len(ended)+len(s.requests)+len(in.Hurry) == 0 && !s.isDue(in.Now) {
 		s.prune(ctx)
-		s.history.report(ctx, s.cfg, s.sources, s.active, s.explainLocks(s.verdicts), s.questionReports())
+		s.history.report(ctx, s.cfg, s.triggers, s.active, s.explainLocks(s.verdicts), s.questionReports())
 		return
 	}
 	decision := s.engine.Decide(in)
@@ -183,7 +182,7 @@ func (s *session) tick(ctx context.Context) {
 		}
 		s.history.tell(ctx, wishes[event.Type], cmp.Or(event.Name, event.Item), event.Rule, firstWords(event.Reason))
 	}
-	s.history.tellFirst(ctx, s.cfg, s.sources, decision.Verdicts)
+	s.history.tellFirst(ctx, s.cfg, s.triggers, decision.Verdicts)
 	for _, end := range ended {
 		if end.status.State == model.RunLost && end.run.Stop != "" {
 			s.stopRun(ctx, end.run) // its session may still be open
@@ -195,7 +194,7 @@ func (s *session) tick(ctx context.Context) {
 	}
 	s.tellHurried(ctx, in.Hurry, before, decision.Verdicts)
 	s.prune(ctx)
-	s.history.report(ctx, s.cfg, s.sources, s.active, s.explainLocks(decision.Verdicts), s.questionReports())
+	s.history.report(ctx, s.cfg, s.triggers, s.active, s.explainLocks(decision.Verdicts), s.questionReports())
 }
 
 // isDue says if a new decision can differ from the last one. Without it, every item would be read again for every rule at each tick.
@@ -218,9 +217,9 @@ func (s *session) takeRequests(ctx context.Context, in model.Snapshot) (model.Sn
 			in.State, events = state, append(events, answered...)
 			continue
 		}
-		if request.Source != "" {
-			if source := s.sources[request.Source]; source != nil {
-				source.next = time.Time{}
+		if request.Trigger != "" {
+			if trigger := s.triggers[request.Trigger]; trigger != nil {
+				trigger.next = time.Time{}
 			}
 			continue
 		}
@@ -248,9 +247,9 @@ func (s *session) takeRequests(ctx context.Context, in model.Snapshot) (model.Sn
 
 func (s *session) snapshot() model.Snapshot {
 	polls := map[string]model.Poll{}
-	for name, source := range s.sources {
-		if source.polled {
-			polls[name] = source.poll
+	for name, trigger := range s.triggers {
+		if trigger.polled {
+			polls[name] = trigger.poll
 		}
 	}
 	return model.Snapshot{Config: s.cfg, Polls: polls, Active: s.active, State: s.state, Now: now()}
@@ -268,16 +267,16 @@ func (s *session) save(ctx context.Context, state model.State) error {
 }
 
 func (s *session) startPolls() {
-	for _, source := range s.cfg.Sources {
-		current := s.sources[source.Name]
+	for _, trigger := range s.cfg.Triggers {
+		current := s.triggers[trigger.Name]
 		if current.polling || now().Before(current.next) {
 			continue
 		}
 		current.polling = true
-		current.next = now().Add(source.Every)
+		current.next = now().Add(trigger.Every)
 		ctx, generation := s.pollContext, s.generation
 		s.background.Go(func() {
-			result := s.poll(ctx, source)
+			result := s.poll(ctx, trigger)
 			result.generation = generation
 			select {
 			case s.results <- result:
@@ -302,34 +301,31 @@ func (s *session) takeResults(ctx context.Context) {
 
 func (s *session) takeResult(ctx context.Context, result pollResult) {
 	s.changed = true
-	current := s.sources[result.source]
+	current := s.triggers[result.trigger]
 	current.polling, current.asked = false, result.started
 	if result.err != nil {
 		if current.err != result.err.Error() {
-			s.logger.ErrorContext(ctx, "a poll failed", "source", result.source, "error", result.err)
+			s.logger.ErrorContext(ctx, "a poll failed", "trigger", result.trigger, "error", result.err)
 		}
 		current.err = result.err.Error()
 		current.poll.OK = false
 		return
 	}
 	if current.err != "" {
-		s.logger.InfoContext(ctx, "polls work again", "source", result.source)
+		s.logger.InfoContext(ctx, "polls work again", "trigger", result.trigger)
 	}
 	current.err = ""
 	current.first = !current.polled
 	current.polled = true
 	current.poll = model.Poll{Started: result.started, OK: true, Items: result.items}
-	if result.mistake != nil {
-		s.history.tellMistake(ctx, result.source, result.mistake.Error())
-	}
-	s.history.items(ctx, result.source, result.items, !current.first)
+	s.history.items(ctx, result.trigger, result.items, !current.first)
 }
 
 // pollSoon: what a run changed is only visible in a new poll.
 func (s *session) pollSoon(ruleName string) {
 	rule, found := lo.Find(s.cfg.Rules, func(rule model.Rule) bool { return rule.Name == ruleName })
-	if source := s.sources[rule.Source]; found && source != nil {
-		source.next = time.Time{}
+	if trigger := s.triggers[rule.Trigger]; found && trigger != nil {
+		trigger.next = time.Time{}
 	}
 }
 
@@ -396,6 +392,8 @@ func (s *session) carryOut(ctx context.Context, action model.Action) {
 		s.stop(ctx, action)
 	case model.ActionStuck:
 		s.stuck(ctx, action)
+	case model.ActionAsk:
+		s.ask(ctx, action)
 	}
 }
 
@@ -487,27 +485,11 @@ func (s *session) stuck(ctx context.Context, action model.Action) {
 		Type: model.EventStuck, Rule: action.Rule.Name, Identity: action.Rule.Identity.Name, Item: action.Item.ID, Name: action.Item.Name, Key: action.Key, Reason: action.Reason,
 	})
 	s.history.tell(ctx, "stuck", action.Item.Label(), action.Rule.Name, action.Reason)
-	if s.cfg.OnStuck == nil {
-		return
-	}
-	command, err := s.cfg.OnStuck.Render(action.Item, "")
-	workdir, workdirErr := action.Rule.Workdir.Render(action.Item, "")
-	if err := errors.Join(err, workdirErr); err != nil {
-		s.logger.ErrorContext(ctx, "on_stuck could not start", "item", action.Item.Label(), "error", err)
-		return
-	}
-	s.background.Go(func() {
-		ctx, cancel := context.WithTimeout(ctx, onStuckTimeout)
-		defer cancel()
-		cmd := exec.CommandContext(ctx, "bash", "-c", command)
-		cmd.Dir = workdir
-		cmd.Env = action.Rule.Identity.Environ(s.Loop.cfg.Environ)
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-		cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-		if err := cmd.Run(); err != nil {
-			s.logger.ErrorContext(ctx, "on_stuck failed", "item", action.Item.Label(), "error", err)
-		}
-	})
+}
+
+func (s *session) ask(ctx context.Context, action model.Action) {
+	s.history.add(ctx, model.Event{Type: model.EventAsk, Rule: action.Rule.Name, Item: action.Item.ID, Name: action.Item.Name, Key: action.Key, Reason: action.Reason})
+	s.history.tell(ctx, wishes[model.EventAsk], action.Item.Label(), action.Rule.Name, firstWords(action.Reason))
 }
 
 // tried are the states of an item whose start was just refused.

@@ -6,14 +6,14 @@ import (
 	"github.com/dmalykh/fabrk/internal/core/model"
 )
 
-// withRuns gives an item the outcomes of the other rules of its source. A rule never sees its own, also not those of the other entries of its for_each.
+// withRuns gives an item the outcomes of the other rules of its trigger. A rule never sees its own, also not those of the other entries of its for_each.
 func (d *decision) withRuns(rule model.Rule, item model.Item) model.Item {
 	if !rule.Results {
 		return item
 	}
 	item.Runs = model.Outcomes{}
 	for _, other := range d.in.Config.Rules {
-		if other.Source == rule.Source && !model.SameGroup(other.Name, rule.Name) {
+		if other.Trigger == rule.Trigger && !model.SameGroup(other.Name, rule.Name) {
 			item.Runs[other.Name] = d.outcome(other, item)
 		}
 	}

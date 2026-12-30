@@ -87,7 +87,7 @@ func New(logger *slog.Logger, cfg Config) *Runner {
 
 func (r *Runner) Start(ctx context.Context, run model.Run, identity model.Identity) error {
 	if len(itemVariable)+len("=")+len(run.Item)+1 > maxVariable {
-		return fmt.Errorf("%w: it has %d bytes, the source should print fewer fields", core.ErrItemTooLarge, len(run.Item))
+		return fmt.Errorf("%w: it has %d bytes, the trigger should print fewer fields", core.ErrItemTooLarge, len(run.Item))
 	}
 	if info, err := os.Stat(run.Workdir); err != nil || !info.IsDir() {
 		return fmt.Errorf("the workdir %s does not exist", run.Workdir)

@@ -123,7 +123,7 @@ func TestParentThatOnlyShowsTheWay(t *testing.T) {
 
 func TestStuckParentThatOnlyShowsTheWay(t *testing.T) {
 	view := epic()
-	view.Projects[0].Report.Attention = map[string]bool{"plan#1": true}
+	needsYou(&view, "plan#1")
 	p := open(t, view)
 	p.press("/").write("api#3").press("enter", "G")
 	line, found := lo.Find(strings.Split(p.screen.View().Content, "\n"), func(line string) bool { return strings.Contains(ansi.Strip(line), " plan#1 ") })

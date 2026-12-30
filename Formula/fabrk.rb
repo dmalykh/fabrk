@@ -1,5 +1,5 @@
 class Fabrk < Formula
-  desc "Poll sources, check conditions and run commands, configured in HCL"
+  desc "Poll triggers, check conditions and run commands, configured in HCL"
   homepage "https://github.com/dmalykh/fabrk"
   url "https://github.com/dmalykh/fabrk.git",
       using:    :git,
@@ -19,14 +19,14 @@ class Fabrk < Formula
   test do
     (testpath/"fabrk.hcl").write <<~'HCL'
       identity "me" {}
-      source "items" {
+      trigger "items" {
         id       = item.id
         identity = identity.me
         every    = "1m"
         command  = "echo '[{\"id\":\"a\"}]'"
       }
       rule "work" {
-        source   = source.items
+        trigger  = trigger.items
         identity = identity.me
         workdir  = "."
         run      = "true"

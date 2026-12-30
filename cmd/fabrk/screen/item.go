@@ -135,13 +135,6 @@ func (s *Screen) itemRows() *rows {
 		}
 	}
 
-	todo := project.Report.Todos[s.item.id]
-	if s.known[Row{Dir: s.item.dir, ItemID: s.item.id}.key()].State == NeedsYou && todo != "" {
-		section("NEEDS YOU")
-		for _, line := range s.wrap(todo, 2) {
-			add("", "  "+line)
-		}
-	}
 	if lines := s.questionLines(project); len(lines) > 0 {
 		section("QUESTIONS")
 		for _, line := range lines {
@@ -210,7 +203,7 @@ func (s *Screen) addRules(project app.ProjectView, add func(line string)) {
 	}
 	verdicts := lo.Filter(project.Report.Verdicts, func(verdict model.Verdict, _ int) bool { return verdict.ItemID == s.item.id })
 	if len(verdicts) == 0 {
-		add(faint.Render("  the item is not in a source now"))
+		add(faint.Render("  the item is not in a trigger now"))
 	}
 	active := lo.Filter(project.Report.Active, func(run model.Run, _ int) bool { return run.ItemID == s.item.id })
 	for _, verdict := range verdicts {
@@ -221,7 +214,7 @@ func (s *Screen) addRules(project app.ProjectView, add func(line string)) {
 		} else if state == Running && project.Ended[own.ID] {
 			state = Queued
 		}
-		add("  " + bold.Render(verdict.Rule) + "  as " + rules[verdict.Rule].Identity + "  " + colorOf(state).Render(state.String()))
+		add("  " + bold.Render(verdict.Rule) + lo.Ternary(rules[verdict.Rule].OnlyAsks, "", "  as "+rules[verdict.Rule].Identity) + "  " + colorOf(state).Render(state.String()))
 		if len(verdict.Missing) == 0 {
 			for _, line := range s.wrap(why(verdict), indent) {
 				add(strings.Repeat(" ", indent) + line)
@@ -229,7 +222,7 @@ func (s *Screen) addRules(project app.ProjectView, add func(line string)) {
 			continue
 		}
 		conditions := conditionsOf(rules[verdict.Rule], verdict)
-		add(strings.Repeat(" ", indent) + fmt.Sprintf("does not start, %d of %d conditions false:", len(verdict.Missing), len(conditions)))
+		add(strings.Repeat(" ", indent) + fmt.Sprintf("%s, %d of %d conditions false:", lo.Ternary(rules[verdict.Rule].OnlyAsks, "does not ask", "does not start"), len(verdict.Missing), len(conditions)))
 		for _, condition := range conditions {
 			write(lo.Ternary(condition.ok, good.Render("✓"), alarm.Render("✗")), condition.text)
 			if condition.now != "" {
@@ -300,7 +293,7 @@ func (s *Screen) readOutput() tea.Cmd {
 	s.output.reading = true
 	dir, id := s.output.dir, s.output.run.id
 	return func() tea.Msg {
-		text, err := s.source.Tail(s.ctx, dir, id)
+		text, err := s.data.Tail(s.ctx, dir, id)
 		return outputMsg{runID: id, text: text, err: err}
 	}
 }

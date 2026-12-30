@@ -45,7 +45,7 @@ func wanted(id, key string) model.Item { return item(id, fields{Key: key, When: 
 
 func rule(name string) model.Rule {
 	return model.Rule{
-		Name: name, Source: "prs", MaxParallel: 1, Retries: 3, Timeout: time.Hour,
+		Name: name, Trigger: "prs", MaxParallel: 1, Retries: 3, Timeout: time.Hour,
 		When: mock.Condition(func(item model.Item) (bool, error) { return read(item).When, nil }),
 		Key:  mock.Template(func(item model.Item, _ string) (string, error) { return read(item).Key, nil }),
 	}
@@ -62,7 +62,7 @@ type world struct {
 func newWorld(rules ...model.Rule) *world {
 	return &world{engine: New(), Snapshot: model.Snapshot{
 		Config: model.Config{
-			MaxParallel: 3, CloseAfter: 3 * time.Minute, Rules: rules, Sources: []model.Source{{Name: "prs"}},
+			MaxParallel: 3, CloseAfter: 3 * time.Minute, Rules: rules, Triggers: []model.Trigger{{Name: "prs"}},
 			RetryPauses: []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute},
 		},
 		Polls: map[string]model.Poll{},
@@ -75,7 +75,7 @@ func (w *world) pass(duration time.Duration) *world {
 	return w
 }
 
-// poll gives the source new items, a moment after everything before.
+// poll gives the trigger new items, a moment after everything before.
 func (w *world) poll(items ...model.Item) *world {
 	w.pass(time.Millisecond)
 	w.Polls["prs"] = model.Poll{Started: w.Now, OK: true, Items: items}
@@ -260,7 +260,7 @@ func TestMaxRuns(t *testing.T) {
 	w.exit(0)
 	w.poll().decide()
 	w.poll().decide()
-	assert.Len(t, starts(w.poll(wanted("a", "3")).decide()), 1, "the item left the source")
+	assert.Len(t, starts(w.poll(wanted("a", "3")).decide()), 1, "the item left the trigger")
 }
 
 func TestSettle(t *testing.T) {
@@ -394,7 +394,7 @@ func TestVerdictNamesMissingParts(t *testing.T) {
 func TestHurrySkipsThePauses(t *testing.T) {
 	slow, other := rule("slow"), rule("other")
 	slow.Settle, other.Settle = time.Hour, time.Hour
-	other.Source = "issues"
+	other.Trigger = "issues"
 	w := newWorld(slow, other).poll(wanted("a", "1"), wanted("b", "1"), item("no", fields{Key: "1"}))
 	w.Polls["issues"] = model.Poll{Started: w.Now, OK: true, Items: []model.Item{wanted("x", "1")}}
 	require.Empty(t, starts(w.decide()))

@@ -31,14 +31,14 @@ variable "token" {
 identity "me" {
   env = { TOKEN = var.token }
 }
-source "items" {
+trigger "items" {
   id       = item.id
   identity = identity.me
   every    = "1h"
   command  = "cat items.json"
 }
 rule "work" {
-  source   = source.items
+  trigger  = trigger.items
   identity = identity.me
   workdir  = "."
   when     = item.go

@@ -70,3 +70,44 @@ channel "owner" {
 	time.Sleep(quiet)
 	assert.Len(t, w.log("start"), 2)
 }
+
+func TestRuleThatOnlyAsksAndRuleThatGaveUp(t *testing.T) {
+	w := newWorld(t)
+	w.project("p", `
+rule "close" {
+  trigger  = trigger.items
+  when     = !item.busy
+  question = "Close ${item.id}, it's (really) done"
+}
+`+rule("build", "writer", `
+  ask     = channel.owner
+  retries = 0
+  run     = "jq -r '.[-1].answer // empty' \"$FABRK_ANSWERS\" >> answers; [ -s answers ]"
+`)+`
+channel "owner" {
+  identity = identity.writer
+  every    = "200ms"
+  send     = "jq -r .question >> asked"
+  receive  = "[ ! -e replied ] || jq -c 'map({id, answer: \"again\"})'"
+}
+`, `[{"id":"a","busy":false}]`)
+	assert.Contains(t, w.fabrk("validate", filepath.Join(w.root, "p")), "close   only asks   when !item.busy")
+	w.start("p")
+	w.eventually(func() bool {
+		text, _ := os.ReadFile(filepath.Join(w.root, "p", "asked"))
+		return regexp.MustCompile(`^build gave up: failed 1 times, .*exit 1. An answer here starts it again.\n$`).Match(text)
+	}, "the channel hears that the rule gave up")
+	assert.Regexp(t, `(?s)p/a  close  asked.*Close a, it's \(really\) done`, w.fabrk("answer"))
+	w.write("p/replied", "")
+	w.reads("p/answers", "again\n")
+	w.write("p/items.json", `[{"id":"a","busy":true}]`)
+	w.eventually(func() bool { return regexp.MustCompile("no open questions").MatchString(w.fabrk("answer")) })
+}
+
+func TestOldConfiguration(t *testing.T) {
+	w := newWorld(t)
+	w.write("old/fabrk.hcl", "source \"x\" {}\non_stuck = \"x\"\n")
+	text := w.fails("validate", filepath.Join(w.root, "old"))
+	assert.Contains(t, text, "source is now called trigger")
+	assert.Contains(t, text, "on_stuck does not exist any more")
+}

@@ -15,7 +15,7 @@ func TestLogLines(t *testing.T) {
 	logger.Info("start", "item", "repo#1", "rule", "work", "reason", "as writer")
 	logger.Info("end", "item", "a-longer-repo#123", "rule", "review", "reason", "1m11s")
 	logger.Info("new", "item", "repo#2")
-	logger.Error("a poll failed", "source", "prs", "error", "no\nnetwork")
+	logger.Error("a poll failed", "trigger", "prs", "error", "no\nnetwork")
 
 	var got []string
 	for line := range strings.Lines(out.String()) {
@@ -26,7 +26,7 @@ func TestLogLines(t *testing.T) {
 		"demo  ▶ start     repo#1                work      as writer",
 		"demo  ✓ end       a-longer-repo#123     review    1m11s",
 		"demo  + new       repo#2",
-		"demo  ERROR  a poll failed  source=prs  error=no network",
+		"demo  ERROR  a poll failed  trigger=prs  error=no network",
 	}, got)
 }
 

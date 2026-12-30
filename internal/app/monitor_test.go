@@ -91,9 +91,9 @@ const hostile = "s3cret \x1b[31mred\x1b[0m s3\x1b[1mcret\x1b]0;title\x07"
 func TestLookHidesSecrets(t *testing.T) {
 	l := newLook(t)
 	app := l.project("p", model.Report{
-		Time: time.Now(), ConfigError: hostile, Titles: map[string]string{"a": hostile}, Types: map[string]string{"a": hostile}, Links: map[string]string{"a": hostile}, Todos: map[string]string{"a": hostile},
+		Time: time.Now(), ConfigError: hostile, Titles: map[string]string{"a": hostile}, Types: map[string]string{"a": hostile}, Links: map[string]string{"a": hostile},
 		Rules:    []model.RuleReport{{Name: "work", Text: model.RuleText{When: []string{hostile}, DoneWhen: []string{hostile}, Key: hostile, Workdir: hostile, Run: hostile, Stop: hostile}}},
-		Sources:  []model.SourceReport{{Name: "items", Error: hostile, ItemIDs: []string{"a"}, Text: []model.Setting{{Name: "query", Text: hostile}}}},
+		Triggers: []model.TriggerReport{{Name: "items", Error: hostile, ItemIDs: []string{"a"}, Text: []model.Setting{{Name: "query", Text: hostile}}}},
 		Verdicts: []model.Verdict{{Rule: "work", ItemID: "a", Name: hostile, Key: hostile, Why: hostile, Missing: []string{hostile}}, {Rule: "work", ItemID: hostile}},
 		Active:   []model.Run{{ID: "r1", ItemID: "b", ItemName: hostile, Command: hostile, Item: json.RawMessage(`{"title":"gone s3cret"}`)}},
 	}, model.Event{Type: model.EventReason, Item: "a", Name: hostile, Key: hostile, Reason: hostile})
@@ -104,14 +104,14 @@ func TestLookHidesSecrets(t *testing.T) {
 	report := project.Report
 	verdict, run, event := report.Verdicts[0], report.Active[0], project.Events[0]
 	for name, got := range map[string]string{
-		"configuration error": report.ConfigError, "title": report.Titles["a"], "type": report.Types["a"], "link": report.Links["a"], "what to do": report.Todos["a"], "when": report.Rules[0].Text.When[0], "done when": report.Rules[0].Text.DoneWhen[0],
-		"rule key": report.Rules[0].Text.Key, "workdir": report.Rules[0].Text.Workdir, "command of a rule": report.Rules[0].Text.Run, "stop": report.Rules[0].Text.Stop, "source error": report.Sources[0].Error, "source": report.Sources[0].Text[0].Text,
+		"configuration error": report.ConfigError, "title": report.Titles["a"], "type": report.Types["a"], "link": report.Links["a"], "when": report.Rules[0].Text.When[0], "done when": report.Rules[0].Text.DoneWhen[0],
+		"rule key": report.Rules[0].Text.Key, "workdir": report.Rules[0].Text.Workdir, "command of a rule": report.Rules[0].Text.Run, "stop": report.Rules[0].Text.Stop, "trigger error": report.Triggers[0].Error, "trigger": report.Triggers[0].Text[0].Text,
 		"name": verdict.Name, "key": verdict.Key, "why": verdict.Why, "missing": verdict.Missing[0], "run": run.ItemName, "command": run.Command,
 		"event name": event.Name, "event key": event.Key, "event reason": event.Reason, "id as a name": report.Verdicts[1].Name,
 	} {
 		assert.Equal(t, clean, got, name)
 	}
-	assert.Equal(t, "gone ***", report.Titles["b"], "an item that left its source still has a title")
+	assert.Equal(t, "gone ***", report.Titles["b"], "an item that left its trigger still has a title")
 	assert.Empty(t, run.Item)
 
 	text, err := l.monitor.Tail(t.Context(), project.Dir, "r1")

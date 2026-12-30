@@ -3,7 +3,7 @@
 It gives the issues or the PRs that a GitHub search finds, with the fields that rules need. It asks the GraphQL API itself, so it needs neither `gh` nor a query file.
 
 ```hcl
-source "prs" {
+trigger "prs" {
   driver   = "github"
   query    = "org:my-org is:pr is:open draft:false"
   reviewer = "reviewer-bot"
@@ -18,7 +18,7 @@ source "prs" {
 | `reviewer` | | Only for PRs: the login whose review counts. Without it, the review of everybody who can push to the repo counts, except the author. In a public repo anybody can approve a PR, and such an approval does not count |
 | `project` | | Only for issues: the number of the board that gives `status`. The token then needs the scope `read:project`. Without a board, leave it out and start work with a label or an assignee |
 
-The token is `GH_TOKEN` or `GITHUB_TOKEN` of the source's `identity`. The `id` of an item is its URL, unless the source has its own `id`.
+The token is `GH_TOKEN` or `GITHUB_TOKEN` of the trigger's `identity`. The `id` of an item is its URL, unless the trigger has its own `id`.
 
 GitHub returns at most 1,000 items for one search. When there are more, the poll fails instead of leaving some out.
 
@@ -69,9 +69,9 @@ A PR where the reviewer wants a change and one comment waits for an answer:
 }
 ```
 
-Issues and PRs are shown as `repo#number`. Their type on the screen is `pr` or `issue`. Set `name` or `type` in the source for something else.
+Issues and PRs are shown as `repo#number`. Their type on the screen is `pr` or `issue`. Set `name` or `type` in the trigger for something else.
 
-The screen shows a sub-issue under its parent issue, and a PR under the first open issue that it closes. GitHub knows that issue when the PR says `Closes #<issue>` and targets the default branch, or when somebody linked them by hand. A source with its own `id` needs its own `parent` too, because the driver gives a URL.
+The screen shows a sub-issue under its parent issue, and a PR under the first open issue that it closes. GitHub knows that issue when the PR says `Closes #<issue>` and targets the default branch, or when somebody linked them by hand. A trigger with its own `id` needs its own `parent` too, because the driver gives a URL.
 
 ## Fields of an issue
 

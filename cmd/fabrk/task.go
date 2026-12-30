@@ -14,24 +14,24 @@ import (
 	"github.com/dmalykh/fabrk/internal/core/model"
 )
 
-// target is a source that takes tasks.
+// target is a trigger that takes tasks.
 type target struct {
 	project *app.App
-	source  string
+	trigger string
 }
 
-func (t target) String() string { return t.project.Name() + "/" + t.source }
+func (t target) String() string { return t.project.Name() + "/" + t.trigger }
 
 // task adds a task, or removes one.
 func (p *program) task(ctx context.Context, args []string) error {
 	var dirs []string
-	source := ""
+	trigger := ""
 	flags := flag.NewFlagSet("task", flag.ContinueOnError)
 	flags.Func("dir", "the project directory", func(dir string) error {
 		dirs = append(dirs, dir)
 		return nil
 	})
-	flags.StringVar(&source, "source", "", "the name of the source")
+	flags.StringVar(&trigger, "trigger", "", "the name of the trigger")
 	words, err := parseMixed(flags, args)
 	if err != nil {
 		return err
@@ -43,7 +43,7 @@ func (p *program) task(ctx context.Context, args []string) error {
 	case len(words) > 1 && !remove:
 		return fmt.Errorf(`%w: put the task in quotes, for example: fabrk task "Fix the login"`, errUsage)
 	}
-	targets, err := p.targets(ctx, dirs, source)
+	targets, err := p.targets(ctx, dirs, trigger)
 	if err != nil {
 		return err
 	}
@@ -69,8 +69,8 @@ func parseMixed(flags *flag.FlagSet, args []string) ([]string, error) {
 	}
 }
 
-// targets returns the sources that take tasks. A project with a mistake does not stop the others.
-func (p *program) targets(ctx context.Context, given []string, source string) ([]target, error) {
+// targets returns the triggers that take tasks. A project with a mistake does not stop the others.
+func (p *program) targets(ctx context.Context, given []string, trigger string) ([]target, error) {
 	dirs, err := p.dirs(ctx, given)
 	if err != nil {
 		return nil, err
@@ -89,15 +89,15 @@ func (p *program) targets(ctx context.Context, given []string, source string) ([
 			problems = append(problems, inDir(project, err))
 			continue
 		}
-		for _, found := range project.Project().Sources {
-			if found.Driver == app.ManualDriver && (source == "" || source == found.Name) {
-				targets = append(targets, target{project: project, source: found.Name})
+		for _, found := range project.Project().Triggers {
+			if found.Driver == app.ManualDriver && (trigger == "" || trigger == found.Name) {
+				targets = append(targets, target{project: project, trigger: found.Name})
 			}
 		}
 	}
 	if len(targets) == 0 {
-		name := lo.Ternary(source == "", "", " "+source)
-		return nil, errors.Join(append(problems, fmt.Errorf(`no source%s takes tasks, it needs driver = "manual"`, name))...)
+		name := lo.Ternary(trigger == "", "", " "+trigger)
+		return nil, errors.Join(append(problems, fmt.Errorf(`no trigger%s takes tasks, it needs driver = "manual"`, name))...)
 	}
 	return targets, nil
 }
@@ -105,18 +105,18 @@ func (p *program) targets(ctx context.Context, given []string, source string) ([
 func (p *program) addTask(ctx context.Context, targets []target, title string) error {
 	if len(targets) > 1 {
 		names := lo.Map(targets, func(target target, _ int) string {
-			return fmt.Sprintf("  --dir %s --source %s", target.project.Dir(), target.source)
+			return fmt.Sprintf("  --dir %s --trigger %s", target.project.Dir(), target.trigger)
 		})
-		return fmt.Errorf("%d sources take tasks, say which one:\n%s", len(targets), strings.Join(names, "\n"))
+		return fmt.Errorf("%d triggers take tasks, say which one:\n%s", len(targets), strings.Join(names, "\n"))
 	}
 	to := targets[0]
-	id, err := to.project.AddTask(ctx, to.source, title)
+	id, err := to.project.AddTask(ctx, to.trigger, title)
 	if err != nil {
 		return err
 	}
 	fmt.Fprintf(p.out, "%s added to %s\n", id, to)
-	if !lo.ContainsBy(to.project.Project().Rules, func(rule model.Rule) bool { return rule.Source == to.source }) {
-		fmt.Fprintln(p.out, "no rule uses this source, so nothing will start")
+	if !lo.ContainsBy(to.project.Project().Rules, func(rule model.Rule) bool { return rule.Trigger == to.trigger }) {
+		fmt.Fprintln(p.out, "no rule uses this trigger, so nothing will start")
 	}
 	if running, err := app.ServiceRunning(p.home()); err == nil && !running {
 		fmt.Fprintln(p.out, "fabrk does not run, start it with: fabrk start")
@@ -124,10 +124,10 @@ func (p *program) addTask(ctx context.Context, targets []target, title string) e
 	return nil
 }
 
-// removeTask looks for the id in all sources, because no two tasks have the same.
+// removeTask looks for the id in all triggers, because no two tasks have the same.
 func (p *program) removeTask(ctx context.Context, targets []target, id string) error {
 	for _, from := range targets {
-		err := from.project.RemoveTask(ctx, from.source, id)
+		err := from.project.RemoveTask(ctx, from.trigger, id)
 		if errors.Is(err, core.ErrTaskNotFound) {
 			continue
 		}

@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dmalykh/fabrk/internal/core/model"
+	"github.com/dmalykh/fabrk/testing/mock"
 )
 
 // asking is a fixture where the first run asked something.
@@ -115,4 +116,48 @@ func TestQuestionAfterTheStateWasDeleted(t *testing.T) {
 	assert.Equal(t, "two", f.report(t).Questions[0].ID, "a later run closed the first one")
 	time.Sleep(quiet)
 	assert.Len(t, f.runner.Runs(), 2)
+}
+
+func TestRuleThatOnlyAsks(t *testing.T) {
+	f := newFixture(t, item("a", "key", "k1", "url", "https://x/1"))
+	f.cfg.Channels = []model.Channel{{Name: "owner", Every: 10 * time.Millisecond}}
+	f.cfg.Rules[0].Ask = "owner"
+	asks := f.cfg.Rules[0]
+	asks.Name, asks.Ask, asks.Run, asks.Workdir, asks.Question = "close", "owner", nil, nil, mock.Text("Close it?")
+	f.cfg.Rules = append(f.cfg.Rules, asks)
+	f.run(t)
+	run := f.waitRuns(t, 1)[0]
+	eventually(t, func() bool { return len(f.channel.Sent()) == 1 })
+	f.runner.Ask(run.ID, "A or B?")
+	eventually(t, func() bool { return len(f.report(t).Questions) == 2 })
+	time.Sleep(quiet)
+	require.Len(t, f.channel.Sent(), 1, "one question about an item at a time")
+	assert.Contains(t, f.report(t).Questions[1].Problem, "another question about this item")
+
+	f.channel.Say(f.channel.Sent()[0].ID, "yes")
+	eventually(t, func() bool { return len(f.channel.Sent()) == 2 })
+	assert.Equal(t, "A or B?", f.channel.Sent()[1].Text)
+	assert.Equal(t, []string{"ask a Close it?", "ask a A or B?", "answer a yes"}, f.events(model.EventAsk, model.EventAnswer))
+	assert.Len(t, f.runner.Runs(), 1)
+}
+
+func TestFilter(t *testing.T) {
+	f := newFixture(t, item("a", "key", "k1", "on", "yes"), item("b", "key", "k1"))
+	f.cfg.Triggers[0].Filter = mock.Condition(func(item model.Item) (bool, error) {
+		if field(item, "on") == "broken" {
+			return false, errors.New("no field x")
+		}
+		return field(item, "on") == "yes", nil
+	})
+	f.run(t)
+	f.waitRuns(t, 1)
+	time.Sleep(quiet)
+	assert.Len(t, f.runner.Runs(), 1)
+	assert.Equal(t, []string{"a"}, f.report(t).Triggers[0].ItemIDs)
+
+	f.answers.set(nil, item("a", "key", "k1", "on", "broken"))
+	eventually(t, func() bool { return f.report(t).Triggers[0].Error == "filter: a: no field x" })
+	assert.Empty(t, f.events(model.EventGone), "a mistake does not forget the item")
+	f.answers.set(nil, item("a", "key", "k1"))
+	eventually(t, func() bool { return len(f.events(model.EventGone)) == 1 })
 }

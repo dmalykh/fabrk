@@ -7,9 +7,10 @@ import (
 	"time"
 )
 
-// Question is what a run asked a person instead of finishing its work, and later the answer.
+// Question is what a person is asked, and later the answer. Most come from a run that could not finish its work.
 type Question struct {
-	ID       string // of the run that asked
+	ID       string       // of the run that asked, or one of its own
+	Kind     QuestionKind `json:",omitempty"`
 	Rule     string
 	ItemID   string
 	Name     string          `json:",omitempty"` // of the item, for people
@@ -23,6 +24,15 @@ type Question struct {
 	Answer   string    `json:",omitempty"`
 	Answered time.Time `json:",omitzero"` // zero while it is open
 }
+
+// QuestionKind says where a question comes from.
+type QuestionKind string
+
+const (
+	AskedByRun  QuestionKind = ""      // the item waits for the answer, also for the other rules
+	AskedByRule QuestionKind = "rule"  // it is all that the rule does
+	AskedStuck  QuestionKind = "stuck" // the rule gave up, an answer starts it again
+)
 
 // Answer is what a person said to the question with the id.
 type Answer struct {

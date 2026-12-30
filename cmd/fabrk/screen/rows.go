@@ -25,7 +25,7 @@ const (
 	Running State = iota
 	Stuck
 	Mistake
-	NeedsYou // a run asked something, or attention of its source is true and nothing goes on by itself
+	NeedsYou // a run or a rule asks something
 	Queued
 	Settling
 	Waiting
@@ -47,12 +47,13 @@ type Row struct {
 	Title    string
 	Finished string // the rules that did their work
 	Rule     string
-	Source   string // of the rule
+	Trigger  string // of the rule
 	Identity string
 	RunID    string
 	Why      string
 	State    State
 	Since    time.Duration // of a run
+	onlyAsks bool          // its rule has no command
 	away     int           // how far its rule is from starting
 }
 
@@ -73,7 +74,7 @@ type Filter struct {
 	Project  string // its directory
 	Identity string
 	Rule     string // then an item is shown as this rule sees it
-	Source   string
+	Trigger  string
 	Type     string
 	Text     string
 	Waiting  bool // also items that wait or are done
@@ -82,7 +83,7 @@ type Filter struct {
 func (f Filter) fits(row Row) bool {
 	text := strings.ToLower(strings.Join([]string{row.Name, row.Type, row.Title, row.Rule, row.Identity, row.Why}, "\n"))
 	fits := func(wanted, value string) bool { return wanted == "" || wanted == value }
-	return fits(f.Project, row.Dir) && fits(f.Identity, row.Identity) && fits(f.Rule, row.Rule) && fits(f.Source, row.Source) && fits(f.Type, row.Type) && strings.Contains(text, strings.ToLower(f.Text))
+	return fits(f.Project, row.Dir) && fits(f.Identity, row.Identity) && fits(f.Rule, row.Rule) && fits(f.Trigger, row.Trigger) && fits(f.Type, row.Type) && strings.Contains(text, strings.ToLower(f.Text))
 }
 
 // Rows returns the items that fit, and counts all of them, also the hidden ones that wait.
@@ -126,7 +127,7 @@ func projectRows(project app.ProjectView, only string, now time.Time) []Row {
 	add := func(row Row) {
 		row.Dir, row.Project, row.Title, row.Type = project.Dir, project.Name, report.Titles[row.ItemID], report.Types[row.ItemID]
 		row.Parent = report.Parents[row.ItemID]
-		row.Source = rules[row.Rule].Source
+		row.Trigger, row.onlyAsks = rules[row.Rule].Trigger, rules[row.Rule].OnlyAsks
 		row.Finished = finished(events[row.ItemID], rules[row.Rule], row)
 		rows = append(rows, row)
 	}
@@ -164,13 +165,8 @@ func projectRows(project app.ProjectView, only string, now time.Time) []Row {
 		if only != "" && state == Running {
 			state = Waiting // for the run of another rule
 		}
-		reason := why(main)
-		if state >= Waiting && report.Attention[id] {
-			state = NeedsYou
-			reason = lo.CoalesceOrEmpty(report.Todos[id], reason)
-		}
 		away := lo.Ternary(state == Waiting, distance(main), 0)
-		add(Row{ItemID: id, Name: main.Label(), Rule: main.Rule, Identity: rules[main.Rule].Identity, Why: reason, State: state, away: away})
+		add(Row{ItemID: id, Name: main.Label(), Rule: main.Rule, Identity: rules[main.Rule].Identity, Why: why(main), State: state, away: away})
 	}
 	return rows
 }
@@ -237,6 +233,9 @@ func restartOf(row Row, verdicts []model.Verdict) restart {
 	}
 	if stuck := rules(func(verdict model.Verdict) bool { return verdict.State == model.VerdictStuck }); len(stuck) > 0 && row.State <= Stuck {
 		return restart{rules: stuck}
+	}
+	if row.onlyAsks {
+		return restart{refusal: row.Rule + " only asks, there is nothing to start" + lo.Ternary(row.State == NeedsYou, ": a answers", "")}
 	}
 	main, found := lo.Find(verdicts, func(verdict model.Verdict) bool { return verdict.Rule == row.Rule })
 	switch {
@@ -356,9 +355,9 @@ func Projects(view app.Overview, now time.Time) []ProjectRow {
 		_, counts := Rows(app.Overview{Projects: []app.ProjectView{project}}, Filter{}, now)
 		row.Queued, row.Settling, row.Stuck = counts[Queued], counts[Settling], counts[Stuck]
 		row.Runs = fmt.Sprintf("%d/%d", lo.CountBy(report.Active, func(run model.Run) bool { return !run.Interactive && !project.Ended[run.ID] }), report.MaxParallel)
-		row.Items = len(lo.Uniq(lo.FlatMap(report.Sources, func(source model.SourceReport, _ int) []string { return source.ItemIDs })))
-		if project.Running && len(report.Sources) > 0 {
-			next := slices.MinFunc(report.Sources, func(a, b model.SourceReport) int { return a.Next.Compare(b.Next) }).Next
+		row.Items = len(lo.Uniq(lo.FlatMap(report.Triggers, func(trigger model.TriggerReport, _ int) []string { return trigger.ItemIDs })))
+		if project.Running && len(report.Triggers) > 0 {
+			next := slices.MinFunc(report.Triggers, func(a, b model.TriggerReport) int { return a.Next.Compare(b.Next) }).Next
 			row.NextPoll = short(max(0, next.Sub(now)))
 		}
 		if last, ok := lo.Last(project.Events); ok {
@@ -370,7 +369,7 @@ func Projects(view app.Overview, now time.Time) []ProjectRow {
 
 func projectState(project app.ProjectView, now time.Time) (text string, problem bool) {
 	report := project.Report
-	failed, anyFailed := lo.Find(report.Sources, func(source model.SourceReport) bool { return source.Error != "" })
+	failed, anyFailed := lo.Find(report.Triggers, func(trigger model.TriggerReport) bool { return trigger.Error != "" })
 	switch {
 	case project.Err != nil:
 		return project.Err.Error(), true

@@ -1,8 +1,7 @@
-// Package loop polls the sources and carries out what the engine decides.
+// Package loop polls the triggers and carries out what the engine decides.
 package loop
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -22,14 +21,12 @@ const (
 	pruneEvery      = time.Hour
 	reportEvery     = 10 * time.Second
 	stopAgainAfter  = 2 * time.Minute // longer than a stop takes
-	onStuckTimeout  = time.Minute
 )
 
 var _ core.Loop = (*Loop)(nil)
 
 // Config has the settings of the Loop.
 type Config struct {
-	Environ  []string      // for on_stuck
 	Tick     time.Duration // default 1s
 	KeepRuns time.Duration // how long folders of finished runs stay, default 30 days
 }
@@ -37,7 +34,7 @@ type Config struct {
 // Loop works in one goroutine. Polls, stops and channels take time, so they have their own.
 type Loop struct {
 	logger  *slog.Logger
-	source  core.Source
+	trigger core.Trigger
 	runner  core.Runner
 	state   core.StateStore
 	engine  core.Engine
@@ -45,14 +42,14 @@ type Loop struct {
 	cfg     Config
 }
 
-func New(logger *slog.Logger, source core.Source, runner core.Runner, state core.StateStore, engine core.Engine, channel core.Channel, cfg Config) *Loop {
+func New(logger *slog.Logger, trigger core.Trigger, runner core.Runner, state core.StateStore, engine core.Engine, channel core.Channel, cfg Config) *Loop {
 	if cfg.Tick == 0 {
 		cfg.Tick = defaultTick
 	}
 	if cfg.KeepRuns == 0 {
 		cfg.KeepRuns = defaultKeepRuns
 	}
-	return &Loop{logger: logger.With("service", "loop"), source: source, runner: runner, state: state, engine: engine, channel: channel, cfg: cfg}
+	return &Loop{logger: logger.With("service", "loop"), trigger: trigger, runner: runner, state: state, engine: engine, channel: channel, cfg: cfg}
 }
 
 func (l *Loop) Run(ctx context.Context, cfg model.Config, reloads <-chan model.Reload) error {
@@ -93,16 +90,16 @@ func (l *Loop) Plan(ctx context.Context, cfg model.Config) ([]model.Verdict, err
 	in := model.Snapshot{Config: cfg, Polls: map[string]model.Poll{}, Active: active, State: state, Now: now()}
 
 	var group sync.WaitGroup
-	results := make([]pollResult, len(cfg.Sources))
-	for index, source := range cfg.Sources {
-		group.Go(func() { results[index] = l.poll(ctx, source) })
+	results := make([]pollResult, len(cfg.Triggers))
+	for index, trigger := range cfg.Triggers {
+		group.Go(func() { results[index] = l.poll(ctx, trigger) })
 	}
 	group.Wait()
 	if err := errors.Join(lo.Map(results, func(result pollResult, _ int) error { return result.err })...); err != nil {
 		return nil, err
 	}
 	for _, result := range results {
-		in.Polls[result.source] = model.Poll{Started: result.started, OK: true, Items: result.items}
+		in.Polls[result.trigger] = model.Poll{Started: result.started, OK: true, Items: result.items}
 	}
 	return l.engine.Decide(in).Verdicts, nil
 }
@@ -117,23 +114,44 @@ func (l *Loop) unhandledRuns(ctx context.Context, state model.State) ([]model.Ru
 }
 
 type pollResult struct {
-	source     string
+	trigger    string
 	started    time.Time
 	generation int // of the configuration
 	items      []model.Item
 	err        error
-	mistake    error // in attention or its text, the items can be used
 }
 
-func (l *Loop) poll(ctx context.Context, source model.Source) pollResult {
-	result := pollResult{source: source.Name, started: now()}
-	result.items, result.err = l.source.Poll(ctx, source)
-	result.mistake = setLabels(result.items, source)
+func (l *Loop) poll(ctx context.Context, trigger model.Trigger) pollResult {
+	result := pollResult{trigger: trigger.Name, started: now()}
+	result.items, result.err = l.trigger.Poll(ctx, trigger)
+	if result.err == nil {
+		result.items, result.err = matching(result.items, trigger.Filter)
+	}
+	setLabels(result.items, trigger)
 	return result
 }
 
+// matching drops the items that the filter does not want. A mistake in the filter fails the poll:
+// without the item its rules would forget it, and with it they could start work that nobody wants.
+func matching(items []model.Item, filter model.Condition) ([]model.Item, error) {
+	if filter == nil {
+		return items, nil
+	}
+	wanted := make([]model.Item, 0, len(items))
+	for _, item := range items {
+		matches, err := filter.Match(item)
+		if err != nil {
+			return nil, fmt.Errorf("filter: %s: %w", item.Label(), err)
+		}
+		if matches {
+			wanted = append(wanted, item)
+		}
+	}
+	return wanted, nil
+}
+
 // setLabels writes what is only for people, so a mistake in it never stops the work.
-func setLabels(items []model.Item, source model.Source) (mistake error) {
+func setLabels(items []model.Item, trigger model.Trigger) {
 	set := func(label *string, from model.Template, item model.Item) {
 		if from == nil {
 			return
@@ -143,26 +161,10 @@ func setLabels(items []model.Item, source model.Source) (mistake error) {
 		}
 	}
 	for index, item := range items {
-		set(&items[index].Name, source.ItemName, item)
-		set(&items[index].Type, source.ItemType, item)
-		set(&items[index].Parent, source.Parent, item)
-		if source.Attention != nil {
-			wanted, err := source.Attention.Match(item)
-			items[index].Attention = wanted && err == nil
-			if err != nil {
-				mistake = cmp.Or(mistake, fmt.Errorf("attention: %w", err))
-			}
-		}
-		if source.Todo != nil && items[index].Attention {
-			text, err := source.Todo.Render(item, "")
-			if err != nil {
-				mistake = cmp.Or(mistake, fmt.Errorf("attention_text: %w", err))
-				continue
-			}
-			items[index].Todo = text
-		}
+		set(&items[index].Name, trigger.ItemName, item)
+		set(&items[index].Type, trigger.ItemType, item)
+		set(&items[index].Parent, trigger.Parent, item)
 	}
-	return mistake
 }
 
 // now has no monotonic clock, so the time that the computer sleeps counts.

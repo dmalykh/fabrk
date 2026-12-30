@@ -13,13 +13,13 @@ import (
 
 const manualRules = `
 identity "me" {}
-source "tasks" {
+trigger "tasks" {
   driver   = "manual"
   identity = identity.me
   every    = "1h"
 }
 rule "do" {
-  source   = source.tasks
+  trigger  = trigger.tasks
   identity = identity.me
   workdir  = "."
   run      = "echo done"
@@ -62,20 +62,20 @@ func TestTaskAddAndRemove(t *testing.T) {
 
 func TestTaskNeedsOneSource(t *testing.T) {
 	c := newTerminal(t)
-	second := strings.ReplaceAll(manualRules[strings.Index(manualRules, "source"):strings.Index(manualRules, "rule")], "tasks", "later")
+	second := strings.ReplaceAll(manualRules[strings.Index(manualRules, "trigger"):strings.Index(manualRules, "rule")], "tasks", "later")
 	dir, two := c.project("one", manualRules+second), c.project("two", manualRules)
 	c.call("add", dir, two)
 
 	code, _, errOut := c.call("task", "Fix it")
 	assert.Equal(t, 1, code)
-	assert.Contains(t, errOut, "3 sources take tasks")
-	assert.Contains(t, errOut, "--dir "+dir+" --source later")
+	assert.Contains(t, errOut, "3 triggers take tasks")
+	assert.Contains(t, errOut, "--dir "+dir+" --trigger later")
 	assert.Empty(t, taskFiles(t, dir))
 
-	code, out, errOut := c.call("task", "Fix it", "--dir", dir, "--source", "later")
+	code, out, errOut := c.call("task", "Fix it", "--dir", dir, "--trigger", "later")
 	assert.Equal(t, 0, code, errOut)
 	assert.Contains(t, out, "one/later")
-	assert.Contains(t, out, "no rule uses this source")
+	assert.Contains(t, out, "no rule uses this trigger")
 	code, out, _ = c.call("task", "--dir", two, "--", "--dir is ignored")
 	assert.Equal(t, 0, code)
 	assert.Contains(t, out, "two/tasks")
@@ -89,8 +89,8 @@ func TestTaskMistakes(t *testing.T) {
 		"write what to do":                {"task"},
 		"wrong usage: write":              {"task", "remove"},
 		"in quotes":                       {"task", "Fix", "the", "login"},
-		`no source takes tasks`:           {"task", "Fix it", "--dir", dir},
-		`no source issues takes tasks`:    {"task", "Fix it", "--dir", dir, "--source", "issues"},
+		`no trigger takes tasks`:          {"task", "Fix it", "--dir", dir},
+		`no trigger issues takes tasks`:   {"task", "Fix it", "--dir", dir, "--trigger", "issues"},
 		"flag provided but not defined: ": {"task", "Fix it", "--no"},
 	} {
 		code, _, errOut := c.call(args...)

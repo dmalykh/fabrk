@@ -31,7 +31,7 @@ func (s *Screen) openLink() tea.Cmd {
 }
 
 func (s *Screen) browse(link string) tea.Cmd {
-	return func() tea.Msg { return doneMsg{notice: "opened " + link, err: s.source.Browse(s.ctx, link)} }
+	return func() tea.Msg { return doneMsg{notice: "opened " + link, err: s.data.Browse(s.ctx, link)} }
 }
 
 // spot is a link in a line of the screen.

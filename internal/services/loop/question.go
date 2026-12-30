@@ -81,14 +81,15 @@ func (s *session) askChannels(ctx context.Context) {
 
 func (s *session) errandFor(channel model.Channel) errand {
 	work := errand{channel: channel}
-	waits := map[string]bool{} // items with a delivered question
-	for _, question := range s.asking() {
+	delivered, rest := lo.FilterReject(s.asking(), func(question model.Question, _ int) bool { return question.Channel == channel.Name })
+	work.waiting = delivered
+	waits := lo.SliceToMap(delivered, func(question model.Question) (string, bool) { return question.ItemID, true })
+	sending := map[string]bool{}
+	for _, question := range rest {
 		rule, _ := s.rule(question.Rule)
-		switch {
-		case question.Channel == channel.Name:
-			work.waiting = append(work.waiting, question)
-			waits[question.ItemID] = true
-		case rule.Ask == channel.Name && !s.hasChannel(question.Channel):
+		// One question about an item at a time, or nobody could say which one an answer is for.
+		if rule.Ask == channel.Name && !s.hasChannel(question.Channel) && !waits[question.ItemID] && !sending[question.ItemID] {
+			sending[question.ItemID] = true
 			work.sending = append(work.sending, question)
 		}
 	}
@@ -260,12 +261,16 @@ func (s *session) answer(in model.Snapshot, answer model.Answer) (model.State, [
 }
 
 func (s *session) questionReports() []model.QuestionReport {
-	return lo.Map(s.asking(), func(question model.Question, _ int) model.QuestionReport {
+	questions := s.asking()
+	return lo.Map(questions, func(question model.Question, _ int) model.QuestionReport {
 		report := model.QuestionReport{
-			ID: question.ID, Rule: question.Rule, ItemID: question.ItemID, Name: question.Name, Text: question.Text, Asked: question.Asked, Channel: question.Channel,
+			ID: question.ID, Rule: question.Rule, ItemID: question.ItemID, Name: question.Name, Final: question.Kind == model.AskedByRule, Text: question.Text, Asked: question.Asked, Channel: question.Channel,
 		}
 		if rule, _ := s.rule(question.Rule); s.channels[rule.Ask] != nil && question.Channel == "" {
 			report.Problem = s.channels[rule.Ask].unsent[question.ID]
+			if lo.ContainsBy(questions, func(other model.Question) bool { return other.ItemID == question.ItemID && other.Channel == rule.Ask }) {
+				report.Problem = "it waits for the answer to another question about this item"
+			}
 		}
 		return report
 	})

@@ -11,13 +11,13 @@ import (
 )
 
 const byHand = `
-source "tasks" {
+trigger "tasks" {
   driver   = "manual"
   identity = identity.writer
   every    = "1h"
 }
 rule "do" {
-  source   = source.tasks
+  trigger  = trigger.tasks
   identity = identity.writer
   workdir  = "."
   run      = <<-EOT

@@ -9,18 +9,16 @@ import (
 	"github.com/samber/lo"
 )
 
-// Item is one thing that a source printed.
+// Item is one thing that a trigger printed.
 type Item struct {
 	ID   string
-	Name string // for people, empty when the source knows none
-	Type string // for people, for example pr or issue; empty when the source knows none
+	Name string // for people, empty when the trigger knows none
+	Type string // for people, for example pr or issue; empty when the trigger knows none
 	Raw  json.RawMessage
 
-	Attention bool   // it waits for a person, only for the screen
-	Todo      string // what this person should do, empty when nobody said it
-	Parent    string // id of the item it belongs to, only for the screen; that item can be unknown
+	Parent string // id of the item it belongs to, only for the screen; that item can be unknown
 
-	Runs Outcomes // of the other rules, nil when no rule of the source uses them
+	Runs Outcomes // of the other rules, nil when no rule of the trigger uses them
 }
 
 // Label is what people see: the name, or else the id.
@@ -47,7 +45,7 @@ func (i Item) Title() string {
 	return title
 }
 
-// Poll is the last answer of a source. When OK is false, Items are from an earlier poll.
+// Poll is the last answer of a trigger. When OK is false, Items are from an earlier poll.
 type Poll struct {
 	Started time.Time
 	OK      bool

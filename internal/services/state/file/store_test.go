@@ -94,7 +94,7 @@ func TestReport(t *testing.T) {
 	store := newStore(t)
 	want := model.Report{
 		Time: time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC), ConfigError: "x", MaxParallel: 3,
-		Sources:  []model.SourceReport{{Name: "prs", ItemIDs: []string{"a"}, Rules: []string{"review"}}},
+		Triggers: []model.TriggerReport{{Name: "prs", ItemIDs: []string{"a"}, Rules: []string{"review"}}},
 		Verdicts: []model.Verdict{{Rule: "review", ItemID: "a", State: model.VerdictWaits, Why: "b < 1 && c"}},
 		Active:   []model.Run{{ID: "r1", Item: json.RawMessage(`{"n":1}`)}},
 	}

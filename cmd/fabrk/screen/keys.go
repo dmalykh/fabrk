@@ -66,7 +66,7 @@ func newActions() []action {
 		{Binding: bind("enter", "Back", "enter"), pages: []page{pageHelp}, do: plain((*Screen).back)},
 		{Binding: bind("enter", "Open", "enter"), about: "Open an item, a run, the items of a rule", pages: []page{pageItems, pageRules, pageSources, pageDirs, pageEvents, pageItem}, menu: true, do: (*Screen).enter},
 		{Binding: bind("d", "Describe", "d"), about: "Open an item", pages: filtered, do: (*Screen).enter},
-		{Binding: bind("d", "Describe", "d"), about: "All settings of a rule or a source", pages: []page{pageRules, pageSources}, menu: true, do: (*Screen).describe},
+		{Binding: bind("d", "Describe", "d"), about: "All settings of a rule or a trigger", pages: []page{pageRules, pageSources}, menu: true, do: (*Screen).describe},
 		{Binding: bind("l", "Output", "l"), about: "Output of the newest run", pages: []page{pageItems, pageItem}, menu: true, do: (*Screen).openNewest},
 		{Binding: bind("o", "Browser", "o"), about: "Open the page of an item; a click opens any link", pages: []page{pageItems, pageItem, pageOutput}, menu: true, do: (*Screen).openLink},
 		{Binding: bind("r", "Restart", "r"), about: "Start an item now, in any state", pages: []page{pageItems, pageItem, pageOutput}, menu: true, do: (*Screen).pressRestart},
@@ -75,12 +75,12 @@ func newActions() []action {
 		{Binding: bind("s", "Autoscroll", "s"), about: "In the output: follow it, or stay", pages: []page{pageOutput}, menu: true, do: plain(func(s *Screen) { s.output.stay = !s.output.stay })},
 		{Binding: bind("s", "Start/stop", "s"), about: "Elsewhere: start or stop the service", pages: []page{pageItems, pageRules, pageSources, pageDirs, pageEvents, pageItem}, menu: true, do: (*Screen).pressService},
 		{Binding: bind("/", "Filter", "/"), about: "Filter by text", pages: narrowed, menu: true, do: plain(func(s *Screen) { s.ask("/", s.filter.Text) })},
-		{Binding: bind(":", "Command", ":"), about: "Command, for example :sources", menu: true, do: plain(func(s *Screen) { s.ask(":", "") })},
+		{Binding: bind(":", "Command", ":"), about: "Command, for example :triggers", menu: true, do: plain(func(s *Screen) { s.ask(":", "") })},
 		{Binding: bind("i", "Identity", "i"), about: "Next identity", pages: narrowed, menu: true, do: plain(func(s *Screen) { s.filter.Identity = next(s.identities(), s.filter.Identity) })},
 		{Binding: bind("t", "Type", "t"), about: "Next type: pr, issue, …", pages: filtered, menu: true, do: plain(func(s *Screen) { s.filter.Type = next(s.types(), s.filter.Type) })},
 		{Binding: bind("R", "Rule", "R"), about: "Next rule", pages: filtered, menu: true, do: plain(func(s *Screen) { s.filter.Rule = next(s.ruleNames(), s.filter.Rule) })},
 		{Binding: keyAnswer, about: "Answer the question of an item that needs you", pages: []page{pageItems, pageItem, pageOutput}, menu: true, do: plain((*Screen).askAnswer)},
-		{Binding: keyTask, about: "Write a task for a source with the driver manual", pages: []page{pageItems, pageSources}, menu: true, do: plain((*Screen).askTask)},
+		{Binding: keyTask, about: "Write a task for a trigger with the driver manual", pages: []page{pageItems, pageSources}, menu: true, do: plain((*Screen).askTask)},
 		{Binding: bind("T", "Tree", "T"), about: "Items under their parent, or one list", pages: []page{pageItems}, menu: true, do: plain(func(s *Screen) { s.flat = !s.flat })},
 		{Binding: bind("p", "Project", "p"), about: "Next project", pages: narrowed, do: plain(func(s *Screen) { s.filter.Project = next(s.projectDirs(), s.filter.Project) })},
 		{Binding: bind("0-9", "Project", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"), about: "One project, 0 is all", pages: narrowed},
@@ -90,11 +90,11 @@ func newActions() []action {
 	}
 }
 
-// menu returns the keys that are always visible on this page. The one for tasks needs a source that takes them, and the one for answers a question.
+// menu returns the keys that are always visible on this page. The one for tasks needs a trigger that takes them, and the one for answers a question.
 func (s *Screen) menu() []key.Binding {
 	asking := lo.ContainsBy(s.view.Projects, func(project app.ProjectView) bool { return len(project.Report.Questions) > 0 })
 	return lo.FilterMap(s.actions, func(action action, _ int) (key.Binding, bool) {
-		return action.Binding, action.menu && action.on(s.page) && (action.Help() != keyTask.Help() || len(s.taskSources()) > 0) && (action.Help() != keyAnswer.Help() || asking)
+		return action.Binding, action.menu && action.on(s.page) && (action.Help() != keyTask.Help() || len(s.taskTriggers()) > 0) && (action.Help() != keyAnswer.Help() || asking)
 	})
 }
 

@@ -29,14 +29,14 @@ variable "writer_token" {
 identity "writer" {
   env = { GH_TOKEN = var.writer_token }
 }
-source "prs" {
+trigger "prs" {
   id       = item.url
   identity = identity.writer
   every    = "2m"
   command  = "cat items.json"
 }
 rule "review" {
-  source   = source.prs
+  trigger  = trigger.prs
   identity = identity.writer
   workdir  = "~/work"
   run      = "echo ${item.url}"
@@ -108,15 +108,14 @@ func TestLoadSpecExample(t *testing.T) {
 	assert.Equal(t, 3, cfg.MaxParallel)
 	assert.Equal(t, []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute}, cfg.RetryPauses)
 	assert.Equal(t, 3*time.Minute, cfg.CloseAfter)
-	assert.NotNil(t, cfg.OnStuck)
 	assert.ElementsMatch(t, []string{"w1", "r1"}, cfg.Secrets)
 
-	require.Len(t, cfg.Sources, 2)
-	assert.Equal(t, "issues", cfg.Sources[0].Name)
-	assert.Equal(t, 5*time.Minute, cfg.Sources[0].Every)
-	assert.Equal(t, dir, cfg.Sources[0].Dir)
-	assert.Equal(t, "github", cfg.Sources[0].Driver)
-	assert.JSONEq(t, `{"query":"org:my-org is:issue is:open"}`, string(cfg.Sources[0].Settings))
+	require.Len(t, cfg.Triggers, 2)
+	assert.Equal(t, "issues", cfg.Triggers[0].Name)
+	assert.Equal(t, 5*time.Minute, cfg.Triggers[0].Every)
+	assert.Equal(t, dir, cfg.Triggers[0].Dir)
+	assert.Equal(t, "github", cfg.Triggers[0].Driver)
+	assert.JSONEq(t, `{"query":"org:my-org is:issue is:open"}`, string(cfg.Triggers[0].Settings))
 
 	names := lo.Map(cfg.Rules, func(rule model.Rule, _ int) string { return rule.Name })
 	require.Equal(t, []string{"implement", "review", "answer-review", "fix-ci", "close-issue"}, names)
@@ -129,7 +128,7 @@ func TestLoadSpecExample(t *testing.T) {
 	assert.NotNil(t, implement.Stop)
 	assert.Nil(t, implement.Key)
 
-	assert.Equal(t, "prs", review.Source)
+	assert.Equal(t, "prs", review.Trigger)
 	assert.Equal(t, 6, review.MaxRuns)
 	assert.Equal(t, 2*time.Minute, review.Settle)
 	assert.Equal(t, time.Hour, review.Timeout)
@@ -151,42 +150,49 @@ func TestLoadErrors(t *testing.T) {
 		from, to string
 		want     []string
 	}{
-		"unknown identity":       {"identity = identity.writer\n  workdir", "identity = identity.writr\n  workdir", []string{"identity.writr", "rules.hcl:16"}},
-		"unknown source":         {"= source.prs", "= source.pr", []string{"source.pr", "rules.hcl:"}},
-		"quoted reference":       {"= source.prs", `= "prs"`, []string{"source", "rules.hcl:"}},
-		"rule without workdir":   {`workdir  = "~/work"`, "", []string{"workdir"}},
-		"rule without source":    {"source   = source.prs", "", []string{`"source"`}},
-		"rule without identity":  {"identity = identity.writer\n  workdir", "workdir", []string{`"identity"`}},
-		"rule without run":       {run, "", []string{`"run"`}},
-		"source without id":      {"id       = item.url", "", []string{`"id"`}},
-		"source without every":   {`every    = "2m"`, "", []string{`"every"`}},
-		"source without command": {`command  = "cat items.json"`, "", []string{`"command"`}},
-		"setting of a command":   {`command  = "cat items.json"`, "command = \"x\"\nquery = \"a\"", []string{`"query"`, "rules.hcl:"}},
-		"unknown driver":         {`command  = "cat items.json"`, `driver = "shp"`, []string{`"shp"`, "there is: github, shop", "rules.hcl:"}},
-		"driver and command":     {`command  = "cat items.json"`, "driver = \"shop\"\nquery = \"a\"\ncommand = \"x\"", []string{"not both"}},
-		"mistake in a setting":   {`command  = "cat items.json"`, `driver = "shop"`, []string{"source prs: query is missing", "rules.hcl:"}},
-		"secret in a setting":    {`command  = "cat items.json"`, "driver = \"shop\"\nquery = var.writer_token", []string{"sensitive"}},
-		"every is no duration":   {`"2m"`, `"3 minutes"`, []string{"every", "3 minutes"}},
-		"every is zero":          {`"2m"`, `"0s"`, []string{"every"}},
-		"no retry pauses":        {`source "prs"`, "retry_pauses = []\nsource \"prs\"", []string{"retry_pauses"}},
-		"negative close_after":   {`source "prs"`, "close_after = \"-1s\"\nsource \"prs\"", []string{"close_after"}},
-		"max_parallel is zero":   {run, run + "\nmax_parallel = 0", []string{"max_parallel"}},
-		"unknown attribute":      {run, run + "\nwen = true", []string{"wen"}},
-		"unknown block":          {`source "prs"`, "sauce \"x\" {}\nsource \"prs\"", []string{"sauce"}},
-		"unknown variable":       {run, `run = "echo ${var.nope}"`, []string{"var.nope", "rules.hcl:"}},
-		"unknown function":       {run, run + "\nwhen = nope(item.url)", []string{"nope", "rules.hcl:"}},
-		"item in a source":       {`"cat items.json"`, `"cat ${item.url}"`, []string{"item", "rules.hcl:"}},
-		"when is a text":         {run, run + "\nwhen = \"ready\"", []string{"when"}},
-		"bad rule name":          {`rule "review"`, `rule "re view"`, []string{"re view"}},
-		"duplicate rule":         {`rule "review"`, "rule \"review\" {\n source = source.prs\n identity = identity.writer\n workdir = \"/\"\n run = \"x\"\n}\nrule \"review\"", []string{"duplicate", "review"}},
-		"secret in run":          {run, `run = "x ${var.writer_token}"`, []string{"sensitive", "writer_token"}},
-		"secret in stop":         {run, secretIn("stop"), []string{"sensitive"}},
-		"secret in workdir":      {`"~/work"`, `"~/${var.writer_token}"`, []string{"sensitive"}},
-		"secret in a function":   {run, `run = join("", values(var))`, []string{"var"}},
-		"secret in a command":    {`"cat items.json"`, `"cat ${var.writer_token}"`, []string{"sensitive"}},
-		"secret in on_stuck":     {`source "prs"`, "on_stuck = \"x ${var.writer_token}\"\nsource \"prs\"", []string{"sensitive"}},
-		"gh without a scope":     {"cat items.json", "gh search prs is:open", []string{"org:, repo: or user:"}},
-		"gh in a pipe":           {"cat items.json", "cat x |gh api graphql", []string{"org:, repo: or user:"}},
+		"unknown identity":        {"identity = identity.writer\n  workdir", "identity = identity.writr\n  workdir", []string{"identity.writr", "rules.hcl:16"}},
+		"unknown trigger":         {"= trigger.prs", "= trigger.pr", []string{"trigger.pr", "rules.hcl:"}},
+		"quoted reference":        {"= trigger.prs", `= "prs"`, []string{"trigger", "rules.hcl:"}},
+		"rule without workdir":    {`workdir  = "~/work"`, "", []string{"workdir"}},
+		"rule without trigger":    {"trigger  = trigger.prs", "", []string{`"trigger"`}},
+		"rule without identity":   {"identity = identity.writer\n  workdir", "workdir", []string{`"identity"`}},
+		"rule without run":        {run, "", []string{`"run"`}},
+		"trigger without id":      {"id       = item.url", "", []string{`"id"`}},
+		"trigger without every":   {`every    = "2m"`, "", []string{`"every"`}},
+		"trigger without command": {`command  = "cat items.json"`, "", []string{`"command"`}},
+		"setting of a command":    {`command  = "cat items.json"`, "command = \"x\"\nquery = \"a\"", []string{`"query"`, "rules.hcl:"}},
+		"unknown driver":          {`command  = "cat items.json"`, `driver = "shp"`, []string{`"shp"`, "there is: github, shop", "rules.hcl:"}},
+		"driver and command":      {`command  = "cat items.json"`, "driver = \"shop\"\nquery = \"a\"\ncommand = \"x\"", []string{"not both"}},
+		"mistake in a setting":    {`command  = "cat items.json"`, `driver = "shop"`, []string{"trigger prs: query is missing", "rules.hcl:"}},
+		"secret in a setting":     {`command  = "cat items.json"`, "driver = \"shop\"\nquery = var.writer_token", []string{"sensitive"}},
+		"every is no duration":    {`"2m"`, `"3 minutes"`, []string{"every", "3 minutes"}},
+		"every is zero":           {`"2m"`, `"0s"`, []string{"every"}},
+		"no retry pauses":         {`trigger "prs"`, "retry_pauses = []\ntrigger \"prs\"", []string{"retry_pauses"}},
+		"negative close_after":    {`trigger "prs"`, "close_after = \"-1s\"\ntrigger \"prs\"", []string{"close_after"}},
+		"max_parallel is zero":    {run, run + "\nmax_parallel = 0", []string{"max_parallel"}},
+		"question and run":        {run, run + "\nquestion = \"x\"", []string{"run or question, not both", "a rule with question runs no command, so it has no workdir"}},
+		"secret in a question":    {run, secretIn("question"), []string{"sensitive"}},
+		"filter is a text":        {`every    = "2m"`, "every = \"2m\"\nfilter = \"x\"", []string{"filter"}},
+		"old block":               {`trigger "prs"`, `source "prs"`, []string{"source is now called trigger, also in rules: trigger = trigger.prs"}},
+		"old reference":           {"trigger  = trigger.prs", "source = source.prs", []string{"source does not exist any more: it is now called trigger", "rules.hcl:"}},
+		"old on_stuck":            {`trigger "prs"`, "on_stuck = \"x\"\ntrigger \"prs\"", []string{"on_stuck does not exist any more", "ask = channel.name"}},
+		"old attention":           {`every    = "2m"`, "every = \"2m\"\nattention = true\nattention_text = \"x\"", []string{"attention does not exist any more", "attention_text does not", "question = "}},
+		"old question_label":      {`every    = "2m"`, "every = \"2m\"\nquestion_label = \"x\"", []string{"question_label does not exist any more: write a channel block"}},
+		"unknown attribute":       {run, run + "\nwen = true", []string{"wen"}},
+		"unknown block":           {`trigger "prs"`, "sauce \"x\" {}\ntrigger \"prs\"", []string{"sauce"}},
+		"unknown variable":        {run, `run = "echo ${var.nope}"`, []string{"var.nope", "rules.hcl:"}},
+		"unknown function":        {run, run + "\nwhen = nope(item.url)", []string{"nope", "rules.hcl:"}},
+		"item in a trigger":       {`"cat items.json"`, `"cat ${item.url}"`, []string{"item", "rules.hcl:"}},
+		"when is a text":          {run, run + "\nwhen = \"ready\"", []string{"when"}},
+		"bad rule name":           {`rule "review"`, `rule "re view"`, []string{"re view"}},
+		"duplicate rule":          {`rule "review"`, "rule \"review\" {\n trigger = trigger.prs\n identity = identity.writer\n workdir = \"/\"\n run = \"x\"\n}\nrule \"review\"", []string{"duplicate", "review"}},
+		"secret in run":           {run, `run = "x ${var.writer_token}"`, []string{"sensitive", "writer_token"}},
+		"secret in stop":          {run, secretIn("stop"), []string{"sensitive"}},
+		"secret in workdir":       {`"~/work"`, `"~/${var.writer_token}"`, []string{"sensitive"}},
+		"secret in a function":    {run, `run = join("", values(var))`, []string{"var"}},
+		"secret in a command":     {`"cat items.json"`, `"cat ${var.writer_token}"`, []string{"sensitive"}},
+		"gh without a scope":      {"cat items.json", "gh search prs is:open", []string{"org:, repo: or user:"}},
+		"gh in a pipe":            {"cat items.json", "cat x |gh api graphql", []string{"org:, repo: or user:"}},
 	}
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -206,10 +212,10 @@ func TestLoadDriver(t *testing.T) {
 	files["rules.hcl"] = strings.Replace(files["rules.hcl"], id, "", 1)
 	cfg, err := load(t, writeProject(t, files))
 	require.NoError(t, err)
-	assert.Equal(t, "shop", cfg.Sources[0].Driver)
-	assert.Empty(t, cfg.Sources[0].Command)
-	assert.Nil(t, cfg.Sources[0].ID)
-	assert.JSONEq(t, `{"query":"a b","limit":6,"reviewers":["x"]}`, string(cfg.Sources[0].Settings))
+	assert.Equal(t, "shop", cfg.Triggers[0].Driver)
+	assert.Empty(t, cfg.Triggers[0].Command)
+	assert.Nil(t, cfg.Triggers[0].ID)
+	assert.JSONEq(t, `{"query":"a b","limit":6,"reviewers":["x"]}`, string(cfg.Triggers[0].Settings))
 }
 
 func TestVariableCommand(t *testing.T) {
@@ -316,46 +322,48 @@ identity "writer"`)
 	assert.Equal(t, []string{"s3cret"}, cfg.Secrets)
 }
 
-func TestSourceType(t *testing.T) {
+func TestTriggerType(t *testing.T) {
 	cfg, err := load(t, writeProject(t, change(t, `id       = item.url`, "id = item.url\n type = item.kind")))
 	require.NoError(t, err)
-	kind, err := cfg.Sources[0].ItemType.Render(model.Item{Raw: []byte(`{"kind":"ticket"}`)}, "")
+	kind, err := cfg.Triggers[0].ItemType.Render(model.Item{Raw: []byte(`{"kind":"ticket"}`)}, "")
 	require.NoError(t, err)
 	assert.Equal(t, "ticket", kind)
 }
 
-func TestSourceParent(t *testing.T) {
+func TestOldNamesGiveOneMistakeEach(t *testing.T) {
+	files := change(t, `trigger "prs"`, `source "prs"`)
+	files["rules.hcl"] = strings.Replace(files["rules.hcl"], "trigger  = trigger.prs", "source = source.prs", 1)
+	_, err := load(t, writeProject(t, files))
+	require.Error(t, err)
+	assert.Len(t, strings.Split(err.Error(), "\n"), 2, err)
+}
+
+func TestTriggerFilter(t *testing.T) {
+	cfg, err := load(t, writeProject(t, change(t, `id       = item.url`, "id = item.url\n filter = !contains(item.labels, \"wip\")")))
+	require.NoError(t, err)
+	wanted, err := cfg.Triggers[0].Filter.Match(model.Item{Raw: []byte(`{"labels":["wip"]}`)})
+	require.NoError(t, err)
+	assert.False(t, wanted)
+}
+
+func TestRuleWithAQuestion(t *testing.T) {
+	cfg, err := load(t, writeProject(t, change(t, "identity = identity.writer\n  workdir  = \"~/work\"\n  run      = \"echo ${item.url}\"", "question = \"close ${item.name}?\"\n when = item.done")))
+	require.NoError(t, err)
+	rule := cfg.Rules[0]
+	assert.Nil(t, rule.Run)
+	text, err := rule.Question.Render(model.Item{Raw: []byte(`{"name":"it's $(x)"}`)}, "")
+	require.NoError(t, err, "it is no command, so every text is fine")
+	assert.Equal(t, "close it's $(x)?", text)
+	assert.Equal(t, `"close ${item.name}?"`, rule.Text.Question)
+}
+
+func TestTriggerParent(t *testing.T) {
 	cfg, err := load(t, writeProject(t, change(t, `id       = item.url`, "id = item.url\n parent = item.parent_id")))
 	require.NoError(t, err)
-	require.NotNil(t, cfg.Sources[0].Parent)
-	parent, err := cfg.Sources[0].Parent.Render(model.Item{Raw: []byte(`{"parent_id":"TASK-1"}`)}, "")
+	require.NotNil(t, cfg.Triggers[0].Parent)
+	parent, err := cfg.Triggers[0].Parent.Render(model.Item{Raw: []byte(`{"parent_id":"TASK-1"}`)}, "")
 	require.NoError(t, err)
 	assert.Equal(t, "TASK-1", parent)
-}
-
-func TestSourceAttention(t *testing.T) {
-	cfg, err := load(t, writeProject(t, change(t, `id       = item.url`, "id = item.url\n attention = contains(item.labels, \"owner\")")))
-	require.NoError(t, err)
-	wanted, err := cfg.Sources[0].Attention.Match(model.Item{Raw: []byte(`{"labels":["owner"]}`)})
-	require.NoError(t, err)
-	assert.True(t, wanted)
-
-	_, err = load(t, writeProject(t, change(t, `id       = item.url`, "id = item.url\n attention = [1]")))
-	assert.Error(t, err)
-}
-
-func TestSourceAttentionText(t *testing.T) {
-	cfg, err := load(t, writeProject(t, change(t, `id       = item.url`, "id = item.url\n attention = item.blocked\n attention_text = item.open ? \"ask ${item.who}\" : \"close it\"")))
-	require.NoError(t, err)
-	require.NotNil(t, cfg.Sources[0].Todo)
-	for raw, want := range map[string]string{`{"open":true,"who":"ann"}`: "ask ann", `{"open":false,"who":"ann"}`: "close it"} {
-		text, err := cfg.Sources[0].Todo.Render(model.Item{Raw: []byte(raw)}, "")
-		require.NoError(t, err)
-		assert.Equal(t, want, text)
-	}
-
-	_, err = load(t, writeProject(t, change(t, `id       = item.url`, "id = item.url\n attention_text = \"close it\"")))
-	assert.ErrorContains(t, err, "attention_text needs attention")
 }
 
 func TestRuleText(t *testing.T) {
@@ -369,21 +377,21 @@ func TestRuleText(t *testing.T) {
 	assert.Empty(t, text.DoneWhen)
 }
 
-func TestSourceText(t *testing.T) {
+func TestTriggerText(t *testing.T) {
 	cfg, err := load(t, writeProject(t, change(t, `command  = "cat items.json"`, "driver = \"shop\"\nquery = \"a ${1 + 1}\"")))
 	require.NoError(t, err)
-	text := lo.SliceToMap(cfg.Sources[0].Text, func(setting model.Setting) (string, string) { return setting.Name, setting.Text })
+	text := lo.SliceToMap(cfg.Triggers[0].Text, func(setting model.Setting) (string, string) { return setting.Name, setting.Text })
 	assert.Equal(t, `"a ${1 + 1}"`, text["query"], "as written")
 	assert.Equal(t, `"shop"`, text["driver"])
 	assert.Equal(t, "identity.writer", text["identity"])
-	names := lo.Map(cfg.Sources[0].Text, func(setting model.Setting, _ int) string { return setting.Name })
+	names := lo.Map(cfg.Triggers[0].Text, func(setting model.Setting, _ int) string { return setting.Name })
 	assert.Less(t, lo.IndexOf(names, "driver"), lo.IndexOf(names, "query"), "in the order of the file")
 }
 
 func TestFilesAreReadInNameOrder(t *testing.T) {
 	files := maps.Clone(minimal)
 	rule := func(name string) string {
-		return "rule \"" + name + "\" {\n source = source.prs\n identity = identity.writer\n workdir = \"/\"\n run = \"x\"\n}\n"
+		return "rule \"" + name + "\" {\n trigger = trigger.prs\n identity = identity.writer\n workdir = \"/\"\n run = \"x\"\n}\n"
 	}
 	files["z.hcl"] = rule("last")
 	files["a.hcl"] = rule("first")
@@ -392,24 +400,24 @@ func TestFilesAreReadInNameOrder(t *testing.T) {
 	assert.Equal(t, []string{"first", "review", "last"}, lo.Map(cfg.Rules, func(r model.Rule, _ int) string { return r.Name }))
 }
 
-func TestSourceName(t *testing.T) {
+func TestTriggerName(t *testing.T) {
 	const command = `command  = "cat items.json"`
 	for _, kind := range []string{command, "driver = \"shop\"\nquery = \"a\""} {
 		cfg, err := load(t, writeProject(t, change(t, command, kind+"\nname = \"${item.repo}#${item.number}\"")))
 		require.NoError(t, err)
-		name, err := cfg.Sources[0].ItemName.Render(model.Item{Raw: []byte(`{"repo":"backend","number":7}`)}, "")
+		name, err := cfg.Triggers[0].ItemName.Render(model.Item{Raw: []byte(`{"repo":"backend","number":7}`)}, "")
 		require.NoError(t, err)
 		assert.Equal(t, "backend#7", name)
 	}
 	cfg, err := load(t, writeProject(t, minimal))
 	require.NoError(t, err)
-	assert.Nil(t, cfg.Sources[0].ItemName)
+	assert.Nil(t, cfg.Triggers[0].ItemName)
 }
 
 func TestSecretsAreKnownInSpiteOfMistakes(t *testing.T) {
 	const command = "variable \"printed\" {\n  sensitive = true\n  command = \"echo pr1nted\"\n}\n"
 	for name, mistake := range map[string]string{
-		"unknown field": "wen = 1\n", "wrong name": "source \"x\" {\n  identity = identity.nobody\n}\n", "syntax": "rule \"x\" {\n  when = = 1\n}\n", "open block": "rule \"x\" {\n",
+		"unknown field": "wen = 1\n", "wrong name": "trigger \"x\" {\n  identity = identity.nobody\n}\n", "syntax": "rule \"x\" {\n  when = = 1\n}\n", "open block": "rule \"x\" {\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			files := maps.Clone(minimal)

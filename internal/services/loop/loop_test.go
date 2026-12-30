@@ -6,8 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -30,7 +28,7 @@ const (
 	quiet = 150 * time.Millisecond // long enough for many ticks
 )
 
-// answers is what the source prints now.
+// answers is what the trigger prints now.
 type answers struct {
 	mu    sync.Mutex
 	items []model.Item
@@ -44,7 +42,7 @@ func (a *answers) set(err error, items ...model.Item) {
 	a.items, a.err = items, err
 }
 
-func (a *answers) poll(context.Context, model.Source) ([]model.Item, error) {
+func (a *answers) poll(context.Context, model.Trigger) ([]model.Item, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.polls++
@@ -59,7 +57,7 @@ func (a *answers) count() int {
 
 type fixture struct {
 	answers *answers
-	source  *mock.Source
+	trigger *mock.Trigger
 	runner  *mock.Runner
 	store   *mock.StateStore
 	channel *mock.Channel
@@ -77,11 +75,11 @@ func newFixture(t *testing.T, items ...model.Item) *fixture {
 		runner: &mock.Runner{Calls: calls}, store: &mock.StateStore{Calls: calls}, channel: &mock.Channel{},
 		reloads: make(chan model.Reload), log: slog.DiscardHandler,
 	}
-	f.source = &mock.Source{PollFunc: f.answers.poll}
+	f.trigger = &mock.Trigger{PollFunc: f.answers.poll}
 	f.cfg = model.Config{
 		Dir: "/project", MaxParallel: 3, RetryPauses: []time.Duration{20 * time.Millisecond},
-		Sources: []model.Source{{Name: "prs", Every: 10 * time.Millisecond}},
-		Rules:   []model.Rule{rule(t, "review")},
+		Triggers: []model.Trigger{{Name: "prs", Every: 10 * time.Millisecond}},
+		Rules:    []model.Rule{rule(t, "review")},
 	}
 	return f
 }
@@ -89,7 +87,7 @@ func newFixture(t *testing.T, items ...model.Item) *fixture {
 func rule(t *testing.T, name string) model.Rule {
 	t.Helper()
 	return model.Rule{
-		Name: name, Source: "prs", MaxParallel: 5, Retries: 3, Timeout: time.Hour,
+		Name: name, Trigger: "prs", MaxParallel: 5, Retries: 3, Timeout: time.Hour,
 		Identity: model.Identity{Name: "writer", Env: map[string]string{"WHO": "me"}},
 		Run:      mock.Text("work"), Workdir: mock.Text(t.TempDir()),
 		Key: mock.Template(func(item model.Item, _ string) (string, error) { return field(item, "key"), nil }),
@@ -117,8 +115,8 @@ func field(item model.Item, name string) string {
 }
 
 func (f *fixture) loop() *Loop {
-	return New(slog.New(f.log), f.source, f.runner, f.store, engine.New(), f.channel,
-		Config{Environ: []string{"PATH=/usr/bin:/bin"}, Tick: 5 * time.Millisecond})
+	return New(slog.New(f.log), f.trigger, f.runner, f.store, engine.New(), f.channel,
+		Config{Tick: 5 * time.Millisecond})
 }
 
 // run starts the loop and returns a function that ends it.
@@ -240,10 +238,10 @@ func TestPollFailureStartsNothing(t *testing.T) {
 	eventually(t, func() bool { return f.store.State().Entries["review"]["a"].Finished == 1 })
 
 	f.answers.set(errors.New("no network"))
-	eventually(t, func() bool { return f.report(t).Sources[0].Error == "no network" })
-	assert.Equal(t, []string{"a"}, f.report(t).Sources[0].ItemIDs)
+	eventually(t, func() bool { return f.report(t).Triggers[0].Error == "no network" })
+	assert.Equal(t, []string{"a"}, f.report(t).Triggers[0].ItemIDs)
 	f.answers.set(nil, item("a", "key", "k1"))
-	eventually(t, func() bool { return f.report(t).Sources[0].Error == "" })
+	eventually(t, func() bool { return f.report(t).Triggers[0].Error == "" })
 	time.Sleep(quiet)
 	assert.Len(t, f.runner.Runs(), 1)
 	assert.Empty(t, f.events(model.EventGone))
@@ -251,21 +249,13 @@ func TestPollFailureStartsNothing(t *testing.T) {
 
 func TestUnsafeItemIsStuck(t *testing.T) {
 	f := newFixture(t, item("bad", "key", "k1"), item("good", "key", "k1"))
-	dir := t.TempDir()
-	f.cfg.Rules[0].Workdir = mock.Text(dir)
 	f.cfg.Rules[0].Run = mock.Template(func(item model.Item, _ string) (string, error) {
 		return "work", lo.Ternary[error](item.ID == "bad", fmt.Errorf("item.title: %w", core.ErrUnsafeValue), nil)
 	})
-	f.cfg.OnStuck = mock.Template(func(item model.Item, _ string) (string, error) {
-		return `echo "` + item.ID + ` $WHO" >> stuck`, nil
-	})
 	f.run(t)
 	assert.Equal(t, "good", f.waitRuns(t, 1)[0].ItemID)
-	eventually(t, func() bool { _, err := os.Stat(filepath.Join(dir, "stuck")); return err == nil })
+	eventually(t, func() bool { return len(f.events(model.EventStuck)) > 0 })
 	time.Sleep(quiet)
-	text, err := os.ReadFile(filepath.Join(dir, "stuck"))
-	require.NoError(t, err)
-	assert.Equal(t, "bad me\n", string(text))
 	require.Len(t, f.events(model.EventStuck), 1)
 	assert.Contains(t, f.events(model.EventStuck)[0], "item.title")
 }
@@ -328,7 +318,7 @@ func TestReloadError(t *testing.T) {
 func TestReloadDropsOldPoll(t *testing.T) {
 	f := newFixture(t)
 	started := make(chan struct{})
-	f.source.PollFunc = func(ctx context.Context, src model.Source) ([]model.Item, error) {
+	f.trigger.PollFunc = func(ctx context.Context, src model.Trigger) ([]model.Item, error) {
 		if src.Command != "old" {
 			return []model.Item{item("new", "key", "k")}, nil
 		}
@@ -336,22 +326,22 @@ func TestReloadDropsOldPoll(t *testing.T) {
 		<-ctx.Done()
 		return []model.Item{item("old", "key", "k")}, nil
 	}
-	f.cfg.Sources[0].Command = "old"
+	f.cfg.Triggers[0].Command = "old"
 	f.run(t)
 	<-started
 	changed := f.cfg
-	changed.Sources = []model.Source{{Name: "prs", Command: "new", Every: 10 * time.Millisecond}}
+	changed.Triggers = []model.Trigger{{Name: "prs", Command: "new", Every: 10 * time.Millisecond}}
 	f.reloads <- model.Reload{Config: changed}
 	assert.Equal(t, "new", f.waitRuns(t, 1)[0].ItemID)
 	time.Sleep(quiet)
 	assert.Len(t, f.runner.Runs(), 1)
 }
 
-func TestSourceIsNotPolledTwiceAtOnce(t *testing.T) {
+func TestTriggerIsNotPolledTwiceAtOnce(t *testing.T) {
 	f := newFixture(t)
 	var mu sync.Mutex
 	current, most := 0, 0
-	f.source.PollFunc = func(context.Context, model.Source) ([]model.Item, error) {
+	f.trigger.PollFunc = func(context.Context, model.Trigger) ([]model.Item, error) {
 		mu.Lock()
 		current++
 		most = max(most, current)
@@ -372,7 +362,7 @@ func TestSourceIsNotPolledTwiceAtOnce(t *testing.T) {
 func TestReport(t *testing.T) {
 	f := newFixture(t, item("a", "key", "k1"), item("b", "key", "k1", "skip", "yes"))
 	f.cfg.Rules[0].When = mock.Condition(func(item model.Item) (bool, error) { return field(item, "skip") == "", nil })
-	f.cfg.Sources[0].Every = time.Hour
+	f.cfg.Triggers[0].Every = time.Hour
 	f.run(t)
 	run := f.waitRuns(t, 1)[0]
 	eventually(t, func() bool { return len(f.report(t).Active) == 1 })
@@ -382,11 +372,11 @@ func TestReport(t *testing.T) {
 	assert.Equal(t, run.ID, report.Active[0].ID)
 	assert.Equal(t, 3, report.MaxParallel)
 	assert.WithinDuration(t, time.Now(), report.Started, soon)
-	require.Len(t, report.Sources, 1)
-	source := report.Sources[0]
-	assert.Equal(t, []string{"a", "b"}, source.ItemIDs)
-	assert.Equal(t, []string{"review"}, source.Rules)
-	assert.WithinDuration(t, time.Now().Add(time.Hour), source.Next, soon)
+	require.Len(t, report.Triggers, 1)
+	trigger := report.Triggers[0]
+	assert.Equal(t, []string{"a", "b"}, trigger.ItemIDs)
+	assert.Equal(t, []string{"review"}, trigger.Rules)
+	assert.WithinDuration(t, time.Now().Add(time.Hour), trigger.Next, soon)
 	assert.Equal(t, []model.VerdictState{model.VerdictRunning, model.VerdictNoMatch},
 		lo.Map(report.Verdicts, func(verdict model.Verdict, _ int) model.VerdictState { return verdict.State }))
 }
@@ -547,7 +537,7 @@ func TestLogShowsWhatHappens(t *testing.T) {
 
 	got := log.all()[:8]
 	assert.Equal(t, []string{
-		"source | prs | 2 items: 1 starting, 1 waiting",
+		"trigger | prs | 2 items: 1 starting, 1 waiting",
 		"start | repo#1 | review | as writer, run " + first.ID,
 		"end | repo#1 | review | 0s",
 		"new | repo#3",
@@ -572,7 +562,7 @@ func TestLogSaysSettlingOnce(t *testing.T) {
 	time.Sleep(quiet)
 	got := log.all()
 	require.Len(t, got, 4)
-	assert.Equal(t, []string{"source | prs | no items", "new | a"}, got[:2])
+	assert.Equal(t, []string{"trigger | prs | no items", "new | a"}, got[:2])
 	for _, line := range got[2:] {
 		assert.Contains(t, line, "settling | a | review | settles until ")
 	}
@@ -588,7 +578,7 @@ func TestLogCountsFirstPoll(t *testing.T) {
 	time.Sleep(quiet)
 	got := log.all()
 	require.Len(t, got, 2)
-	assert.Equal(t, "source | prs | 3 items: 1 starting, 2 queued", got[0])
+	assert.Equal(t, "trigger | prs | 3 items: 1 starting, 2 queued", got[0])
 }
 
 func TestLogCountsSettlingItems(t *testing.T) {
@@ -598,7 +588,7 @@ func TestLogCountsSettlingItems(t *testing.T) {
 	f.cfg.Rules[0].Settle = time.Hour
 	f.run(t)
 	eventually(t, func() bool { return len(log.all()) == 1 })
-	assert.Equal(t, "source | prs | 2 items: 2 settling", log.all()[0])
+	assert.Equal(t, "trigger | prs | 2 items: 2 settling", log.all()[0])
 }
 
 func TestLogSaysMistakeOnce(t *testing.T) {
@@ -608,12 +598,12 @@ func TestLogSaysMistakeOnce(t *testing.T) {
 	f.cfg.Rules[0].When = mock.Condition(func(model.Item) (bool, error) { return false, errors.New("no field x") })
 	f.run(t)
 	time.Sleep(quiet)
-	assert.Equal(t, []string{"source | prs | 2 items: 2 with a mistake", "error | a | review | when: no field x"}, log.all())
+	assert.Equal(t, []string{"trigger | prs | 2 items: 2 with a mistake", "error | a | review | when: no field x"}, log.all())
 }
 
 func TestItemName(t *testing.T) {
 	f := newFixture(t, named(item("a", "key", "k", "title", "short"), "from the driver"), named(item("b", "key", "k"), "from the driver"))
-	f.cfg.Sources[0].ItemName = mock.Template(func(item model.Item, _ string) (string, error) {
+	f.cfg.Triggers[0].ItemName = mock.Template(func(item model.Item, _ string) (string, error) {
 		if title := field(item, "title"); title != "" {
 			return title, nil
 		}
@@ -626,54 +616,11 @@ func TestItemName(t *testing.T) {
 	assert.Equal(t, "short", f.report(t).Verdicts[0].Label())
 }
 
-func TestReportHasItemsThatNeedAPerson(t *testing.T) {
-	log := &lines{}
-	f := newFixture(t, item("a", "key", "k"), item("b", "key", "k"), item("c", "key", "k"))
-	f.log = log
-	f.cfg.Sources[0].Attention = mock.Condition(func(item model.Item) (bool, error) {
-		if item.ID == "c" {
-			return false, errors.New("no field x")
-		}
-		return item.ID == "a", nil
-	})
-	f.run(t)
-	eventually(t, func() bool { return len(f.report(t).Attention) > 0 })
-	assert.Equal(t, map[string]bool{"a": true}, f.report(t).Attention)
-	f.waitRuns(t, 3)
-	time.Sleep(quiet)
-	assert.Equal(t, 1, lo.CountBy(log.all(), func(line string) bool { return strings.Contains(line, "no field x") }), "once, not for every poll")
-
-	f.answers.set(nil, item("b", "key", "k"))
-	eventually(t, func() bool { return len(f.report(t).Attention) == 0 })
-}
-
-func TestReportSaysWhatAPersonShouldDo(t *testing.T) {
-	log := &lines{}
-	f := newFixture(t, item("a", "key", "k"), item("b", "key", "k"), item("c", "key", "k"))
-	f.log = log
-	f.cfg.Sources[0].Attention = mock.Condition(func(item model.Item) (bool, error) { return item.ID != "b", nil })
-	f.cfg.Sources[0].Todo = mock.Template(func(item model.Item, _ string) (string, error) {
-		if item.ID == "c" {
-			return "", errors.New("no field x")
-		}
-		return "close " + item.ID, nil
-	})
-	f.run(t)
-	eventually(t, func() bool { return len(f.report(t).Attention) > 0 })
-	assert.Equal(t, map[string]bool{"a": true, "c": true}, f.report(t).Attention, "a mistake in the text changes nothing else")
-	assert.Equal(t, map[string]string{"a": "close a"}, f.report(t).Todos, "b needs nobody")
-	f.waitRuns(t, 3)
-	assert.Equal(t, 1, lo.CountBy(log.all(), func(line string) bool { return strings.Contains(line, "attention_text: no field x") }))
-
-	f.answers.set(nil, item("b", "key", "k"))
-	eventually(t, func() bool { return len(f.report(t).Todos) == 0 })
-}
-
 func TestReportHasParents(t *testing.T) {
 	byDriver := item("c", "key", "k1")
 	byDriver.Parent = "a"
 	f := newFixture(t, item("a", "key", "k1"), item("b", "key", "k1"), byDriver)
-	f.cfg.Sources[0].Parent = mock.Template(func(item model.Item, _ string) (string, error) {
+	f.cfg.Triggers[0].Parent = mock.Template(func(item model.Item, _ string) (string, error) {
 		if item.ID != "b" {
 			return "", errors.New("no field parent_id")
 		}
@@ -693,7 +640,7 @@ func TestReportHasTitlesAndRules(t *testing.T) {
 	f := newFixture(t, item("a", "key", "k1", "title", "Fix it", "url", "https://x/a"), item("b", "key", "k1"), number)
 	f.cfg.Rules[0].Key = nil
 	f.cfg.Rules[0].Text = model.RuleText{When: []string{"item.ready"}, Run: "echo"}
-	f.cfg.Sources[0].ItemType = mock.Template(func(item model.Item, _ string) (string, error) { return "type " + item.ID, nil })
+	f.cfg.Triggers[0].ItemType = mock.Template(func(item model.Item, _ string) (string, error) { return "type " + item.ID, nil })
 	f.run(t)
 	eventually(t, func() bool { return len(f.report(t).Titles) > 0 })
 	assert.Equal(t, map[string]string{"a": "https://x/a"}, f.report(t).Links)
@@ -701,7 +648,7 @@ func TestReportHasTitlesAndRules(t *testing.T) {
 	assert.Regexp(t, "^type [abc]$", f.waitRuns(t, 3)[0].ItemType)
 	assert.Equal(t, map[string]string{"a": "Fix it"}, f.report(t).Titles)
 	assert.Equal(t, []model.RuleReport{{
-		Name: "review", Source: "prs", Identity: "writer", Text: f.cfg.Rules[0].Text, Timeout: time.Hour, Retries: 3, MaxParallel: 5,
+		Name: "review", Trigger: "prs", Identity: "writer", Text: f.cfg.Rules[0].Text, Timeout: time.Hour, Retries: 3, MaxParallel: 5,
 	}}, f.report(t).Rules)
 
 	f.answers.set(nil, item("b", "key", "k1", "title", "Later"))
@@ -713,7 +660,7 @@ func TestRetryStartsStuckItem(t *testing.T) {
 	f := newFixture(t, item("a", "key", "k1"))
 	f.log = log
 	f.cfg.Rules[0].Retries = 0
-	f.cfg.Sources[0].Every = time.Hour // the retry itself asks for a new poll
+	f.cfg.Triggers[0].Every = time.Hour // the retry itself asks for a new poll
 	f.run(t)
 	f.runner.End(f.waitRuns(t, 1)[0].ID, 1)
 	eventually(t, func() bool { return len(f.events(model.EventStuck)) == 1 })
@@ -727,27 +674,27 @@ func TestRetryStartsStuckItem(t *testing.T) {
 	assert.Contains(t, log.all(), "retry | a | review")
 }
 
-func TestReportHasTheSettingsOfASource(t *testing.T) {
+func TestReportHasTheSettingsOfATrigger(t *testing.T) {
 	f := newFixture(t, item("a", "key", "k1"))
-	source := &f.cfg.Sources[0]
-	source.Driver, source.Identity.Name, source.Text = "shop", "me", []model.Setting{{Name: "query", Text: "q"}}
+	trigger := &f.cfg.Triggers[0]
+	trigger.Driver, trigger.Identity.Name, trigger.Text = "shop", "me", []model.Setting{{Name: "query", Text: "q"}}
 	f.run(t)
-	eventually(t, func() bool { return len(f.report(t).Sources) == 1 })
-	got := f.report(t).Sources[0]
+	eventually(t, func() bool { return len(f.report(t).Triggers) == 1 })
+	got := f.report(t).Triggers[0]
 	assert.Equal(t, "shop me", got.Driver+" "+got.Identity)
 	assert.Equal(t, 10*time.Millisecond, got.Every)
 	assert.Equal(t, []model.Setting{{Name: "query", Text: "q"}}, got.Text)
 }
 
-func TestAskSourceNow(t *testing.T) {
+func TestAskTriggerNow(t *testing.T) {
 	f := newFixture(t)
-	f.cfg.Sources[0].Every = time.Hour
+	f.cfg.Triggers[0].Every = time.Hour
 	f.cfg.Rules[0].Settle = time.Hour
 	f.run(t)
 	eventually(t, func() bool { return f.answers.count() == 1 })
 	f.answers.set(nil, item("a", "key", "k1"))
-	require.NoError(t, f.store.AddRequest(t.Context(), model.Request{Source: "nope"}))
-	require.NoError(t, f.store.AddRequest(t.Context(), model.Request{Source: "prs"}))
+	require.NoError(t, f.store.AddRequest(t.Context(), model.Request{Trigger: "nope"}))
+	require.NoError(t, f.store.AddRequest(t.Context(), model.Request{Trigger: "prs"}))
 	eventually(t, func() bool { return len(f.report(t).Verdicts) == 1 })
 	assert.Equal(t, 2, f.answers.count())
 	assert.Equal(t, model.VerdictSettling, f.report(t).Verdicts[0].State, "it is not the same as running a rule now")
@@ -764,7 +711,7 @@ func TestRunNow(t *testing.T) {
 	f := newFixture(t, item("a", "key", "k1"))
 	f.log = log
 	f.cfg.Rules[0].Settle, f.cfg.Rules[0].MaxParallel = time.Hour, 2
-	f.cfg.Sources[0].Every = time.Hour
+	f.cfg.Triggers[0].Every = time.Hour
 	f.run(t)
 	eventually(t, func() bool { return len(f.report(t).Verdicts) == 1 })
 
@@ -805,19 +752,19 @@ func TestRunNowStartsNothing(t *testing.T) {
 
 func TestRunNowWithoutTheSource(t *testing.T) {
 	f := newFixture(t)
-	f.cfg.Sources[0].Every = time.Hour
+	f.cfg.Triggers[0].Every = time.Hour
 	f.answers.set(errors.New("no network, token s3cret"))
 	f.run(t)
 	eventually(t, func() bool { return f.answers.count() == 1 })
 	f.runNow(t, "review")
 	eventually(t, func() bool { return len(f.events(model.EventNow)) == 1 })
-	assert.Equal(t, []string{"now  the source prs cannot be asked"}, f.events(model.EventNow))
+	assert.Equal(t, []string{"now  the trigger prs cannot be asked"}, f.events(model.EventNow))
 	assert.Equal(t, 2, f.answers.count())
 }
 
 func TestIdleLoopDecidesNothing(t *testing.T) {
 	f := newFixture(t, item("a", "key", "1"))
-	f.cfg.Sources[0].Every = time.Hour
+	f.cfg.Triggers[0].Every = time.Hour
 	var looks atomic.Int64
 	f.cfg.Rules[0].When = mock.Condition(func(model.Item) (bool, error) {
 		looks.Add(1)
@@ -833,7 +780,7 @@ func TestIdleLoopDecidesNothing(t *testing.T) {
 
 func TestRuleSeesAtOnceThatALaterOneGaveUp(t *testing.T) {
 	f := newFixture(t, item("a", "key", "1"))
-	f.cfg.Sources[0].Every = time.Hour // so nothing but the decision itself can lead to the next one
+	f.cfg.Triggers[0].Every = time.Hour // so nothing but the decision itself can lead to the next one
 	vote, ask := rule(t, "vote"), rule(t, "ask")
 	ask.MaxRuns = 1
 	vote.Results = true
@@ -846,7 +793,7 @@ func TestRuleSeesAtOnceThatALaterOneGaveUp(t *testing.T) {
 	eventually(t, func() bool { return f.answers.count() == 2 })
 
 	f.answers.set(nil, item("a", "key", "2"))
-	require.NoError(t, f.store.AddRequest(t.Context(), model.Request{Source: "prs"}))
+	require.NoError(t, f.store.AddRequest(t.Context(), model.Request{Trigger: "prs"}))
 	assert.Equal(t, "vote", f.waitRuns(t, 2)[1].Rule)
 }
 

@@ -29,25 +29,25 @@ const (
 )
 
 var (
-	_ core.Driver = (*Source)(nil)
-	_ core.Tasks  = (*Source)(nil)
+	_ core.Driver = (*Trigger)(nil)
+	_ core.Tasks  = (*Trigger)(nil)
 
 	idPattern = regexp.MustCompile(`^` + prefix + `[a-z0-9]+$`) // it is also the name of a file
 )
 
-// Config has the settings of the Source.
+// Config has the settings of the Trigger.
 type Config struct {
 	Folder string // of the tasks, inside of the project directory
 }
 
-// Source keeps one file per task, so a new one never changes the others.
-type Source struct {
+// Trigger keeps one file per task, so a new one never changes the others.
+type Trigger struct {
 	logger *slog.Logger
 	cfg    Config
 }
 
-func New(logger *slog.Logger, cfg Config) *Source {
-	return &Source{logger: logger.With("service", "manual"), cfg: cfg}
+func New(logger *slog.Logger, cfg Config) *Trigger {
+	return &Trigger{logger: logger.With("service", "manual"), cfg: cfg}
 }
 
 // task has the fields of an item.
@@ -58,7 +58,7 @@ type task struct {
 }
 
 // Check refuses everything, because the driver has no settings.
-func (s *Source) Check(raw json.RawMessage) error {
+func (s *Trigger) Check(raw json.RawMessage) error {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&struct{}{}); err != nil {
@@ -68,10 +68,10 @@ func (s *Source) Check(raw json.RawMessage) error {
 }
 
 // Poll returns all tasks, the oldest first. A file that cannot be read is an error, or its task would look like a removed one.
-func (s *Source) Poll(ctx context.Context, src model.Source) ([]model.Item, error) {
+func (s *Trigger) Poll(ctx context.Context, src model.Trigger) ([]model.Item, error) {
 	files, err := os.ReadDir(s.folder(src))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("source %s: %w", src.Name, err)
+		return nil, fmt.Errorf("trigger %s: %w", src.Name, err)
 	}
 	var tasks []task
 	for _, file := range files {
@@ -84,11 +84,11 @@ func (s *Source) Poll(ctx context.Context, src model.Source) ([]model.Item, erro
 			continue // removed since the folder was read
 		}
 		if err != nil {
-			return nil, fmt.Errorf("source %s: %w", src.Name, err)
+			return nil, fmt.Errorf("trigger %s: %w", src.Name, err)
 		}
 		found := task{}
 		if err := json.Unmarshal(text, &found); err != nil {
-			return nil, fmt.Errorf("source %s: %s: %w", src.Name, file.Name(), err)
+			return nil, fmt.Errorf("trigger %s: %s: %w", src.Name, file.Name(), err)
 		}
 		found.ID = id
 		tasks = append(tasks, found)
@@ -98,11 +98,11 @@ func (s *Source) Poll(ctx context.Context, src model.Source) ([]model.Item, erro
 	for _, task := range tasks {
 		item, err := newItem(task, src.ID)
 		if err != nil {
-			return nil, fmt.Errorf("source %s: %w", src.Name, err)
+			return nil, fmt.Errorf("trigger %s: %w", src.Name, err)
 		}
 		items = append(items, item)
 	}
-	s.logger.DebugContext(ctx, "polled", "source", src.Name, "items", len(items))
+	s.logger.DebugContext(ctx, "polled", "trigger", src.Name, "items", len(items))
 	return items, nil
 }
 
@@ -125,7 +125,7 @@ func newItem(from task, id model.Template) (model.Item, error) {
 }
 
 // AddTask gives the task an id that no other one has, also in other projects, because locks are shared.
-func (s *Source) AddTask(_ context.Context, src model.Source, title string) (string, error) {
+func (s *Trigger) AddTask(_ context.Context, src model.Trigger, title string) (string, error) {
 	title = strings.TrimSpace(title)
 	if title == "" {
 		return "", core.ErrEmptyTask
@@ -140,7 +140,7 @@ func (s *Source) AddTask(_ context.Context, src model.Source, title string) (str
 	return added.ID, nil
 }
 
-func (s *Source) RemoveTask(_ context.Context, src model.Source, id string) error {
+func (s *Trigger) RemoveTask(_ context.Context, src model.Trigger, id string) error {
 	if !idPattern.MatchString(id) {
 		return core.ErrTaskNotFound
 	}
@@ -154,10 +154,10 @@ func (s *Source) RemoveTask(_ context.Context, src model.Source, id string) erro
 	return nil
 }
 
-func (s *Source) folder(src model.Source) string {
+func (s *Trigger) folder(src model.Trigger) string {
 	return filepath.Join(src.Dir, s.cfg.Folder, src.Name)
 }
 
-func (s *Source) file(src model.Source, id string) string {
+func (s *Trigger) file(src model.Trigger, id string) string {
 	return filepath.Join(s.folder(src), id+extension)
 }
