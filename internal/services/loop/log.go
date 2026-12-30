@@ -42,6 +42,10 @@ func (h *history) tellEnd(ctx context.Context, event model.Event, end ending) {
 		return // the question has its own line
 	}
 	took := ended.Sub(end.run.Started).Round(time.Second).String()
+	if strings.HasPrefix(event.Reason, reasonNotReady) {
+		h.tell(ctx, "end", end.run.Label(), end.run.Rule, firstWords(event.Reason))
+		return
+	}
 	if event.Reason == reasonDone || end.status.State == model.RunExited && end.status.Code == 0 {
 		h.tell(ctx, "end", end.run.Label(), end.run.Rule, took)
 		return

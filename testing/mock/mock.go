@@ -189,6 +189,15 @@ func (r *Runner) End(runID string, code int) {
 	r.statuses[runID] = model.RunStatus{State: model.RunExited, Code: code, Ended: time.Now()}
 }
 
+// Note is what a running command says about its run.
+func (r *Runner) Note(runID string, note *model.Note) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	status := r.statuses[runID]
+	status.Note = note
+	r.statuses[runID] = status
+}
+
 // Lose ends a run without an exit code.
 func (r *Runner) Lose(runID string) {
 	r.mu.Lock()

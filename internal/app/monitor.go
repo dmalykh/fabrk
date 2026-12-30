@@ -210,6 +210,9 @@ func (w *watched) cleanReport(report *model.Report) {
 	for id, title := range report.Titles {
 		report.Titles[id] = w.line(title)
 	}
+	for id, text := range report.Progress {
+		report.Progress[id] = w.line(text)
+	}
 	for id, link := range report.Links {
 		report.Links[id] = w.line(link)
 	}

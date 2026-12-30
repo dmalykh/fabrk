@@ -238,6 +238,7 @@ What to do with an item. When several rules want the same item, the first one in
 | `stop` | none | A command that ends the session, when stopping the process is not enough |
 | `for_each` | none | A map, or a list of texts: the rule runs once for each entry, all at the same time |
 | `ask` | none | Who gets the questions of this rule, as `channel.<name>`, and hears when it gives up. Without it they are only on the screen and in `fabrk answer` ([channels.md](channels.md)) |
+| `on_uncertain` | `"retry"` | What happens after a run that was [stopped or killed](#on_uncertain) in the middle of its work: `"retry"` or `"stuck"` |
 
 ### `when`
 
@@ -307,6 +308,18 @@ Without `ask` there is one more way out:
 
 - After `retries`, a new `key` frees the item too.
 - After `max_runs`, a new `key` does not, or the loop would never stop. Raise `max_runs`, or let the item leave the trigger for at least two polls.
+
+### `on_uncertain`
+
+A run can end in the middle: by its `timeout`, by a signal (an exit code above 128), or because the computer went down. Nobody knows then how far the command came. By default this is a failure like any other, and the run starts again.
+
+For work that must not happen twice, let a person look first:
+
+```hcl
+on_uncertain = "stuck"
+```
+
+The item is then stuck at once, without `retries`. A command that fails by itself, with an exit code up to 128, is still started again.
 
 ### `question`
 
@@ -477,12 +490,52 @@ A field that an item does not have is an error, and the screen shows it. Use `tr
 | `FABRK_QUESTION` | A file for a [question to a person](channels.md). When the command writes one, the rule waits for the answer and then runs again |
 | `FABRK_ANSWERS` | A file with the answers that the item got so far, as JSON. `[]` when there are none |
 | `FABRK_OUTPUT` | A file for the result. The screen shows it after the run, or stdout and stderr when the command did not write it |
+| `FABRK_STATUS` | A file for what the command [says about its run](#the-status-file) |
+| `FABRK_SESSION` | The `session` that an earlier run about this item named there. Empty when there is none |
 
 ```hcl
 run = "jq -r .title <<<\"$FABRK_ITEM\" > \"$FABRK_OUTPUT\""
 ```
 
 A dollar sign before a name, as here, is for the shell. `${...}` is for fabrk. To give `${...}` to the shell, write `$${...}`.
+
+### The status file
+
+A command can write one JSON object to `$FABRK_STATUS`, and change it as often as it wants. Everything in it is optional:
+
+```json
+{ "progress": "step 3 of 5", "session": "0b1c…", "not_ready": "" }
+```
+
+| Field | Meaning |
+|---|---|
+| `progress` | What the command does now. The screen shows it while the run goes on |
+| `session` | A name for the next run. The rule gets it in `FABRK_SESSION` when it runs again for this item, until the work is finished |
+| `not_ready` | Why the work cannot begin yet. The end of the run is then no failure and no finished work, whatever its exit code is |
+
+The last version that is correct JSON counts, so nothing is lost while the command writes. fabrk ignores other fields. The file may have 16 KB.
+
+**Not ready.** Use it when the item itself is not good enough, for example an issue without a design:
+
+```bash
+jq -n '{not_ready: "the issue has no acceptance criteria"}' > "$FABRK_STATUS"
+```
+
+The screen shows the reason. The item starts again when its trigger shows a change in it, or else after 1 hour, then 2, 4, 8 and at most 24 hours. It needs no `retries` and does not count for `max_runs`. A change that the run itself made, such as a comment, starts nothing. For something that a person must decide, use [`FABRK_QUESTION`](channels.md) instead: that waits for an answer.
+
+**Session.** An agent that was stopped by a timeout can go on where it was:
+
+```bash
+session="${FABRK_SESSION:-$(uuidgen)}"
+jq -n --arg session "$session" '{$session}' > "$FABRK_STATUS"
+if [ -n "$FABRK_SESSION" ]; then
+  claude -p --resume "$session" "Go on with the work"
+else
+  claude -p --session-id "$session" "Implement the issue …"
+fi
+```
+
+fabrk does not look at what it means. When the agent does not know the session any more, the command must begin a new one.
 
 ## Old names
 

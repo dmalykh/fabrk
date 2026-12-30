@@ -198,6 +198,7 @@ A project is a directory. All `*.hcl` files directly in it are read together as 
 | `settle` | | `"0s"` | Start only when the `key` has not changed for this long |
 | `timeout` | | `"1h"`, none if interactive | A longer run is stopped and counts as failed |
 | `retries` | | 3 | New starts after a run that did not end normally (4.4) |
+| `on_uncertain` | | `"retry"` | `"stuck"`: a run that was killed or timed out is not started again by itself (4.4) |
 | `max_runs` | | no limit | Finished runs per item for this rule, against endless review loops (4.4) |
 | `max_parallel` | | 1 | Runs of this rule at once |
 | `done_when` | | none | Condition on the item that says the work is finished (4.3) |
@@ -284,6 +285,10 @@ A rule with `ask` also asks a person through its channel: what failed, and that 
 
 Reaching `max_runs` also makes the item stuck. That count starts again only when the item leaves the trigger for at least two polls and comes back, for example a PR that is made a draft and then ready again **[detail]**. A normal `when` change must not reset it, or a review loop would never be stopped.
 
+**Killed in the middle.** After a timeout, a signal or a lost wrapper nobody knows how far the command came. With `on_uncertain = "stuck"` such an item waits for a person, without any retry. With `done_when` the next poll decides first.
+
+**Not ready.** A command that finds its item not ready says so in the status file. That is no failure. The item starts again after 1, 2, 4 … 24 hours, or when it changes. The first poll after the run is what "changes" is measured against, because the run itself often changes the item. Between two such starts there is at least the first of the `retry_pauses`.
+
 ### 4.5 Restart, sleep, lost connection
 
 - Ctrl+C or a crash of fabrk does not touch running commands. The next start finds them by their run folders and locks, and does not start them twice.
@@ -341,6 +346,8 @@ Another rule of the same trigger can use the result (4.6).
 | `FABRK_RULE` | Name of the rule |
 | `FABRK_OUTPUT` | File for the result (section 5) |
 | `FABRK_QUESTION` | File for a question to a person (4.7) |
+| `FABRK_STATUS` | File for what the command says about its run, as JSON: `progress`, `session`, `not_ready` |
+| `FABRK_SESSION` | The last `session` that a run of the rule about the item named, until the work is finished |
 | `FABRK_ANSWERS` | File with the questions and answers so far (4.7) |
 | `FABRK_RUNS` | File with the outcomes of the other rules (4.6), only when a rule of the trigger uses them |
 

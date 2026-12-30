@@ -102,10 +102,15 @@ func create(dir, name string) (*os.File, error) {
 	return os.OpenFile(filepath.Join(dir, name), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 }
 
-// writeFile replaces the file at once, so nobody reads a half written one.
+// writeFile replaces the file at once, so nobody reads a half written one. It is on the disk first, or a crash of the computer could leave an empty one.
 func writeFile(dir, name, text string) error {
 	temp := filepath.Join(dir, "."+name)
-	if err := os.WriteFile(temp, []byte(text), 0o600); err != nil {
+	file, err := os.OpenFile(temp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = file.WriteString(text)
+	if err := errors.Join(err, file.Sync(), file.Close()); err != nil {
 		return err
 	}
 	return os.Rename(temp, filepath.Join(dir, name))

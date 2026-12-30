@@ -181,7 +181,7 @@ func unwanted(rule model.Rule, item model.Item, verdict newVerdict) model.Verdic
 // skipPauses stays in the state, so an item that finds no free slot now does not settle again later.
 func (d *decision) skipPauses(rule model.Rule, itemID string) {
 	entry := d.entry(rule.Name, itemID)
-	entry.KeySince, entry.RetryAt = d.in.Now.Add(-rule.Settle), time.Time{}
+	entry.KeySince, entry.RetryAt, entry.NotReady.Reason = d.in.Now.Add(-rule.Settle), time.Time{}, ""
 	d.setEntry(rule.Name, itemID, entry)
 }
 
@@ -201,7 +201,7 @@ func (d *decision) updateKey(rule model.Rule, item model.Item) error {
 	}
 	entry := d.entry(rule.Name, item.ID)
 	if entry.KeySince.IsZero() || entry.Key != key {
-		entry.Key, entry.KeySince = key, d.in.Now
+		entry.Key, entry.KeySince, entry.NotReady = key, d.in.Now, model.NotReady{}
 		entry.Failures, entry.LastFailure, entry.RetryAt = 0, "", time.Time{}
 		if !entry.StuckOnMax {
 			entry.Stuck = ""
@@ -244,6 +244,12 @@ func (d *decision) holdBack(rule model.Rule, item model.Item, verdict newVerdict
 	case d.in.Now.Before(settled):
 		d.wakeAt(settled)
 		return verdict(model.VerdictSettling, "until %s", clock(settled)), true
+	case entry.NotReady.Reason != "":
+		if d.becameReady(rule, item) {
+			return model.Verdict{}, false
+		}
+		d.wakeAt(entry.RetryAt)
+		return verdict(model.VerdictRetry, "at %s, or when the item changes, not ready: %s", clock(entry.RetryAt), entry.NotReady.Reason), true
 	case d.in.Now.Before(entry.RetryAt):
 		d.wakeAt(entry.RetryAt)
 		return verdict(model.VerdictRetry, "at %s, after: %s", clock(entry.RetryAt), entry.LastFailure), true
@@ -266,9 +272,10 @@ func (d *decision) decideStart(rule model.Rule, item model.Item, busy *load, alr
 	}
 	entry = d.withdraw(entry) // a person starts it without an answer
 	entry.DoneAt, entry.TimedOut, entry.Unclear, entry.Forced, entry.DoneBefore = time.Time{}, false, false, false, alreadyDone
+	entry.NotReady.Reason, entry.Lost = "", false
 	d.setEntry(rule.Name, item.ID, entry)
 	busy.add(rule.Name, item.ID, rule.Interactive)
-	d.actions = append(d.actions, model.Action{Kind: model.ActionStart, Rule: rule, Item: item, Key: entry.Key, Forced: forced, Said: said(entry)})
+	d.actions = append(d.actions, model.Action{Kind: model.ActionStart, Rule: rule, Item: item, Key: entry.Key, Forced: forced, Said: said(entry), Session: entry.Session})
 	return verdict(model.VerdictStart, "")
 }
 
@@ -279,6 +286,9 @@ func clock(at time.Time) string { return at.Local().Format(time.TimeOnly) }
 func (d *decision) forgetUnwanted(rule model.Rule, itemID string) {
 	entry := d.entry(rule.Name, itemID)
 	kept := model.Entry{Finished: entry.Finished, Questions: entry.Questions}
+	if len(entry.Questions) > 0 {
+		kept.Session = entry.Session
+	}
 	if entry.StuckOnMax {
 		kept.Stuck, kept.StuckOnMax = entry.Stuck, true
 	}

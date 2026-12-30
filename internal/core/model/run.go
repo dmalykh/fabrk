@@ -27,6 +27,7 @@ type Run struct {
 	Started     time.Time
 	Item        json.RawMessage
 	Forced      bool     `json:",omitempty"` // a person started it, whatever its conditions said
+	Session     string   `json:",omitempty"` // that an earlier run named, so that this one can go on with it
 	Runs        Outcomes `json:"-"`          // of the other rules, for the command; they are in a file of their own
 	Said        []Said   `json:"-"`          // earlier questions and answers, in a file too
 }
@@ -65,4 +66,20 @@ type RunStatus struct {
 	Problem string          // why there is no result, although a rule uses it
 
 	Question string // what it asks a person; then its work is not finished
+
+	Note        *Note  // the last thing it said about itself, nil when there is nothing that can be read
+	NoteProblem string // why it cannot be read; while a run writes it, this is normal
+}
+
+// Uncertain says that nobody knows how far the command came: it was killed, or a signal ended it.
+func (s RunStatus) Uncertain() bool {
+	const signals = 128 // a shell adds the number of the signal to it
+	return s.State == RunLost || s.State == RunExited && s.Code > signals
+}
+
+// Note is what a command says about its run, in the file FABRK_STATUS. Everything in it is optional.
+type Note struct {
+	NotReady string `json:"not_ready,omitempty"` // why the item cannot be worked on yet; then the run is no failure
+	Progress string `json:"progress,omitempty"`  // for people, while it runs
+	Session  string `json:"session,omitempty"`   // for the next run of the rule about the item
 }

@@ -63,7 +63,7 @@ var (
 	ruleSchema = &hcl.BodySchema{Attributes: []hcl.AttributeSchema{
 		{Name: "trigger"}, {Name: "identity"}, {Name: "workdir"}, {Name: "run"}, {Name: "question"},
 		{Name: "when"}, {Name: "key"}, {Name: "settle"}, {Name: "timeout"}, {Name: "retries"}, {Name: "max_runs"}, {Name: "max_parallel"},
-		{Name: "done_when"}, {Name: "stop"}, {Name: "interactive"}, {Name: "for_each"}, {Name: "ask"},
+		{Name: "done_when"}, {Name: "stop"}, {Name: "interactive"}, {Name: "for_each"}, {Name: "ask"}, {Name: "on_uncertain"},
 	}}
 )
 
@@ -401,6 +401,7 @@ func (p *project) decodeRule(block *hcl.Block, names map[string]bool) model.Rule
 		MaxParallel:  p.number(attrs["max_parallel"], defaultRuleMaxParallel, 1),
 		Interactive:  p.flag(attrs["interactive"]),
 		Ask:          p.reference(attrs["ask"], "channel"),
+		Uncertain:    p.uncertain(attrs["on_uncertain"]),
 		Text: model.RuleText{
 			When: p.partTexts(attrs["when"]), DoneWhen: p.partTexts(attrs["done_when"]), Key: p.writtenText(attrs["key"]), Workdir: p.writtenText(attrs["workdir"]),
 			Run: p.longText(attrs["run"]), Stop: p.longText(attrs["stop"]), Question: p.longText(attrs["question"]),
@@ -414,6 +415,21 @@ func (p *project) decodeRule(block *hcl.Block, names map[string]bool) model.Rule
 		p.fail(attrs["ask"].Expr.Range(), "channel.%s is not defined", rule.Ask)
 	}
 	return rule
+}
+
+func (p *project) uncertain(attr *hcl.Attribute) model.OnUncertain {
+	if attr == nil {
+		return model.UncertainRetry
+	}
+	value, ok := p.constant(attr)
+	if !ok {
+		return model.UncertainRetry
+	}
+	chosen := model.OnUncertain(p.text(attr, value))
+	if chosen != model.UncertainRetry && chosen != model.UncertainStuck {
+		p.fail(attr.Range, "on_uncertain must be %q or %q", model.UncertainRetry, model.UncertainStuck)
+	}
+	return chosen
 }
 
 // reference reads kind.name without evaluating it.

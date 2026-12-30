@@ -277,3 +277,12 @@ func TestEntriesOfOneItemAreOneRow(t *testing.T) {
 	p.press("enter")
 	assert.Regexp(t, `(?s)ask\[x\] +as +running.*ask\[y\] +as +running.*fix +as writer +waiting`, p.sees())
 }
+
+func TestProgress(t *testing.T) {
+	view := overview(project("p", model.Report{
+		Active:   []model.Run{{ID: "r1", Rule: "work", Identity: "writer", ItemID: "a", Started: t0}},
+		Progress: map[string]string{"r1": "step 2 of 5"},
+	}))
+	assert.Equal(t, "as writer: step 2 of 5", one(t, view).Why)
+	assert.Contains(t, open(t, view).press("enter").sees(), "running 0s: step 2 of 5")
+}

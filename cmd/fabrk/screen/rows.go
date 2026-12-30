@@ -149,6 +149,9 @@ func projectRows(project app.ProjectView, only string, now time.Time) []Row {
 		if len(others) > 0 {
 			why += ", with " + strings.Join(others, ", ")
 		}
+		if text := report.Progress[run.ID]; text != "" {
+			why += ": " + text
+		}
 		if !project.Running {
 			why += ", last seen " + clock(report.Time, now)
 		}

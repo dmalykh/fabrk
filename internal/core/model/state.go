@@ -37,6 +37,18 @@ type Entry struct {
 	Result    json.RawMessage `json:",omitempty"` // of the last run, only when a rule uses it
 
 	Questions []Question `json:",omitempty"` // since the work was finished last; only the last one can be open
+
+	Session  string   `json:",omitempty"` // that the last run named, until the work is finished
+	Lost     bool     `json:",omitempty"` // together with Unclear: nobody knows how far the command came
+	NotReady NotReady `json:",omitzero"`
+}
+
+// NotReady is about an item that its command could not work on yet. It starts again at RetryAt, or when the item changes.
+type NotReady struct {
+	Reason string // empty when the last run said nothing like it
+	Times  int    // in a row, for Key
+	Since  time.Time
+	Seen   string // a hash of the item at the first poll after Since; empty until then
 }
 
 // Request is a wish of a person: try a stuck item again, start any item now, run a rule now when there is no item, ask a trigger now, or an answer.

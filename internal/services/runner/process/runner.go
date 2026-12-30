@@ -24,6 +24,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/samber/lo"
 
@@ -44,6 +45,7 @@ const (
 	runsFile     = "runs.json"
 	questionFile = "question"
 	answersFile  = "answers.json"
+	statusFile   = "status.json"
 	stopFile     = "stop" // until when the wrapper waits for the rest of the command
 
 	itemVariable       = "FABRK_ITEM"
@@ -55,6 +57,7 @@ const (
 	maxErrorOutput     = 500
 	maxResult          = 1 << 20  // bytes
 	maxQuestion        = 16 << 10 // bytes
+	maxNote            = 16 << 10 // too
 )
 
 var (
@@ -189,6 +192,8 @@ func (r *Runner) environ(run model.Run, identity model.Identity) []string {
 		"FABRK_OUTPUT="+filepath.Join(r.runDir(run.ID), outputFile),
 		"FABRK_QUESTION="+filepath.Join(r.runDir(run.ID), questionFile),
 		"FABRK_ANSWERS="+filepath.Join(r.runDir(run.ID), answersFile),
+		"FABRK_STATUS="+filepath.Join(r.runDir(run.ID), statusFile),
+		"FABRK_SESSION="+run.Session,
 	)
 	runs := filepath.Join(r.runDir(run.ID), runsFile)
 	if _, err := os.Stat(runs); err == nil {
@@ -203,13 +208,14 @@ func (r *Runner) Status(ctx context.Context, run model.Run) (model.RunStatus, er
 	if err != nil {
 		return model.RunStatus{}, err
 	}
+	note, problem := r.note(run.ID)
 	if running {
-		return model.RunStatus{State: model.RunRunning}, nil
+		return model.RunStatus{State: model.RunRunning, Note: note, NoteProblem: problem}, nil
 	}
 	code, ended, err := r.exitCode(run.ID)
-	if errors.Is(err, fs.ErrNotExist) {
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, strconv.ErrSyntax) { // a crash of the computer can leave an empty file
 		r.stopLeftover(ctx, run)
-		return model.RunStatus{State: model.RunLost}, nil
+		return model.RunStatus{State: model.RunLost, Note: note, NoteProblem: problem}, nil
 	}
 	if err != nil {
 		return model.RunStatus{}, fmt.Errorf("status of run %s: %w", run.ID, err)
@@ -218,7 +224,7 @@ func (r *Runner) Status(ctx context.Context, run model.Run) (model.RunStatus, er
 	if err != nil {
 		return model.RunStatus{}, fmt.Errorf("question of run %s: %w", run.ID, err)
 	}
-	return model.RunStatus{State: model.RunExited, Code: code, Ended: ended, Question: question}, nil
+	return model.RunStatus{State: model.RunExited, Code: code, Ended: ended, Question: question, Note: note, NoteProblem: problem}, nil
 }
 
 // question is what the run asked, or empty. A person has to read it, so a very long one is cut.
@@ -235,6 +241,30 @@ func (r *Runner) question(runID string) (string, error) {
 		question += " …"
 	}
 	return question, nil
+}
+
+// note is what the command says about its run. It may write the file while this reads it, so a file that cannot be read is no error.
+func (r *Runner) note(runID string) (note *model.Note, problem string) {
+	text, err := os.ReadFile(filepath.Join(r.runDir(runID), statusFile))
+	switch {
+	case errors.Is(err, fs.ErrNotExist), err == nil && len(bytes.TrimSpace(text)) == 0:
+		return nil, ""
+	case err != nil:
+		return nil, err.Error()
+	case len(text) > maxNote:
+		return nil, fmt.Sprintf("it is larger than %d KB", maxNote>>10)
+	}
+	if err := json.Unmarshal(text, &note); err != nil {
+		return nil, err.Error()
+	}
+	if note == nil { // it says null
+		return nil, ""
+	}
+	note.NotReady, note.Progress, note.Session = strings.TrimSpace(note.NotReady), strings.TrimSpace(note.Progress), strings.TrimSpace(note.Session)
+	if strings.ContainsFunc(note.Session, unicode.IsControl) {
+		return nil, "session has a character that no variable can have"
+	}
+	return note, ""
 }
 
 func (r *Runner) exitCode(runID string) (int, time.Time, error) {
@@ -437,10 +467,12 @@ func (r *Runner) Prune(ctx context.Context, before time.Time) ([]string, error) 
 		return nil, err
 	}
 	var removed []string
+	var problems []error // one bad folder must not keep all others
 	for _, run := range runs {
 		status, err := r.Status(ctx, run)
 		if err != nil {
-			return removed, err
+			problems = append(problems, err)
+			continue
 		}
 		ended := status.Ended
 		if status.State == model.RunLost {
@@ -450,11 +482,12 @@ func (r *Runner) Prune(ctx context.Context, before time.Time) ([]string, error) 
 			continue
 		}
 		if err := os.RemoveAll(r.runDir(run.ID)); err != nil {
-			return removed, fmt.Errorf("remove run %s: %w", run.ID, err)
+			problems = append(problems, fmt.Errorf("remove run %s: %w", run.ID, err))
+			continue
 		}
 		removed = append(removed, run.ID)
 	}
-	return removed, nil
+	return removed, errors.Join(problems...)
 }
 
 func (r *Runner) runDir(runID string) string { return filepath.Join(r.cfg.RunsDir, runID) }

@@ -22,6 +22,7 @@ type fields struct {
 	Key  string
 	When bool
 	Done bool
+	Note string
 }
 
 func item(id string, values fields) model.Item {

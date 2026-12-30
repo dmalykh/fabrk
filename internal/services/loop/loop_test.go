@@ -822,3 +822,26 @@ func TestForceStartsAnItemThatWaits(t *testing.T) {
 	assert.Len(t, f.runner.Runs(), 1, "only once")
 	assert.Contains(t, log.all(), "retry | a | review | a person starts it in any state")
 }
+
+func TestNotes(t *testing.T) {
+	f := newFixture(t, item("a", "key", "k1"))
+	f.run(t)
+	run := f.waitRuns(t, 1)[0]
+	assert.Empty(t, f.report(t).Progress)
+	f.runner.Note(run.ID, &model.Note{Progress: "step 2 of 5", Session: "s1"})
+	eventually(t, func() bool { return f.report(t).Progress[run.ID] == "step 2 of 5" })
+	f.runner.Note(run.ID, nil) // it writes the file now
+	time.Sleep(quiet)
+	assert.Equal(t, "step 2 of 5", f.report(t).Progress[run.ID])
+	f.runner.End(run.ID, 1)
+	next := f.waitRuns(t, 2)[1]
+	assert.Equal(t, "s1", next.Session)
+	eventually(t, func() bool { return len(f.report(t).Progress) == 0 })
+
+	f.runner.End(next.ID, 0)
+	f.runner.Note(next.ID, &model.Note{NotReady: "no design"})
+	eventually(t, func() bool {
+		events := f.events(model.EventEnd)
+		return len(events) > 1 && events[1] == "end a not ready: no design"
+	}, "%v", f.events())
+}

@@ -137,6 +137,7 @@ func (s *Screen) showRule(text *sheet) (title string) {
 		text.fact("Timeout", lo.Ternary(rule.Timeout == 0, "none", long(rule.Timeout)))
 		text.fact("Retries", strconv.Itoa(rule.Retries))
 		text.fact("Max runs", lo.Ternary(rule.MaxRuns == 0, "no limit", strconv.Itoa(rule.MaxRuns)))
+		text.fact("If killed", lo.CoalesceOrEmpty(rule.Uncertain, "retry"))
 		text.fact("Max parallel", strconv.Itoa(rule.MaxParallel))
 		text.fact("Interactive", lo.Ternary(rule.Interactive, "yes", "no"))
 		text.fact("Asks", lo.CoalesceOrEmpty(rule.Ask, "only here"))

@@ -6,7 +6,8 @@ set -euo pipefail
 options=(--rm --init --name "fabrk-$FABRK_RUN_ID" --user "$(id -u):$(id -g)" --volume "$PWD:/work" --workdir /work)
 
 # The files that the command writes for fabrk must exist, or Docker makes directories of them.
-for file in "$FABRK_OUTPUT" "$FABRK_QUESTION"; do
+# Each of them is a mount, so write them in place: a rename over one fails.
+for file in "$FABRK_OUTPUT" "$FABRK_QUESTION" "$FABRK_STATUS"; do
   : >>"$file"
   options+=(--volume "$file:$file")
 done

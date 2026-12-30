@@ -567,3 +567,55 @@ func TestQuestionAndAnswers(t *testing.T) {
 	assert.Len(t, question, maxQuestion+len(" …"))
 	assert.Equal(t, "it's B\n", read(t, runner, run, stdoutFile))
 }
+
+func TestNoteAndSession(t *testing.T) {
+	dir := t.TempDir()
+	runner := newRunner(dir)
+	run := newRun(dir, "a", `echo '{"progress": " step 2 ", "session": "s1", "other": 1}' > "$FABRK_STATUS"; until [ -e go ]; do sleep 0.02; done
+		echo '{"not_ready": "no design"}' > "$FABRK_STATUS"; echo "[$FABRK_SESSION]"`)
+	run.Session = "s0"
+	start(t, runner, run)
+	require.Eventually(t, func() bool { return status(t, runner, run).Note != nil }, 10*time.Second, 10*time.Millisecond)
+	assert.Equal(t, model.Note{Progress: "step 2", Session: "s1"}, *status(t, runner, run).Note)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "go"), nil, 0o600))
+	assert.Equal(t, model.Note{NotReady: "no design"}, *waitEnd(t, runner, run).Note)
+	assert.Equal(t, "[s0]\n", read(t, runner, run, stdoutFile))
+
+	for text, problem := range map[string]string{
+		"":                                       "",
+		"null":                                   "",
+		`{"progress": "a`:                        "unexpected end",
+		`{"progress": 1}`:                        "cannot unmarshal",
+		`{"session": "a\u0000"}`:                 "session has a character",
+		`"` + strings.Repeat("x", maxNote) + `"`: "larger than 16 KB",
+	} {
+		run := newRun(dir, "b", `cat text > "$FABRK_STATUS"`)
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "text"), []byte(text), 0o600))
+		start(t, runner, run)
+		got := waitEnd(t, runner, run)
+		assert.Nil(t, got.Note, text)
+		assert.Equal(t, 0, got.Code)
+		if problem == "" {
+			assert.Empty(t, got.NoteProblem)
+		}
+		assert.Contains(t, got.NoteProblem, problem)
+	}
+}
+
+func TestDamagedExitFile(t *testing.T) {
+	dir := t.TempDir()
+	runner := newRunner(dir)
+	first, second := newRun(dir, "a", "true"), newRun(dir, "b", "true")
+	for _, run := range []model.Run{first, second} {
+		start(t, runner, run)
+		waitEnd(t, runner, run)
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(runner.runDir(first.ID), exitFile), nil, 0o600))
+	assert.Equal(t, model.RunLost, status(t, runner, first).State)
+
+	require.NoError(t, os.Remove(filepath.Join(runner.runDir(first.ID), exitFile)))
+	require.NoError(t, os.Mkdir(filepath.Join(runner.runDir(first.ID), exitFile), 0o700))
+	removed, err := runner.Prune(t.Context(), time.Now().Add(time.Hour))
+	require.Error(t, err)
+	assert.Equal(t, []string{second.ID}, removed, "one bad folder does not keep the others")
+}

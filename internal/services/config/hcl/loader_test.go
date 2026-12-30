@@ -170,6 +170,7 @@ func TestLoadErrors(t *testing.T) {
 		"no retry pauses":         {`trigger "prs"`, "retry_pauses = []\ntrigger \"prs\"", []string{"retry_pauses"}},
 		"negative close_after":    {`trigger "prs"`, "close_after = \"-1s\"\ntrigger \"prs\"", []string{"close_after"}},
 		"max_parallel is zero":    {run, run + "\nmax_parallel = 0", []string{"max_parallel"}},
+		"on_uncertain":            {run, run + "\non_uncertain = \"stop\"", []string{`on_uncertain must be "retry" or "stuck"`, "rules.hcl:"}},
 		"question and run":        {run, run + "\nquestion = \"x\"", []string{"run or question, not both", "a rule with question runs no command, so it has no workdir"}},
 		"secret in a question":    {run, secretIn("question"), []string{"sensitive"}},
 		"filter is a text":        {`every    = "2m"`, "every = \"2m\"\nfilter = \"x\"", []string{"filter"}},

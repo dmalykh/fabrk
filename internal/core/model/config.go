@@ -100,10 +100,19 @@ type Rule struct {
 	MaxRuns      int // 0 = no limit
 	MaxParallel  int
 	Interactive  bool
+	Uncertain    OnUncertain
 	Ask          string // name of the channel for its questions, empty: they are only on the screen
 	Results      bool   // a rule of the same trigger uses the results of the others, so they are kept
 	Text         RuleText
 }
+
+// OnUncertain says what happens after a run that was stopped or killed in the middle of its work.
+type OnUncertain string
+
+const (
+	UncertainRetry OnUncertain = "retry"
+	UncertainStuck OnUncertain = "stuck" // the work could be done twice, so a person has to look first
+)
 
 // RuleText is a rule as written in the HCL, for people.
 type RuleText struct {

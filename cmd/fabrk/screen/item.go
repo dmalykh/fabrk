@@ -26,6 +26,7 @@ type run struct {
 	started     time.Time // zero when the history begins later
 	ended       time.Time // zero while it runs
 	result      string
+	progress    string // what its command says about it now
 	interactive bool
 	active      bool
 }
@@ -33,7 +34,7 @@ type run struct {
 func (r run) state(now time.Time) string {
 	switch {
 	case r.active && !r.started.IsZero():
-		return "running " + short(now.Sub(r.started))
+		return "running " + short(now.Sub(r.started)) + lo.Ternary(r.progress == "", "", ": "+r.progress)
 	case r.ended.IsZero():
 		return "end not seen"
 	case r.started.IsZero():
@@ -73,6 +74,7 @@ func runsOf(project app.ProjectView, itemID string) []run {
 		if active.ItemID == itemID {
 			known := at(active.ID)
 			known.rule, known.identity, known.started = active.Rule, active.Identity, active.Started
+			known.progress = project.Report.Progress[active.ID]
 			known.interactive, known.active = active.Interactive, known.ended.IsZero() && !project.Ended[active.ID]
 		}
 	}

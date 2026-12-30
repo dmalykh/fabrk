@@ -33,8 +33,10 @@ type Action struct {
 	Key    string
 	RunID  string
 	Reason string
-	Forced bool   // only for a start: a person wanted it, whatever the conditions say
-	Said   []Said // only for a start: earlier questions of the rule about the item, with their answers
+	Forced bool // only for a start: a person wanted it, whatever the conditions say
+	// Session is only for a start: what an earlier run named.
+	Session string
+	Said    []Said // only for a start: earlier questions of the rule about the item, with their answers
 }
 
 // VerdictState says what happens with an item in a rule.

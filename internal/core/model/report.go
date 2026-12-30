@@ -53,6 +53,7 @@ type Report struct {
 	Links        map[string]string `json:",omitempty"` // too
 	Parents      map[string]string `json:",omitempty"` // item id, id of its parent; only items that have one
 	Questions    []QuestionReport  `json:",omitempty"` // the open ones, the oldest first
+	Progress     map[string]string `json:",omitempty"` // run id, what its command says; only runs that say something
 	Rules        []RuleReport      `json:",omitempty"`
 }
 
@@ -84,6 +85,7 @@ type RuleReport struct {
 	MaxParallel int    // 0 in a report of an older version
 	Interactive bool   `json:",omitempty"`
 	Ask         string `json:",omitempty"` // name of its channel
+	Uncertain   string `json:",omitempty"` // what happens after a run that was killed, empty in a report of an older version
 	OnlyAsks    bool   `json:",omitempty"` // it has a question instead of a command
 }
 
