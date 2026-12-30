@@ -1,0 +1,19 @@
+#!/bin/bash
+# Every issue adds one file and one line to a file that all of them change. A conflict is solved by keeping both.
+set -euo pipefail
+case "$2" in
+  *"A rebase stopped"*)
+    echo conflict >>"$FAKE_DIR/log"
+    sed -i.bak '/^[<=>]\{7\}/d' list && rm list.bak
+    git add list
+    git rebase --continue
+    ;;
+  *)
+    number="$(grep -o 'issues/[0-9]*' <<<"$2" | cut -d/ -f2)"
+    echo "implement $number" >>"$FAKE_DIR/log"
+    echo "$number" >"file-$number"
+    echo "$number" >>list
+    git add .
+    git commit --quiet -m "Issue $number"
+    ;;
+esac

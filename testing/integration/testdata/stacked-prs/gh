@@ -1,0 +1,37 @@
+#!/bin/bash
+# A GitHub with one repo: FAKE_DIR/issues.json, FAKE_DIR/prs.json, and the git repo FAKE_DIR/origin.
+set -euo pipefail
+[ "$GH_TOKEN" = w-token ]
+head() { git --git-dir="$FAKE_DIR/origin" rev-parse "$1"; }
+prs="$FAKE_DIR/prs.json"
+# save writes stdin at once, because fabrk polls all the time.
+save() { cat >"$prs.$$" && mv "$prs.$$" "$prs"; }
+field() { # the value of -f name=…
+  local name="$1" arg
+  shift
+  for arg in "$@"; do [[ "$arg" == "$name="* ]] && echo "${arg#*=}"; done || true
+}
+case "$*" in
+  "api graphql"*)
+    jq --arg oid "$(head main)" '[{data: {repository: {defaultBranchRef: {name: "main", target: {$oid}}, issues: {nodes: .}}}}]' "$FAKE_DIR/issues.json"
+    ;;
+  "pr list"*)
+    jq -c '.[]' "$prs" | while read -r pr; do
+      jq --arg oid "$(head "$(jq -r .headRefName <<<"$pr")")" '. + {headRefOid: $oid}' <<<"$pr"
+    done | jq -s .
+    ;;
+  "api repos/my-org/api/pulls "*)
+    jq --arg title "$(field title "$@")" --arg head "$(field head "$@")" --arg base "$(field base "$@")" --rawfile body /dev/stdin \
+      '. + [{number: (length + 21), $title, $body, headRefName: $head, baseRefName: $base, isDraft: false, isCrossRepository: false}]' "$prs" | save
+    ;;
+  "api -X PATCH repos/my-org/api/pulls/"*)
+    number="${4##*/}"
+    if [[ "$*" == *body=@-* ]]; then
+      jq --argjson number "$number" --rawfile body /dev/stdin 'map(if .number == $number then .body = $body else . end)' "$prs" | save
+    else
+      jq --argjson number "$number" --arg base "$(field base "$@")" 'map(if .number == $number then .baseRefName = $base else . end)' "$prs" | save
+    fi
+    ;;
+  "api repos/my-org/api/pulls/"*) jq -r --argjson number "${2##*/}" '.[] | select(.number == $number).body' "$prs" ;;
+  *) exit 1 ;;
+esac

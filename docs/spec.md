@@ -520,7 +520,7 @@ The design leaves room for these. None is built in version 1.
 - **A dashboard** in the browser that reads the same files.
 - **Push triggers** such as webhooks.
 
-Out of scope: epics, stacked PRs and merging. Rules and skills do that.
+Out of scope: epics, stacked PRs and merging. Rules, scripts and skills do that; `examples/stacked-prs` shows it for stacked PRs.
 
 ## 10. Conventions for skills
 
