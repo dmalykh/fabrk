@@ -357,6 +357,9 @@ func Projects(view app.Overview, now time.Time) []ProjectRow {
 		report := project.Report
 		row := ProjectRow{Dir: project.Dir, Name: project.Name}
 		row.State, row.Problem = projectState(project, now)
+		if row.Problem {
+			row.State = "problem: " + row.State // the marked row has no color
+		}
 		if report.Time.IsZero() {
 			return row
 		}
@@ -366,13 +369,18 @@ func Projects(view app.Overview, now time.Time) []ProjectRow {
 		row.Items = len(lo.Uniq(lo.FlatMap(report.Triggers, func(trigger model.TriggerReport, _ int) []string { return trigger.ItemIDs })))
 		if project.Running && len(report.Triggers) > 0 {
 			next := slices.MinFunc(report.Triggers, func(a, b model.TriggerReport) int { return a.Next.Compare(b.Next) }).Next
-			row.NextPoll = short(max(0, next.Sub(now)))
+			row.NextPoll = lo.Ternary(isSilent(project, now), "late", short(max(0, next.Sub(now))))
 		}
 		if last, ok := lo.Last(project.Events); ok {
 			row.LastEvent = strings.TrimSpace(clock(last.Time, now) + " " + string(last.Type) + " " + last.Label())
 		}
 		return row
 	})
+}
+
+// isSilent says if the service runs, but its loop for this project gives no sign of life.
+func isSilent(project app.ProjectView, now time.Time) bool {
+	return project.Running && now.Sub(project.Report.Time) > silence
 }
 
 func projectState(project app.ProjectView, now time.Time) (text string, problem bool) {
@@ -391,8 +399,8 @@ func projectState(project app.ProjectView, now time.Time) (text string, problem 
 		return "paused since " + clock(report.Paused, now), false
 	case !project.Running:
 		return "not running, last seen " + clock(report.Time, now), false
-	case now.Sub(report.Time) > silence:
-		return "silent since " + clock(report.Time, now), true
+	case isSilent(project, now):
+		return "silent since " + clock(report.Time, now) + ", nothing is polled or started", true
 	case anyFailed:
 		return "last poll of " + failed.Name + " failed: " + failed.Error, true
 	default:

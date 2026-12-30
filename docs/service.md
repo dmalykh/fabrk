@@ -45,7 +45,7 @@ Save this as `~/Library/LaunchAgents/fabrk.plist`, and change `/Users/me`:
 
 ```bash
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/fabrk.plist   # start, now and after every login
-launchctl kickstart -k gui/$(id -u)/fabrk                             # restart, for example after an upgrade
+launchctl kickstart -k gui/$(id -u)/fabrk                             # restart
 launchctl bootout gui/$(id -u)/fabrk                                  # stop
 ```
 
@@ -74,7 +74,7 @@ WantedBy=default.target
 systemctl --user daemon-reload
 systemctl --user enable --now fabrk   # start, now and after every login
 loginctl enable-linger                # also without a login
-systemctl --user restart fabrk        # for example after an upgrade
+systemctl --user restart fabrk        # restart
 journalctl --user -u fabrk            # the log
 ```
 

@@ -342,11 +342,11 @@ func TestCommands(t *testing.T) {
 	}
 	view.Projects[1].Report.ConfigError = "rules.hcl:3: no"
 	p := open(t, view)
-	assert.Contains(t, p.sees(), "1 with a problem, see :dirs")
+	assert.Contains(t, p.sees(), "1 directory with a problem, see :dirs")
 
 	p.press(":").write("dirs").press("enter")
 	assert.Regexp(t, `zeta +running since 16:00`, p.sees())
-	assert.Contains(t, p.sees(), "configuration error: rules.hcl:3: no")
+	assert.Contains(t, p.sees(), "problem: configuration error: rules.hcl:3: no")
 	p.press("down", "enter").hasItems("api#1", "api#2", "api#3")
 
 	p.press("esc", ":").write("events").press("enter")

@@ -10,6 +10,8 @@ import (
 type Loop interface {
 	// Run returns nil when ctx ends. Running commands go on.
 	Run(ctx context.Context, cfg model.Config, reloads <-chan model.Reload) error
+	// Trouble says why the loop cannot use its own files now, or nothing. Any goroutine may ask.
+	Trouble() string
 	// Plan polls once and starts nothing.
 	Plan(ctx context.Context, cfg model.Config) ([]model.Verdict, error)
 	// MarkDone polls once and marks items as done, see model.ActDone. Nothing else may work on the project at the same time.

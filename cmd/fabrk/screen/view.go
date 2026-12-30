@@ -284,7 +284,7 @@ func (s *Screen) problemText() string {
 	_, counts := pick(s.items(), s.filter)
 	var parts []string
 	if broken := lo.CountBy(s.dirs, func(row ProjectRow) bool { return row.Problem }); broken > 0 {
-		parts = append(parts, paint(alarm, broken, "with a problem, see :dirs"))
+		parts = append(parts, paint(alarm, broken, lo.Ternary(broken == 1, "directory", "directories")+" with a problem, see :dirs"))
 	}
 	if counts[Mistake] > 0 {
 		parts = append(parts, paint(alarm, counts[Mistake], "with a mistake"))
@@ -452,10 +452,17 @@ func colorOf(state State) lipgloss.Style {
 }
 
 func (s *Screen) dirRows() *rows {
+	const stateLeast, stateMost = 12, 80
 	count := func(count int) string { return lo.Ternary(count == 0, "-", strconv.Itoa(count)) }
+	least := stateLeast
+	for _, row := range s.dirs {
+		if row.Problem { // the numbers leave before its text gets shorter
+			least = max(least, min(stateMost, lipgloss.Width(row.State)))
+		}
+	}
 	return &rows{
 		title:   fmt.Sprintf("Dirs(all)[%d]", len(s.dirs)),
-		columns: []column{{"DIRECTORY", 10, 30, 0, 0}, {"STATE", 12, 80, 0, 0}, {"RUNS", 4, 8, 4, 4}, {"ITEMS", 5, 6, 3, 3}, {"QUEUED", 6, 6, 6, 6}, {"SETTLING", 8, 8, 5, 5}, {"STUCK", 5, 5, 7, 7}, {"NEXT POLL", 9, 9, 2, 2}, {"LAST EVENT", 10, 50, 1, 1}},
+		columns: []column{{"DIRECTORY", 10, 30, 0, 0}, {"STATE", least, stateMost, 0, 0}, {"RUNS", 4, 8, 4, 4}, {"ITEMS", 5, 6, 3, 3}, {"QUEUED", 6, 6, 6, 6}, {"SETTLING", 8, 8, 5, 5}, {"STUCK", 5, 5, 7, 7}, {"NEXT POLL", 9, 9, 2, 2}, {"LAST EVENT", 10, 50, 1, 1}},
 		cells: lo.Map(s.dirs, func(row ProjectRow, _ int) []string {
 			return []string{row.Name, row.State, row.Runs, count(row.Items), count(row.Queued), count(row.Settling), count(row.Stuck), row.NextPoll, row.LastEvent}
 		}),

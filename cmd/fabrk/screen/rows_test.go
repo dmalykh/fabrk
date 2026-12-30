@@ -232,7 +232,7 @@ func TestProjects(t *testing.T) {
 	damaged := app.ProjectView{Dir: "/bad", Name: "bad", Err: errors.New("report.json: broken")}
 	wrong := project("wrong", model.Report{ConfigError: "rules.hcl:1: x"})
 	offline := project("offline", model.Report{Triggers: []model.TriggerReport{{Name: "prs", Error: "no network", Next: t0.Add(time.Minute)}}})
-	stopped, silent := project("stopped", model.Report{}), project("silent", model.Report{})
+	stopped, silent := project("stopped", model.Report{}), project("silent", model.Report{Triggers: []model.TriggerReport{{Name: "a", Next: t0.Add(-time.Hour)}}})
 	stopped.Running = false
 	silent.Report.Time = t0.Add(-time.Hour)
 	good := sample().Projects[1]
@@ -241,13 +241,14 @@ func TestProjects(t *testing.T) {
 
 	rows := Projects(overview(never, damaged, wrong, offline, stopped, silent, good), t0)
 	assert.Equal(t, []string{
-		"has not run yet", "report.json: broken", "configuration error: rules.hcl:1: x", "last poll of prs failed: no network",
-		"not running, last seen 18:00", "silent since 17:00", "running since 16:00",
+		"has not run yet", "problem: report.json: broken", "problem: configuration error: rules.hcl:1: x", "problem: last poll of prs failed: no network",
+		"not running, last seen 18:00", "problem: silent since 17:00, nothing is polled or started", "running since 16:00",
 	}, lo.Map(rows, func(row ProjectRow, _ int) string { return row.State }))
 	assert.Equal(t, ProjectRow{
 		Dir: "/alpha", Name: "alpha", State: "running since 16:00", Runs: "1/3", NextPoll: "40s", LastEvent: "17:00 end api#7", Items: 3, Queued: 1, Stuck: 1,
 	}, rows[6])
 	assert.True(t, rows[1].Problem)
+	assert.Equal(t, "late", rows[5].NextPoll)
 	assert.False(t, rows[6].Problem)
 }
 
@@ -256,7 +257,7 @@ func TestProblemOfAProject(t *testing.T) {
 	repaired := project("old", model.Report{ConfigError: "x"})
 	repaired.Running = false
 	rows := Projects(overview(never, repaired), t0)
-	assert.Equal(t, []string{"rules.hcl:1: no", "not running, last seen 18:00"}, []string{rows[0].State, rows[1].State})
+	assert.Equal(t, []string{"problem: rules.hcl:1: no", "not running, last seen 18:00"}, []string{rows[0].State, rows[1].State})
 	assert.True(t, rows[0].Problem)
 }
 

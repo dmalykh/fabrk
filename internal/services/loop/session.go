@@ -175,8 +175,9 @@ func (s *session) tick(ctx context.Context) {
 	changed := len(actions) > 0 || !reflect.DeepEqual(in.State, s.state)
 
 	// Saved first: after a crash in between, the next start decides the same again.
-	if err := s.save(ctx, in.State); err != nil {
-		s.logger.ErrorContext(ctx, "the state cannot be saved, nothing is started", "error", err)
+	err := s.save(ctx, in.State)
+	s.history.files.note(ctx, "the state cannot be saved, nothing is started", err)
+	if err != nil {
 		s.changed = true
 		return
 	}
@@ -215,9 +216,7 @@ func (s *session) isDue(at time.Time) bool {
 // takeRequests frees the items that a person wants to start again, takes the answers, and notes the rules that shall run now.
 func (s *session) takeRequests(ctx context.Context, in model.Snapshot) (model.Snapshot, []model.Event) {
 	requests, err := s.Loop.state.TakeRequests(ctx)
-	if err != nil {
-		s.logger.ErrorContext(ctx, "the requests cannot be read", "error", err)
-	}
+	s.history.files.note(ctx, "the requests cannot be read", err)
 	s.requests = append(s.requests, requests...)
 	var events []model.Event
 	s.later = nil

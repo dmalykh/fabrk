@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/samber/lo"
@@ -40,6 +41,7 @@ type Loop struct {
 	engine  core.Engine
 	channel core.Channel
 	cfg     Config
+	trouble atomic.Pointer[string]
 }
 
 func New(logger *slog.Logger, trigger core.Trigger, runner core.Runner, state core.StateStore, engine core.Engine, channel core.Channel, cfg Config) *Loop {
@@ -58,6 +60,7 @@ func (l *Loop) Run(ctx context.Context, cfg model.Config, reloads <-chan model.R
 		return err
 	}
 	defer s.background.Wait()
+	l.trouble.Store(nil)
 	defer func() { s.cancelPolls() }()
 
 	ticker := time.NewTicker(l.cfg.Tick)
@@ -77,6 +80,9 @@ func (l *Loop) Run(ctx context.Context, cfg model.Config, reloads <-chan model.R
 		}
 	}
 }
+
+// Trouble says why the loop cannot use its own files now, or nothing.
+func (l *Loop) Trouble() string { return lo.FromPtr(l.trouble.Load()) }
 
 func (l *Loop) Plan(ctx context.Context, cfg model.Config) ([]model.Verdict, error) {
 	in, err := l.look(ctx, cfg)

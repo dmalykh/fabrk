@@ -104,7 +104,7 @@ The service notices `fabrk add` and `fabrk remove` while it works. A project wit
 
 The screen shows its version at the bottom right, and when there is a newer one, how to get it. For this it asks GitHub for the newest release when it opens and then once an hour. `fabrk version` tells the same.
 
-After an upgrade run `fabrk stop` and `fabrk start`, because the service goes on with the old version until then.
+After an upgrade the service goes over to the new version by itself. A service of v0.14 or older cannot do that yet: run `fabrk stop` and `fabrk start` once.
 
 ## Triggers
 

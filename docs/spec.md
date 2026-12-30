@@ -394,6 +394,8 @@ Version 0.1 had `run`, `ps`, `output`, `check` and `dry`. They print an error th
 
 A running service notices `add` and `remove` within a second or two. With nothing added it waits. A directory with a problem is shown and tried again every 5 seconds, and the others go on. After `remove`, commands that already run go on.
 
+After an upgrade the service goes over to the new version by itself, within a few seconds. It is the same process with the same environment and log, and running commands go on. A new program that does not work is not used: the old one goes on, and `:dirs` says so. `:dirs` also says when the program is gone, and when the service cannot use its own files in a directory. Without this, a service whose program was deleted keeps running on macOS, but after a while it may no longer use folders like Documents.
+
 ```
 <project>/
   *.hcl
@@ -473,7 +475,7 @@ Problems: no problems                                  <l>     Output   <:> Comm
 - **The tree:** an item is under its `parent` when fabrk knows that one in the same directory, from any trigger. A family is where its first member would be, and so are the branches in it, so a stuck task brings its epic to the top. A parent that does not fit the filter, or waits while those are hidden, is still shown, in grey and not counted. An item whose parent is unknown, or that is above itself, is on the first level. `T` shows one list without the tree. The tree never changes which rule runs.
 - **Needs you** is an item with an open question (4.7), which is then in `WHY`: from a run, or from a rule that only asks (4.8). Another rule of the same item can wait or be queued meanwhile. A stuck item stays stuck, also when it asked.
 - **The version** is at the bottom right, or at the top of a small screen. The screen asks GitHub for the newest release of fabrk when it opens and then once an hour, without a token, and shows a newer one with the command to upgrade. A failed question is not shown. A build that is no release is called `dev` with its commit and asks nobody.
-- **Directories** are a second list (`:dirs`), with state, runs, queued, settling and stuck items, and configuration errors. `enter` shows the items of one. **Events** of all directories are a third one (`:events`).
+- **Directories** are a second list (`:dirs`), with state, runs, queued, settling and stuck items, and what is wrong: a mistake in the configuration, a failed poll, or `silent`, when the service runs but gave no sign of life for 30 seconds. Such a state begins with `problem:`. `enter` shows the items of one. **Events** of all directories are a third one (`:events`).
 - **Keys** are those of k9s wherever both have the same thing. `q` and `esc` go back and never leave the screen; `:q`, `:quit` and `ctrl-c` leave it. `:` opens the prompt, which shows the commands that fit what is written; `tab` completes one, `-` is the last list, `[` and `]` go through the lists. `d` or `enter` opens an item, `l` the output of its newest run.
 - **Answer:** `a` answers the question of an item. With several questions, `tab` picks another. The item page shows them in full, how they were sent, or why not.
 - **New task:** `n` in the items and the triggers asks for a text and adds it to a trigger with the driver `manual`. When several take tasks, `tab` picks another. The key is only in the head when there is such a trigger.
