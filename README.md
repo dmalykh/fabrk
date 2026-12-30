@@ -37,8 +37,6 @@ Or with Go 1.27:
 go install github.com/dmalykh/fabrk/cmd/fabrk@latest
 ```
 
-For a new version: push a tag, then change `tag` and `revision` in `Formula/fabrk.rb`.
-
 ## Start
 
 Create a directory with a file `fabrk.hcl`:
@@ -86,6 +84,8 @@ The service notices `fabrk add` and `fabrk remove` while it works. A project wit
 
 - **systemd:** set `KillMode=process` in the unit, then the commands go on.
 - **Docker:** when the container stops, everything in it stops. The commands that ran count as failed and are tried again.
+
+The screen shows its version at the bottom right, and when there is a newer one, how to get it. For this it asks GitHub for the newest release when it opens and then once an hour. `fabrk version` tells the same.
 
 After an upgrade run `fabrk stop` and `fabrk start`, because the service goes on with the old version until then.
 

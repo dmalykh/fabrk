@@ -20,7 +20,7 @@ examples/
 - **Dependencies point inward:** `cmd` → `internal/app` → `internal/services/*` → `internal/core` → `internal/core/model`. A service never imports another service. `TestDependencyRule` checks this.
 - Every implementation has `var _ core.X = (*T)(nil)` and a constructor `New(logger *slog.Logger, <services>, cfg Config) *T`. Services are constructor arguments; settings are in the type's own `Config` in the same file.
 - Interfaces are small. A method that only one caller needs goes into that caller's package.
-- **fabrk is for everybody.** The Go code knows nothing about Claude or Herdr, knows Linear only in the driver `internal/services/source/linear`, and knows GitHub only in the driver `internal/services/source/github` (and in the scope check of `gh` commands in `internal/services/config/hcl`). A driver knows its service, never the labels, repos or tools of one user: those belong in HCL.
+- **fabrk is for everybody.** The Go code knows nothing about Claude or Herdr, knows Linear only in the driver `internal/services/source/linear`, and knows GitHub only in the driver `internal/services/source/github` (and in the scope check of `gh` commands in `internal/services/config/hcl`, and in `internal/services/releases/github` for the releases of fabrk itself). A driver knows its service, never the labels, repos or tools of one user: those belong in HCL.
 - `docs/configuration.md`, `docs/github.md`, `docs/linear.md` and `docs/manual.md` name every field, and tests check this. A new field needs a line there.
 - A new driver implements `core.Driver` and gets one line in `internal/app/source.go` and its own document in `docs/`.
 
@@ -40,3 +40,10 @@ examples/
 go build ./...
 go vet ./... && golangci-lint run && go test -race ./...
 ```
+
+## Releases
+
+Every push to `main` that passes the tests is a release: `.github/release.sh` makes the tag, changes `Formula/fabrk.rb` and publishes a GitHub release. Never change the version in the formula by hand.
+
+- The minor version goes up. With `[patch]` in the message of every new commit on `main` only the patch version does; for a PR, put it in the title.
+- For any other version, push its tag by hand; the next release goes on from the highest tag.

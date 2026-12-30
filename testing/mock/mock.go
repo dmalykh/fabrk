@@ -17,6 +17,7 @@ var (
 	_ core.Source     = (*Source)(nil)
 	_ core.Runner     = (*Runner)(nil)
 	_ core.StateStore = (*StateStore)(nil)
+	_ core.Releases   = (*Releases)(nil)
 	_ model.Condition = (Condition)(nil)
 	_ model.Condition = (Parts)(nil)
 	_ model.Template  = (Template)(nil)
@@ -53,6 +54,14 @@ func (t Template) Render(item model.Item, runID string) (string, error) { return
 func Text(text string) Template {
 	return func(model.Item, string) (string, error) { return text, nil }
 }
+
+// Releases always has the same newest version.
+type Releases struct {
+	Version string
+	Err     error
+}
+
+func (r *Releases) Latest(context.Context) (string, error) { return r.Version, r.Err }
 
 // Calls is a shared list of what was called, to check the order.
 type Calls struct {
