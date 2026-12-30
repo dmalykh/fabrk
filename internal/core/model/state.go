@@ -39,12 +39,12 @@ type Entry struct {
 	Questions []Question `json:",omitempty"` // since the work was finished last; only the last one can be open
 }
 
-// Request is a wish of a person: try a stuck item again, start any item now, run a rule now when there is no item, ask a source now, or an answer.
+// Request is a wish of a person: try a stuck item again, start any item now, run a rule now when there is no item, ask a trigger now, or an answer.
 type Request struct {
-	Rule   string
-	ItemID string
-	Force  bool   `json:",omitempty"` // start the item in any state
-	Source string `json:",omitempty"` // then the others are empty
+	Rule    string
+	ItemID  string
+	Force   bool   `json:",omitempty"` // start the item in any state
+	Trigger string `json:",omitempty"` // then the others are empty
 
 	Question string `json:",omitempty"` // the id of one that Answer is for; then the others are empty
 	Answer   string `json:",omitempty"`

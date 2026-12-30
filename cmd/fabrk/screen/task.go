@@ -10,39 +10,39 @@ import (
 	"github.com/dmalykh/fabrk/internal/app"
 )
 
-// taskSources are the sources that take a task, of the project of the filter.
-func (s *Screen) taskSources() []SourceRow {
-	return lo.Filter(s.feeds, func(source SourceRow, _ int) bool {
-		return source.Driver == app.ManualDriver && (s.filter.Project == "" || s.filter.Project == source.Dir)
+// taskTriggers are the triggers that take a task, of the project of the filter.
+func (s *Screen) taskTriggers() []TriggerRow {
+	return lo.Filter(s.feeds, func(trigger TriggerRow, _ int) bool {
+		return trigger.Driver == app.ManualDriver && (s.filter.Project == "" || s.filter.Project == trigger.Dir)
 	})
 }
 
-// askTask opens the prompt for a task. The source that fits what is selected comes first.
+// askTask opens the prompt for a task. The trigger that fits what is selected comes first.
 func (s *Screen) askTask() {
-	targets := s.taskSources()
+	targets := s.taskTriggers()
 	if len(targets) == 0 {
-		s.notice, s.problem = `no source takes tasks: it needs driver = "manual", and fabrk must have worked with it once`, true
+		s.notice, s.problem = `no trigger takes tasks: it needs driver = "manual", and fabrk must have worked with it once`, true
 		return
 	}
 	selected := s.lists[s.page].key
 	row, _ := s.current()
-	rank := func(source SourceRow) int {
+	rank := func(trigger TriggerRow) int {
 		switch {
-		case s.page == pageSources && source.key() == selected:
+		case s.page == pageSources && trigger.key() == selected:
 			return 0
-		case source.Dir == row.Dir:
+		case trigger.Dir == row.Dir:
 			return 1
 		default:
 			return 2
 		}
 	}
-	slices.SortStableFunc(targets, func(a, b SourceRow) int { return rank(a) - rank(b) })
+	slices.SortStableFunc(targets, func(a, b TriggerRow) int { return rank(a) - rank(b) })
 	s.ask("", "")
 	s.offer(targets)
 }
 
 // offer says where the task goes.
-func (s *Screen) offer(targets []SourceRow) {
+func (s *Screen) offer(targets []TriggerRow) {
 	s.targets = targets
 	s.prompt.Prompt = "New task for " + targets[0].Project + "/" + targets[0].Name + lo.Ternary(len(targets) > 1, " (tab: another)", "") + ": "
 }
@@ -64,16 +64,16 @@ func (s *Screen) pressTask(pressed tea.KeyPressMsg) tea.Cmd {
 	return nil
 }
 
-func (s *Screen) addTask(target SourceRow, title string) tea.Cmd {
+func (s *Screen) addTask(target TriggerRow, title string) tea.Cmd {
 	after := ""
 	switch {
 	case len(target.Rules) == 0:
-		after = ", but no rule uses this source"
+		after = ", but no rule uses this trigger"
 	case !s.view.Running:
 		after = ", it starts when fabrk runs"
 	}
 	return func() tea.Msg {
-		id, err := s.source.AddTask(s.ctx, target.Dir, target.Name, title)
+		id, err := s.data.AddTask(s.ctx, target.Dir, target.Name, title)
 		return doneMsg{notice: id + " added to " + target.Project + "/" + target.Name + after, err: err}
 	}
 }

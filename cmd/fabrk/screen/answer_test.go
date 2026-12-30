@@ -36,7 +36,7 @@ func TestAnswer(t *testing.T) {
 	p.press("a")
 	assert.Contains(t, p.sees(), "Answer review about ui#1: ")
 	p.write("Take /A").press("enter")
-	assert.Equal(t, []string{"answer /ui q1 Take /A"}, p.source.calls)
+	assert.Equal(t, []string{"answer /ui q1 Take /A"}, p.data.calls)
 	assert.Contains(t, p.sees(), "answered, review goes on with ui#1")
 }
 
@@ -48,11 +48,11 @@ func TestAnswerPicksTheQuestion(t *testing.T) {
 	assert.Contains(t, p.sees(), "(tab: another)")
 	first := p.screen.questions[0].ID
 	p.press("tab").write("B").press("enter")
-	assert.Len(t, p.source.calls, 1)
-	assert.NotContains(t, p.source.calls[0], first)
+	assert.Len(t, p.data.calls, 1)
+	assert.NotContains(t, p.data.calls[0], first)
 	p.press("a", "esc", "enter")
 	assert.Contains(t, p.sees(), "not sent: no network")
-	assert.Len(t, p.source.calls, 1)
+	assert.Len(t, p.data.calls, 1)
 	p.press(":")
 	assert.Contains(t, p.sees(), "events", "the prompt is for commands again")
 }

@@ -24,14 +24,14 @@ const (
 	newerPause = time.Hour // between two questions for a newer version
 )
 
-// Source is what the screen shows and what it can change.
-type Source interface {
+// Data is what the screen shows and what it can change.
+type Data interface {
 	Look(ctx context.Context) app.Overview
 	Tail(ctx context.Context, dir, runID string) (string, error)
 	Retry(ctx context.Context, dir, rule, itemID string) error
 	Restart(ctx context.Context, dir, rule, itemID string) error
 	RunNow(ctx context.Context, dir, rule string) error
-	AddTask(ctx context.Context, dir, source, title string) (id string, err error)
+	AddTask(ctx context.Context, dir, trigger, title string) (id string, err error)
 	Answer(ctx context.Context, dir, id, text string) error
 	Browse(ctx context.Context, link string) error
 	Start(ctx context.Context) error
@@ -59,8 +59,8 @@ const (
 
 // Screen is the state of the terminal.
 type Screen struct {
-	ctx    context.Context //nolint:containedctx // commands of Bubble Tea have no other way to get it
-	source Source
+	ctx  context.Context //nolint:containedctx // commands of Bubble Tea have no other way to get it
+	data Data
 
 	view   app.Overview
 	at     time.Time      // of the view, zero before the first one
@@ -69,7 +69,7 @@ type Screen struct {
 	seen   []Row          // by the rule of the filter, or all
 	seenBy string         // this rule
 	rules  []RuleRow
-	feeds  []SourceRow
+	feeds  []TriggerRow
 	dirs   []ProjectRow
 	width  int
 	height int
@@ -86,8 +86,8 @@ type Screen struct {
 	item     itemRef
 	output   output
 	manual   viewport.Model
-	rule     RuleRow   // on its page
-	feed     SourceRow // on its page
+	rule     RuleRow    // on its page
+	feed     TriggerRow // on its page
 	about    viewport.Model
 	changes  *eventsPage // nil when it has to be made again
 
@@ -97,7 +97,7 @@ type Screen struct {
 	hand  bool         // the pointer is one
 
 	prompt    textinput.Model        // it is open when it has the focus
-	targets   []SourceRow            // where the task in the prompt can go, the first one is chosen; empty when it asks for something else
+	targets   []TriggerRow           // where the task in the prompt can go, the first one is chosen; empty when it asks for something else
 	questions []model.QuestionReport // that the prompt can answer, the first one is chosen; empty too
 	answering string                 // the directory of these
 	question  *question              // y does it, any other key does not
@@ -116,17 +116,17 @@ type question struct {
 
 type itemRef struct{ dir, id string }
 
-func New(ctx context.Context, source Source) *Screen {
+func New(ctx context.Context, data Data) *Screen {
 	return &Screen{
-		ctx: ctx, source: source, actions: newActions(), visited: []page{pageItems},
+		ctx: ctx, data: data, actions: newActions(), visited: []page{pageItems},
 		lists:  map[page]*list{pageItems: newList(), pageRules: newList(), pageSources: newList(), pageDirs: newList(), pageEvents: newList(), pageItem: newList()},
 		manual: newText(), about: newText(), prompt: newPrompt(),
 	}
 }
 
 // Run shows the screen until a person leaves it.
-func Run(ctx context.Context, source Source) error {
-	screen := New(ctx, source)
+func Run(ctx context.Context, data Data) error {
+	screen := New(ctx, data)
 	_, err := tea.NewProgram(screen, tea.WithContext(ctx)).Run()
 	if screen.hand {
 		_, _ = os.Stdout.WriteString(pointer(false))
@@ -165,11 +165,11 @@ type (
 func (s *Screen) Init() tea.Cmd { return tea.Batch(s.look, s.askNewer) }
 
 func (s *Screen) askNewer() tea.Msg {
-	version, err := s.source.Newer(s.ctx)
+	version, err := s.data.Newer(s.ctx)
 	return newerMsg{version: version, err: err}
 }
 
-func (s *Screen) look() tea.Msg { return lookMsg{view: s.source.Look(s.ctx), at: time.Now()} }
+func (s *Screen) look() tea.Msg { return lookMsg{view: s.data.Look(s.ctx), at: time.Now()} }
 
 func (s *Screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	s.same = false
@@ -181,7 +181,7 @@ func (s *Screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		s.changes = nil
 		s.all, s.dirs, s.rules = allRows(s.view, "", s.at), Projects(s.view, s.at), Rules(s.view, s.at)
 		s.known = byKey(s.all)
-		s.seen, s.seenBy, s.feeds = s.all, "", Sources(s.view, s.at)
+		s.seen, s.seenBy, s.feeds = s.all, "", Triggers(s.view, s.at)
 		s.takeAnswer()
 		// The next look waits for the end of this one, so a slow disk never piles them up.
 		return s, tea.Batch(tea.Tick(lookPause, func(time.Time) tea.Msg { return tickMsg{} }), s.readOutput())
@@ -326,7 +326,7 @@ func newText() viewport.Model {
 
 // commandNames are the commands after a colon. Some have more names, as in k9s.
 func commandNames() []string {
-	return []string{"items", "rules", "sources", "dirs", "events", "help", "quit"}
+	return []string{"items", "rules", "triggers", "dirs", "events", "help", "quit"}
 }
 
 func newPrompt() textinput.Model {
@@ -391,7 +391,7 @@ func (s *Screen) command(text string) tea.Cmd {
 		s.goTo(pageItems)
 	case "rules":
 		s.goTo(pageRules)
-	case "sources":
+	case "triggers":
 		s.goTo(pageSources)
 	case "dirs":
 		s.goTo(pageDirs)
@@ -470,11 +470,11 @@ func (s *Screen) pressService() tea.Cmd {
 		return nil
 	case s.view.Running:
 		s.question = &question{text: "Stop the service? Running commands go on. y/n", yes: func() tea.Cmd {
-			return s.serve("stopping…", "fabrk stopped; running commands go on", s.source.Stop)
+			return s.serve("stopping…", "fabrk stopped; running commands go on", s.data.Stop)
 		}}
 		return nil
 	default:
-		return s.serve("starting…", "fabrk started", s.source.Start)
+		return s.serve("starting…", "fabrk started", s.data.Start)
 	}
 }
 
@@ -505,9 +505,9 @@ func (s *Screen) pressRestart() tea.Cmd {
 }
 
 func (s *Screen) restart(row Row, wish restart) tea.Cmd {
-	change, notice := s.source.Retry, row.Name+" will be tried again: "+strings.Join(wish.rules, ", ")
+	change, notice := s.data.Retry, row.Name+" will be tried again: "+strings.Join(wish.rules, ", ")
 	if wish.force {
-		change, notice = s.source.Restart, row.Name+" starts now: "+strings.Join(wish.rules, ", ")
+		change, notice = s.data.Restart, row.Name+" starts now: "+strings.Join(wish.rules, ", ")
 	}
 	if !s.view.Running {
 		notice += ", when fabrk runs"
@@ -560,7 +560,7 @@ func (s *Screen) events() []projectEvent {
 		rules := lo.KeyBy(project.Report.Rules, func(rule model.RuleReport) string { return rule.Name })
 		for _, event := range project.Events {
 			fits := s.filter.fits(Row{
-				Dir: project.Dir, Name: event.Label(), Rule: event.Rule, Identity: lo.CoalesceOrEmpty(event.Identity, rules[event.Rule].Identity), Source: rules[event.Rule].Source,
+				Dir: project.Dir, Name: event.Label(), Rule: event.Rule, Identity: lo.CoalesceOrEmpty(event.Identity, rules[event.Rule].Identity), Trigger: rules[event.Rule].Trigger,
 				Title: string(event.Type), Why: event.Reason, Type: project.Report.Types[event.Item],
 			})
 			if fits && (s.filter.Waiting || event.Type != model.EventReason) {

@@ -8,7 +8,7 @@ import (
 // Snapshot is everything the engine decides from.
 type Snapshot struct {
 	Config Config
-	Polls  map[string]Poll // source name
+	Polls  map[string]Poll // trigger name
 	Active []Run
 	State  State
 	Now    time.Time
@@ -22,6 +22,7 @@ const (
 	ActionStart ActionKind = "start"
 	ActionStop  ActionKind = "stop"
 	ActionStuck ActionKind = "stuck"
+	ActionAsk   ActionKind = "ask" // the rule has a question itself, Reason is its text; the state has it already
 )
 
 // Action is one thing the loop has to do. RunID is only set for a stop.

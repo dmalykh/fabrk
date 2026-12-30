@@ -12,7 +12,7 @@ type Outcome struct {
 	Result json.RawMessage `json:"result"` // what the run printed, null when there is none
 }
 
-// Outcomes are the outcomes of the other rules of a source, by the name of the rule.
+// Outcomes are the outcomes of the other rules of a trigger, by the name of the rule.
 type Outcomes map[string]Outcome
 
 // Nested has the entries of a rule with for_each in a map of their own: ask, claude instead of ask[claude].

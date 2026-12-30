@@ -2,7 +2,7 @@
 
 identity "me" {}
 
-source "issues" {
+trigger "issues" {
   id       = item.url
   every    = "5m"
   identity = identity.me
@@ -10,7 +10,7 @@ source "issues" {
 }
 
 rule "implement" {
-  source   = source.issues
+  trigger  = trigger.issues
   identity = identity.me
   workdir  = "~/work/REPO"
   run      = "claude -p 'Read the issue ${item.url}, implement it and open a PR'"

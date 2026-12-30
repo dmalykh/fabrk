@@ -35,7 +35,7 @@ func page(cursor string, items ...any) object {
 type request struct{ authorization, body string }
 
 // serve answers each request with the next page and records what was asked.
-func serve(t *testing.T, status int, pages ...any) (*Source, *[]request) {
+func serve(t *testing.T, status int, pages ...any) (*Trigger, *[]request) {
 	t.Helper()
 	requests := &[]request{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -49,14 +49,14 @@ func serve(t *testing.T, status int, pages ...any) (*Source, *[]request) {
 	return New(slog.New(slog.DiscardHandler), Config{URL: server.URL}), requests
 }
 
-func source(settings string) model.Source {
-	return model.Source{Name: "items", Settings: []byte(settings), Identity: model.Identity{Name: "me", Env: map[string]string{"LINEAR_API_KEY": "k3y-k3y"}}}
+func trigger(settings string) model.Trigger {
+	return model.Trigger{Name: "items", Settings: []byte(settings), Identity: model.Identity{Name: "me", Env: map[string]string{"LINEAR_API_KEY": "k3y-k3y"}}}
 }
 
 func pollOne(t *testing.T, settings string, node object) (model.Item, object) {
 	t.Helper()
 	src, _ := serve(t, http.StatusOK, page("", node))
-	items, err := src.Poll(t.Context(), source(settings))
+	items, err := src.Poll(t.Context(), trigger(settings))
 	require.NoError(t, err)
 	require.Len(t, items, 1)
 	var fields object
@@ -147,7 +147,7 @@ func TestProject(t *testing.T) {
 
 func TestPollReadsAllPages(t *testing.T) {
 	src, requests := serve(t, http.StatusOK, page("next", anIssue(nil)), page("", anIssue(object{"url": baseURL + "ABC-2/x"})))
-	items, err := src.Poll(t.Context(), source(issueSettings))
+	items, err := src.Poll(t.Context(), trigger(issueSettings))
 	require.NoError(t, err)
 	assert.Equal(t, []string{baseURL + "ABC-1", baseURL + "ABC-2"}, lo.Map(items, func(item model.Item, _ int) string { return item.ID }))
 
@@ -160,7 +160,7 @@ func TestPollReadsAllPages(t *testing.T) {
 func TestPollAsksForTheRightKind(t *testing.T) {
 	for settings, want := range map[string]string{issueSettings: "issues(filter: $filter", projectSettings: "projects(filter: $filter"} {
 		src, requests := serve(t, http.StatusOK, page(""))
-		items, err := src.Poll(t.Context(), source(settings))
+		items, err := src.Poll(t.Context(), trigger(settings))
 		require.NoError(t, err)
 		assert.Empty(t, items)
 		assert.Contains(t, (*requests)[0].body, want)
@@ -169,7 +169,7 @@ func TestPollAsksForTheRightKind(t *testing.T) {
 
 func TestPollUsesID(t *testing.T) {
 	src, _ := serve(t, http.StatusOK, page("", anIssue(nil)))
-	asked := source(issueSettings)
+	asked := trigger(issueSettings)
 	asked.ID = mock.Template(func(model.Item, string) (string, error) { return "mine", nil })
 	items, err := src.Poll(t.Context(), asked)
 	require.NoError(t, err)
@@ -191,9 +191,9 @@ func TestPollFails(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			src, _ := serve(t, test.status, test.answer)
-			items, err := src.Poll(t.Context(), source(issueSettings))
+			items, err := src.Poll(t.Context(), trigger(issueSettings))
 			require.ErrorContains(t, err, test.want)
-			assert.ErrorContains(t, err, "source items")
+			assert.ErrorContains(t, err, "trigger items")
 			assert.NotContains(t, err.Error(), "k3y-k3y")
 			assert.Nil(t, items)
 		})
@@ -202,7 +202,7 @@ func TestPollFails(t *testing.T) {
 
 func TestPollNeedsAKey(t *testing.T) {
 	src, requests := serve(t, http.StatusOK, page(""))
-	asked := source(issueSettings)
+	asked := trigger(issueSettings)
 	asked.Identity.Env = nil
 	_, err := src.Poll(t.Context(), asked)
 	require.ErrorContains(t, err, "the identity me has no LINEAR_API_KEY")

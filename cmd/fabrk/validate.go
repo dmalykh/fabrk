@@ -33,15 +33,16 @@ func (p *program) validate(ctx context.Context, args []string) error {
 	return errors.Join(problems...)
 }
 
-// printFlow shows each source with its rules.
+// printFlow shows each trigger with its rules.
 func printFlow(out io.Writer, project *app.App) {
 	cfg := project.Project()
-	fmt.Fprintf(out, "%s: ok, %s, %s\n", project.Dir(), count(len(cfg.Sources), "source", "sources"), count(len(lo.UniqBy(cfg.Rules, groupOf)), "rule", "rules"))
-	for _, source := range cfg.Sources {
-		fmt.Fprintf(out, "\n  %s   every %s   as %s\n", source.Name, interval(source.Every), source.Identity.Name)
+	fmt.Fprintf(out, "%s: ok, %s, %s\n", project.Dir(), count(len(cfg.Triggers), "trigger", "triggers"), count(len(lo.UniqBy(cfg.Rules, groupOf)), "rule", "rules"))
+	for _, trigger := range cfg.Triggers {
+		fmt.Fprintf(out, "\n  %s   every %s   as %s\n", trigger.Name, interval(trigger.Every), trigger.Identity.Name)
 		for _, rule := range cfg.Rules {
-			if rule.Source == source.Name {
-				fmt.Fprintf(out, "    %s   as %s   %s\n", rule.Name, rule.Identity.Name, conditions(rule))
+			if rule.Trigger == trigger.Name {
+				who := lo.Ternary(rule.Question != nil, "only asks", "as "+rule.Identity.Name)
+				fmt.Fprintf(out, "    %s   %s   %s\n", rule.Name, who, conditions(rule))
 			}
 		}
 	}
@@ -63,7 +64,7 @@ func conditions(rule model.Rule) string {
 		parts = append(parts, "done when "+rule.DoneWhenText)
 	}
 	if rule.Ask != "" {
-		parts = append(parts, "asks "+rule.Ask)
+		parts = append(parts, lo.Ternary(rule.Question != nil, "with ", "asks ")+rule.Ask)
 	}
 	return strings.Join(parts, "   ")
 }

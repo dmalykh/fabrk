@@ -25,29 +25,29 @@ const (
 	keyName        = "LINEAR_API_KEY"
 )
 
-var _ core.Driver = (*Source)(nil)
+var _ core.Driver = (*Trigger)(nil)
 
-// Config has the settings of the Source.
+// Config has the settings of the Trigger.
 type Config struct {
 	URL     string // of the GraphQL API, default linear.app
 	Timeout time.Duration
 	Environ []string
 }
 
-// Source asks the GraphQL API. The key is LINEAR_API_KEY of the identity.
-type Source struct {
+// Trigger asks the GraphQL API. The key is LINEAR_API_KEY of the identity.
+type Trigger struct {
 	logger *slog.Logger
 	cfg    Config
 	api    graphql.Client
 }
 
-func New(logger *slog.Logger, cfg Config) *Source {
+func New(logger *slog.Logger, cfg Config) *Trigger {
 	cfg.URL = cmp.Or(cfg.URL, defaultURL)
 	cfg.Timeout = cmp.Or(cfg.Timeout, defaultTimeout)
-	return &Source{logger: logger.With("service", "linear"), cfg: cfg, api: graphql.Client{Service: "Linear", URL: cfg.URL}}
+	return &Trigger{logger: logger.With("service", "linear"), cfg: cfg, api: graphql.Client{Service: "Linear", URL: cfg.URL}}
 }
 
-// settings are the attributes of the source block. Both are filters of Linear's API, and Linear checks what is in them.
+// settings are the attributes of the trigger block. Both are filters of Linear's API, and Linear checks what is in them.
 type settings struct {
 	Issues   map[string]any `json:"issues"`
 	Projects map[string]any `json:"projects"`
@@ -73,13 +73,13 @@ func parse(raw json.RawMessage) (settings, error) {
 }
 
 // Check finds mistakes in the settings.
-func (s *Source) Check(raw json.RawMessage) error {
+func (s *Trigger) Check(raw json.RawMessage) error {
 	_, err := parse(raw)
 	return err
 }
 
 // Poll returns everything that the filter finds, or an error: never a part of it.
-func (s *Source) Poll(ctx context.Context, src model.Source) ([]model.Item, error) {
+func (s *Trigger) Poll(ctx context.Context, src model.Trigger) ([]model.Item, error) {
 	ctx, cancel := context.WithTimeoutCause(ctx, s.cfg.Timeout, fmt.Errorf("the answer of Linear took longer than %s", s.cfg.Timeout))
 	defer cancel()
 	items, err := s.poll(ctx, src)
@@ -87,13 +87,13 @@ func (s *Source) Poll(ctx context.Context, src model.Source) ([]model.Item, erro
 		if ctx.Err() != nil {
 			err = context.Cause(ctx)
 		}
-		return nil, fmt.Errorf("source %s: %w", src.Name, err)
+		return nil, fmt.Errorf("trigger %s: %w", src.Name, err)
 	}
-	s.logger.DebugContext(ctx, "polled", "source", src.Name, "items", len(items))
+	s.logger.DebugContext(ctx, "polled", "trigger", src.Name, "items", len(items))
 	return items, nil
 }
 
-func (s *Source) poll(ctx context.Context, src model.Source) ([]model.Item, error) {
+func (s *Trigger) poll(ctx context.Context, src model.Trigger) ([]model.Item, error) {
 	set, err := parse(src.Settings)
 	if err != nil {
 		return nil, err

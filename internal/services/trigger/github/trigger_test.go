@@ -37,7 +37,7 @@ func page(cursor string, items ...any) object {
 }
 
 // serve answers each request with the next page and records what was asked.
-func serve(t *testing.T, status int, pages ...any) (*Source, *[]*http.Request, *[]string) {
+func serve(t *testing.T, status int, pages ...any) (*Trigger, *[]*http.Request, *[]string) {
 	t.Helper()
 	requests, bodies := &[]*http.Request{}, &[]string{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -51,14 +51,14 @@ func serve(t *testing.T, status int, pages ...any) (*Source, *[]*http.Request, *
 	return New(slog.New(slog.DiscardHandler), Config{URL: server.URL}), requests, bodies
 }
 
-func source(settings string) model.Source {
-	return model.Source{Name: "items", Settings: []byte(settings), Identity: model.Identity{Env: map[string]string{"GH_TOKEN": "t0ken-t0ken"}}}
+func trigger(settings string) model.Trigger {
+	return model.Trigger{Name: "items", Settings: []byte(settings), Identity: model.Identity{Env: map[string]string{"GH_TOKEN": "t0ken-t0ken"}}}
 }
 
 func pollOne(t *testing.T, settings string, node object) object {
 	t.Helper()
 	src, _, _ := serve(t, http.StatusOK, page("", node))
-	items, err := src.Poll(t.Context(), source(settings))
+	items, err := src.Poll(t.Context(), trigger(settings))
 	require.NoError(t, err)
 	require.Len(t, items, 1)
 	return decode(t, items[0].Raw)
@@ -196,7 +196,7 @@ func TestWithoutReviewerOnlyThoseWhoMayPushCount(t *testing.T) {
 
 func TestAsksWhoMayPush(t *testing.T) {
 	src, _, bodies := serve(t, http.StatusOK, page("", aPR(nil)))
-	_, err := src.Poll(t.Context(), source(prSettings))
+	_, err := src.Poll(t.Context(), trigger(prSettings))
 	require.NoError(t, err)
 	assert.Contains(t, (*bodies)[0], "authorCanPushToRepository")
 }
@@ -301,7 +301,7 @@ func TestIssueStatus(t *testing.T) {
 func TestBoardIsAskedOnlyWithAProject(t *testing.T) {
 	for settings, want := range map[string]bool{issueSettings: true, `{"query":"org:o is:issue"}`: false} {
 		src, _, bodies := serve(t, http.StatusOK, page("", anIssue(nil)))
-		_, err := src.Poll(t.Context(), source(settings))
+		_, err := src.Poll(t.Context(), trigger(settings))
 		require.NoError(t, err)
 		assert.Equal(t, want, strings.Contains((*bodies)[0], "projectItems"), settings)
 		assert.Equal(t, want, strings.Contains((*bodies)[0], "...board"), settings)
@@ -327,7 +327,7 @@ func TestIssuePR(t *testing.T) {
 
 func TestPollReadsAllPages(t *testing.T) {
 	src, requests, bodies := serve(t, http.StatusOK, page("next", aPR(nil)), page("", aPR(object{"url": "https://github.com/o/r/pull/2"})))
-	items, err := src.Poll(t.Context(), source(prSettings))
+	items, err := src.Poll(t.Context(), trigger(prSettings))
 	require.NoError(t, err)
 	assert.Equal(t, []string{"https://github.com/o/r/pull/1", "https://github.com/o/r/pull/2"}, lo.Map(items, func(item model.Item, _ int) string { return item.ID }))
 
@@ -339,7 +339,7 @@ func TestPollReadsAllPages(t *testing.T) {
 
 func TestPollUsesID(t *testing.T) {
 	src, _, _ := serve(t, http.StatusOK, page("", aPR(nil)))
-	asked := source(prSettings)
+	asked := trigger(prSettings)
 	asked.ID = mock.Template(func(model.Item, string) (string, error) { return "mine", nil })
 	items, err := src.Poll(t.Context(), asked)
 	require.NoError(t, err)
@@ -364,9 +364,9 @@ func TestPollFails(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			src, _, _ := serve(t, test.status, test.answer)
-			items, err := src.Poll(t.Context(), source(prSettings))
+			items, err := src.Poll(t.Context(), trigger(prSettings))
 			require.ErrorContains(t, err, test.want)
-			assert.ErrorContains(t, err, "source items")
+			assert.ErrorContains(t, err, "trigger items")
 			assert.Nil(t, items)
 		})
 	}
@@ -374,7 +374,7 @@ func TestPollFails(t *testing.T) {
 
 func TestPollNeedsAToken(t *testing.T) {
 	src, requests, _ := serve(t, http.StatusOK, page(""))
-	asked := source(prSettings)
+	asked := trigger(prSettings)
 	asked.Identity.Env = nil
 	_, err := src.Poll(t.Context(), asked)
 	require.ErrorContains(t, err, "GH_TOKEN")
@@ -403,7 +403,7 @@ func TestCheck(t *testing.T) {
 
 func TestItemsHaveShortNames(t *testing.T) {
 	src, _, _ := serve(t, http.StatusOK, page("", aPR(nil)))
-	items, err := src.Poll(t.Context(), source(prSettings))
+	items, err := src.Poll(t.Context(), trigger(prSettings))
 	require.NoError(t, err)
 	require.Len(t, items, 1)
 	assert.Equal(t, "https://github.com/o/r/pull/1", items[0].ID)
@@ -431,7 +431,7 @@ func TestItemsKnowTheirParent(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			src, _, bodies := serve(t, http.StatusOK, page("", test.node))
-			items, err := src.Poll(t.Context(), source(test.settings))
+			items, err := src.Poll(t.Context(), trigger(test.settings))
 			require.NoError(t, err)
 			require.Len(t, items, 1)
 			assert.Equal(t, test.want, items[0].Parent)

@@ -35,8 +35,7 @@ type Config struct {
 	MaxParallel int
 	RetryPauses []time.Duration // the last one repeats
 	CloseAfter  time.Duration
-	OnStuck     Template // nil when not set
-	Sources     []Source
+	Triggers    []Trigger
 	Channels    []Channel
 	Rules       []Rule // file name order, then order in the file
 	Secrets     []string
@@ -61,22 +60,21 @@ func (i Identity) Environ(base []string) []string {
 	return environ
 }
 
-// Source is a command that prints items, or a driver that knows how to get them.
-type Source struct {
-	Name      string
-	Command   string          // empty with a driver
-	Driver    string          // empty with a command
-	Settings  json.RawMessage // of the driver, an object
-	Dir       string
-	Identity  Identity
-	ID        Template  // nil when not set: the driver knows it
-	ItemName  Template  // nil when not set: the driver knows it, or items have no name
-	ItemType  Template  // nil when not set: the driver knows it, or items have no type
-	Parent    Template  // nil when not set: the driver knows it, or items have no parent
-	Attention Condition // nil when not set: fabrk does not know which items wait for a person
-	Todo      Template  // attention_text, what the person should do; nil when not set
-	Every     time.Duration
-	Text      []Setting // as written in the HCL, for people
+// Trigger is a command that prints items, or a driver that knows how to get them.
+type Trigger struct {
+	Name     string
+	Command  string          // empty with a driver
+	Driver   string          // empty with a command
+	Settings json.RawMessage // of the driver, an object
+	Dir      string
+	Identity Identity
+	ID       Template  // nil when not set: the driver knows it
+	ItemName Template  // nil when not set: the driver knows it, or items have no name
+	ItemType Template  // nil when not set: the driver knows it, or items have no type
+	Parent   Template  // nil when not set: the driver knows it, or items have no parent
+	Filter   Condition // nil when not set; an item that does not match does not exist for fabrk
+	Every    time.Duration
+	Text     []Setting // as written in the HCL, for people
 }
 
 // Setting is one attribute as written in the HCL. Its text can have many lines.
@@ -85,10 +83,11 @@ type Setting struct{ Name, Text string }
 // Rule says which command runs for which items. A rule with for_each is one Rule per entry, see EntryRule.
 type Rule struct {
 	Name         string
-	Source       string // name of the source
-	Identity     Identity
-	Run          Template
-	Workdir      Template
+	Trigger      string    // name of the trigger
+	Identity     Identity  // empty with a Question
+	Run          Template  // nil with a Question
+	Workdir      Template  // too
+	Question     Template  // for a person, instead of a command; nil when not set
 	Stop         Template  // nil when not set
 	When         Condition // nil when not set
 	DoneWhen     Condition // nil when not set
@@ -102,7 +101,7 @@ type Rule struct {
 	MaxParallel  int
 	Interactive  bool
 	Ask          string // name of the channel for its questions, empty: they are only on the screen
-	Results      bool   // a rule of the same source uses the results of the others, so they are kept
+	Results      bool   // a rule of the same trigger uses the results of the others, so they are kept
 	Text         RuleText
 }
 
@@ -115,6 +114,7 @@ type RuleText struct {
 	Workdir  string   `json:",omitempty"`
 	Run      string   `json:",omitempty"` // can have many lines
 	Stop     string   `json:",omitempty"` // too
+	Question string   `json:",omitempty"` // too
 }
 
 // Reload is a changed configuration, or the reason why it cannot be used.

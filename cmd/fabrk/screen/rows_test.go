@@ -25,7 +25,7 @@ func ended(rule, item, reason string) model.Event {
 
 func project(name string, report model.Report, events ...model.Event) app.ProjectView {
 	report.Time, report.Started, report.MaxParallel = t0, t0.Add(-2*time.Hour), 3
-	report.Rules = []model.RuleReport{{Name: "work", Source: "issues", Identity: "writer", DoneWhen: true}, {Name: "review", Source: "prs", Identity: "reviewer"}, {Name: "fix", Source: "prs", Identity: "writer"}}
+	report.Rules = []model.RuleReport{{Name: "work", Trigger: "issues", Identity: "writer", DoneWhen: true}, {Name: "review", Trigger: "prs", Identity: "reviewer"}, {Name: "fix", Trigger: "prs", Identity: "writer"}}
 	return app.ProjectView{Dir: "/" + name, Name: name, Status: app.Status{Report: report, Running: true}, Events: events}
 }
 
@@ -91,12 +91,12 @@ func TestRunningRow(t *testing.T) {
 	}
 	row := one(t, overview(project("p", report)))
 	assert.Equal(t, Row{
-		Dir: "/p", Project: "p", ItemID: "a", Name: "a", Rule: "fix", Source: "prs", Identity: "writer", RunID: "r1", Why: "as writer", State: Running, Since: 4 * time.Minute,
+		Dir: "/p", Project: "p", ItemID: "a", Name: "a", Rule: "fix", Trigger: "prs", Identity: "writer", RunID: "r1", Why: "as writer", State: Running, Since: 4 * time.Minute,
 	}, row)
 	assert.Equal(t, "running 4m", row.StateText())
 
 	report.Verdicts = nil
-	assert.Equal(t, Running, one(t, overview(project("p", report))).State, "its item left the source")
+	assert.Equal(t, Running, one(t, overview(project("p", report))).State, "its item left the trigger")
 
 	stopped := project("p", report)
 	stopped.Running = false
@@ -152,28 +152,15 @@ func TestItemsThatNeedAPerson(t *testing.T) {
 		Verdicts: []model.Verdict{
 			verdict("fix", "waits", model.VerdictWaits, "x", "x"), verdict("fix", "done", model.VerdictDone, "done"), verdict("fix", "starts", model.VerdictStart, ""),
 			verdict("fix", "stuck", model.VerdictStuck, "x"), verdict("fix", "other", model.VerdictWaits, "x", "x"),
+			verdict("close", "waits", model.VerdictAsks, "Close it?"), verdict("close", "done", model.VerdictAsks, "Close it?"), verdict("close", "stuck", model.VerdictAsks, "Close it?"),
 		},
-		Attention: map[string]bool{"waits": true, "done": true, "starts": true, "stuck": true},
 	}
 	rows, counts := Rows(overview(project("p", report)), Filter{}, t0)
 	assert.Equal(t, []string{"stuck", "done", "waits", "starts"}, names(rows), "shown without w, before what starts by itself")
+	assert.Equal(t, "asks: Close it?", rows[1].Why)
 	assert.Equal(t, []State{Stuck, NeedsYou, NeedsYou, Queued}, lo.Map(rows, func(row Row, _ int) State { return row.State }))
 	assert.Equal(t, map[State]int{Stuck: 1, NeedsYou: 2, Queued: 1, Waiting: 1}, counts)
 	assert.Equal(t, "needs you", rows[1].StateText())
-}
-
-func TestWhatAPersonShouldDo(t *testing.T) {
-	report := model.Report{
-		Verdicts: []model.Verdict{
-			verdict("fix", "told", model.VerdictWaits, "x", "x"), verdict("fix", "untold", model.VerdictWaits, "x", "x"), verdict("fix", "stuck", model.VerdictStuck, "failed"),
-		},
-		Attention: map[string]bool{"told": true, "untold": true, "stuck": true},
-		Todos:     map[string]string{"told": "close it", "stuck": "close it"},
-	}
-	rows, _ := Rows(overview(project("p", report)), Filter{}, t0)
-	assert.Equal(t, []string{"stuck: failed", "told: close it", "untold: needs x"}, lo.Map(rows, func(row Row, _ int) string { return row.Name + ": " + row.Why }))
-	rows, _ = Rows(overview(project("p", report)), Filter{Text: "close"}, t0)
-	assert.Equal(t, []string{"told"}, names(rows), "the filter finds the text")
 }
 
 func TestSettlingItems(t *testing.T) {
@@ -182,7 +169,6 @@ func TestSettlingItems(t *testing.T) {
 		Verdicts: []model.Verdict{
 			verdict("fix", "waits", model.VerdictWaits, "x", "x"), verdict("fix", "settles", model.VerdictSettling, "until 18:01"), verdict("fix", "starts", model.VerdictStart, ""),
 		},
-		Attention: map[string]bool{"settles": true},
 	}
 	view := overview(project("p", report))
 	rows, counts := Rows(view, Filter{}, t0)
@@ -245,12 +231,12 @@ func TestProjects(t *testing.T) {
 	never := app.ProjectView{Dir: "/never", Name: "never"}
 	damaged := app.ProjectView{Dir: "/bad", Name: "bad", Err: errors.New("report.json: broken")}
 	wrong := project("wrong", model.Report{ConfigError: "rules.hcl:1: x"})
-	offline := project("offline", model.Report{Sources: []model.SourceReport{{Name: "prs", Error: "no network", Next: t0.Add(time.Minute)}}})
+	offline := project("offline", model.Report{Triggers: []model.TriggerReport{{Name: "prs", Error: "no network", Next: t0.Add(time.Minute)}}})
 	stopped, silent := project("stopped", model.Report{}), project("silent", model.Report{})
 	stopped.Running = false
 	silent.Report.Time = t0.Add(-time.Hour)
 	good := sample().Projects[1]
-	good.Report.Sources = []model.SourceReport{{Name: "a", Next: t0.Add(3 * time.Minute), ItemIDs: []string{"1", "2"}}, {Name: "b", Next: t0.Add(40 * time.Second), ItemIDs: []string{"3"}}}
+	good.Report.Triggers = []model.TriggerReport{{Name: "a", Next: t0.Add(3 * time.Minute), ItemIDs: []string{"1", "2"}}, {Name: "b", Next: t0.Add(40 * time.Second), ItemIDs: []string{"3"}}}
 	good.Events = []model.Event{ended("work", "api#7", "exit 0")}
 
 	rows := Projects(overview(never, damaged, wrong, offline, stopped, silent, good), t0)

@@ -18,40 +18,40 @@ import (
 
 const defaultTimeout = 2 * time.Minute
 
-var _ core.Source = (*Source)(nil)
+var _ core.Trigger = (*Trigger)(nil)
 
-// Config has the settings of the Source.
+// Config has the settings of the Trigger.
 type Config struct {
 	Environ []string
 	Timeout time.Duration // of one poll, default 2 minutes
 }
 
-// Source runs the command of a source and reads the items it prints.
-type Source struct {
+// Trigger runs the command of a trigger and reads the items it prints.
+type Trigger struct {
 	logger *slog.Logger
 	cfg    Config
 }
 
-func New(logger *slog.Logger, cfg Config) *Source {
+func New(logger *slog.Logger, cfg Config) *Trigger {
 	if cfg.Timeout == 0 {
 		cfg.Timeout = defaultTimeout
 	}
-	return &Source{logger: logger.With("service", "source"), cfg: cfg}
+	return &Trigger{logger: logger.With("service", "trigger"), cfg: cfg}
 }
 
 // Poll returns an error when any part of the command fails, so a lost connection never looks like "no items".
-func (s *Source) Poll(ctx context.Context, src model.Source) ([]model.Item, error) {
+func (s *Trigger) Poll(ctx context.Context, src model.Trigger) ([]model.Item, error) {
 	output, err := shell.Command{
 		Text: src.Command, Dir: src.Dir, Environ: src.Identity.Environ(s.cfg.Environ), Private: src.Identity.Env, Timeout: s.cfg.Timeout,
 	}.Run(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("source %s: %w", src.Name, err)
+		return nil, fmt.Errorf("trigger %s: %w", src.Name, err)
 	}
 	items, err := decode(bytes.NewReader(output), src.ID)
 	if err != nil {
-		return nil, fmt.Errorf("source %s: %w", src.Name, err)
+		return nil, fmt.Errorf("trigger %s: %w", src.Name, err)
 	}
-	s.logger.DebugContext(ctx, "polled", "source", src.Name, "items", len(items))
+	s.logger.DebugContext(ctx, "polled", "trigger", src.Name, "items", len(items))
 	return items, nil
 }
 

@@ -24,8 +24,8 @@ import (
 	"github.com/dmalykh/fabrk/internal/services/loop"
 	registryfile "github.com/dmalykh/fabrk/internal/services/registry/file"
 	"github.com/dmalykh/fabrk/internal/services/runner/process"
-	"github.com/dmalykh/fabrk/internal/services/source/command"
 	statefile "github.com/dmalykh/fabrk/internal/services/state/file"
+	"github.com/dmalykh/fabrk/internal/services/trigger/command"
 	"github.com/dmalykh/fabrk/pkg/flock"
 	"github.com/dmalykh/fabrk/pkg/mask"
 	"github.com/dmalykh/fabrk/pkg/procs"
@@ -88,9 +88,9 @@ func New(cfg Config) (*App, error) {
 		runner:  runner,
 		state:   state,
 		tasks:   newManual(logger),
-		loop: loop.New(logger, sources{command: command.New(logger, command.Config{Environ: cfg.Environ}), drivers: drivers}, runner, state, engine.New(),
+		loop: loop.New(logger, triggers{command: command.New(logger, command.Config{Environ: cfg.Environ}), drivers: drivers}, runner, state, engine.New(),
 			channels{command: channelcommand.New(logger, channelcommand.Config{Environ: cfg.Environ}), drivers: talking},
-			loop.Config{Environ: cfg.Environ}),
+			loop.Config{}),
 	}, nil
 }
 
@@ -273,24 +273,24 @@ func (a *App) Answer(ctx context.Context, id, text string) error {
 	return a.state.AddRequest(ctx, model.Request{Question: id, Answer: text})
 }
 
-// AddTask adds a task to a source with the driver manual, and asks the loop to look at once.
-func (a *App) AddTask(ctx context.Context, source, title string) (id string, err error) {
-	id, err = a.tasks.AddTask(ctx, model.Source{Name: source, Dir: a.cfg.Dir}, title)
+// AddTask adds a task to a trigger with the driver manual, and asks the loop to look at once.
+func (a *App) AddTask(ctx context.Context, trigger, title string) (id string, err error) {
+	id, err = a.tasks.AddTask(ctx, model.Trigger{Name: trigger, Dir: a.cfg.Dir}, title)
 	if err != nil {
 		return "", err
 	}
-	if err := a.state.AddRequest(ctx, model.Request{Source: source}); err != nil {
+	if err := a.state.AddRequest(ctx, model.Request{Trigger: trigger}); err != nil {
 		return id, fmt.Errorf("%s is added, but it is only seen at the next poll: %w", id, err)
 	}
 	return id, nil
 }
 
-// RemoveTask takes a task out of its source. Its command goes on when it runs.
-func (a *App) RemoveTask(ctx context.Context, source, id string) error {
-	if err := a.tasks.RemoveTask(ctx, model.Source{Name: source, Dir: a.cfg.Dir}, id); err != nil {
+// RemoveTask takes a task out of its trigger. Its command goes on when it runs.
+func (a *App) RemoveTask(ctx context.Context, trigger, id string) error {
+	if err := a.tasks.RemoveTask(ctx, model.Trigger{Name: trigger, Dir: a.cfg.Dir}, id); err != nil {
 		return err
 	}
-	if err := a.state.AddRequest(ctx, model.Request{Source: source}); err != nil {
+	if err := a.state.AddRequest(ctx, model.Request{Trigger: trigger}); err != nil {
 		return fmt.Errorf("%s is removed, but this is only seen at the next poll: %w", id, err)
 	}
 	return nil
@@ -300,6 +300,9 @@ func (a *App) RemoveTask(ctx context.Context, source, id string) error {
 func (a *App) Warnings(ctx context.Context) []string {
 	var warnings []string
 	for _, rule := range a.project.Rules {
+		if rule.Workdir == nil {
+			continue // it runs nothing
+		}
 		workdir, err := rule.Workdir.Render(model.Item{Raw: []byte("{}")}, model.NewRunID())
 		if err != nil {
 			continue // depends on the item

@@ -99,7 +99,7 @@ identity "writer" {
 identity "reviewer" {
   env = { GH_TOKEN = var.reviewer }
 }
-source "items" {
+trigger "items" {
   id       = item.id
   identity = identity.writer
   every    = "200ms"
@@ -110,7 +110,7 @@ source "items" {
 func rule(name, identity, lines string) string {
 	return fmt.Sprintf(`
 rule "%s" {
-  source   = source.items
+  trigger  = trigger.items
   identity = identity.%s
   workdir  = "."
   %s

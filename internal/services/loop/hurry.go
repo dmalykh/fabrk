@@ -8,7 +8,7 @@ import (
 	"github.com/dmalykh/fabrk/internal/core/model"
 )
 
-// hurry returns the rules that a person wants to run now, as soon as their source was asked again.
+// hurry returns the rules that a person wants to run now, as soon as their trigger was asked again.
 func (s *session) hurry() map[string]bool {
 	ready := map[string]bool{}
 	for name, since := range s.hurried {
@@ -17,7 +17,7 @@ func (s *session) hurry() map[string]bool {
 			delete(s.hurried, name)
 			continue
 		}
-		if !s.sources[rule.Source].asked.Before(since) {
+		if !s.triggers[rule.Trigger].asked.Before(since) {
 			ready[name] = true
 		}
 	}
@@ -37,8 +37,8 @@ func (s *session) tellHurried(ctx context.Context, hurry map[string]bool, before
 			continue
 		}
 		delete(s.hurried, rule.Name)
-		text := "the source " + rule.Source + " cannot be asked"
-		if s.sources[rule.Source].err == "" {
+		text := "the trigger " + rule.Trigger + " cannot be asked"
+		if s.triggers[rule.Trigger].err == "" {
 			text = hurriedText(after[rule.Name]-before[rule.Name], lo.Filter(verdicts, func(verdict model.Verdict, _ int) bool { return verdict.Rule == rule.Name }))
 		}
 		s.history.add(ctx, model.Event{Type: model.EventNow, Rule: rule.Name, Identity: rule.Identity.Name, Reason: text})

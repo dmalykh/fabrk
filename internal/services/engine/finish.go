@@ -65,27 +65,39 @@ func (e *Engine) Retry(in model.Snapshot, request model.Request) model.Decision 
 	d := newDecision(in)
 	entry := d.entry(request.Rule, request.ItemID)
 	rule, known := d.rule(request.Rule)
-	if !known || !request.Force && entry.Stuck == "" || request.Force && !d.canStart(rule, request.ItemID) {
+	if !known || rule.Question != nil || !request.Force && entry.Stuck == "" || request.Force && !d.canStart(rule, request.ItemID) {
 		return d.result()
 	}
+	if question, open := entry.Open(); open && question.Kind == model.AskedStuck {
+		entry = d.withdraw(entry)
+	}
 	entry.Forced = request.Force
-	if entry.StuckOnMax || request.Force && reachedMax(rule, entry) {
+	if request.Force && reachedMax(rule, entry) {
 		entry.Finished = 0
 	}
-	entry.Stuck, entry.StuckOnMax = "", false
-	entry.Failures, entry.LastFailure, entry.RetryAt = 0, "", time.Time{}
+	entry = free(entry)
 	d.setEntry(request.Rule, request.ItemID, entry)
 	return d.result()
 }
 
-// canStart is false for an item that runs, or that its source does not have. A wish for one would come true at a moment that nobody expects.
+// free lets a rule that gave up begin a new count.
+func free(entry model.Entry) model.Entry {
+	if entry.StuckOnMax {
+		entry.Finished = 0
+	}
+	entry.Stuck, entry.StuckOnMax = "", false
+	entry.Failures, entry.LastFailure, entry.RetryAt = 0, "", time.Time{}
+	return entry
+}
+
+// canStart is false for an item that runs, or that its trigger does not have. A wish for one would come true at a moment that nobody expects.
 func (d *decision) canStart(rule model.Rule, itemID string) bool {
 	if lo.ContainsBy(d.in.Active, func(run model.Run) bool {
 		return run.ItemID == itemID && (run.Rule == rule.Name || !model.SameGroup(run.Rule, rule.Name))
 	}) {
 		return false
 	}
-	poll, polled := d.in.Polls[rule.Source]
+	poll, polled := d.in.Polls[rule.Trigger]
 	return !polled || lo.ContainsBy(poll.Items, func(item model.Item) bool { return item.ID == itemID })
 }
 
@@ -135,9 +147,13 @@ func (d *decision) fail(rule model.Rule, item model.Item, key string, entry mode
 	return entry
 }
 
+// stick gives up. With a channel a person hears of it there, and an answer starts the item again.
 func (d *decision) stick(rule model.Rule, item model.Item, key string, entry model.Entry, reason string) model.Entry {
 	entry.Stuck = reason
 	d.actions = append(d.actions, model.Action{Kind: model.ActionStuck, Rule: rule, Item: item, Key: key, Reason: reason})
+	if rule.Ask != "" {
+		entry.Questions = append(slices.Clone(entry.Questions), d.newQuestion(rule, item, model.AskedStuck, rule.Name+" gave up: "+reason+". An answer here starts it again."))
+	}
 	return entry
 }
 

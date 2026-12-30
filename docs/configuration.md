@@ -7,11 +7,12 @@ All fields of fabrk, with examples. The fields that the drivers give are in [git
 - [Top level](#top-level)
 - [`variable`](#variable)
 - [`identity`](#identity)
-- [`source`](#source)
+- [`trigger`](#trigger)
 - [`rule`](#rule)
 - [`channel`](#channel)
 - [Expressions](#expressions)
 - [What a command gets](#what-a-command-gets)
+- [Old names](#old-names)
 - [Recipes](#recipes)
 
 ## A complete example
@@ -37,13 +38,13 @@ identity "reviewer" {
   env = { GH_TOKEN = var.reviewer_token }
 }
 
-source "issues" {
+trigger "issues" {
   driver   = "github"
   query    = "org:my-org is:issue is:open"
   identity = identity.writer
   every    = "5m"
 }
-source "prs" {
+trigger "prs" {
   driver   = "github"
   query    = "org:my-org is:pr is:open draft:false author:writer-bot"
   reviewer = "reviewer-bot"
@@ -52,7 +53,7 @@ source "prs" {
 }
 
 rule "build" {
-  source   = source.issues
+  trigger  = trigger.issues
   identity = identity.writer
   workdir  = "~/work/my-org"
   run      = "claude -p 'Implement ${item.url} and open a PR that says Closes #${item.number}'"
@@ -63,7 +64,7 @@ rule "build" {
 }
 
 rule "review" {
-  source   = source.prs
+  trigger  = trigger.prs
   identity = identity.reviewer
   workdir  = "~/work/my-org"
   run      = "claude -p 'Review ${item.url} and post one GitHub review'"
@@ -96,13 +97,11 @@ Times are texts like `"90s"`, `"5m"` or `"1h30m"`.
 | `max_parallel` | `3` | How many commands run at once, for all rules together. Interactive rules do not count |
 | `retry_pauses` | `["1m", "5m", "15m"]` | How long to wait before a failed run starts again. The last one repeats |
 | `close_after` | `"3m"` | How long a command may go on after `done_when` turned true |
-| `on_stuck` | none | A command that runs once when fabrk gives up on an item. It can use `item` and `var` |
 
 ```hcl
 max_parallel = 6
 retry_pauses = ["1m", "10m"]
 close_after  = "10m"
-on_stuck     = "gh issue comment ${item.url} --body 'fabrk gave up on this'"
 ```
 
 ## `variable`
@@ -144,7 +143,7 @@ api_key = "..."
 
 ## `identity`
 
-Whose account a command uses: a named set of environment variables. Every source and rule names one.
+Whose account a command uses: a named set of environment variables. Every trigger, every channel and every rule with a command names one.
 
 | Field | Default | Meaning |
 |---|---|---|
@@ -164,46 +163,34 @@ identity "me" {}
 
 This is where secrets go. A command also gets the environment of fabrk itself, without any `FABRK_VAR_*`.
 
-## `source`
+## `trigger`
 
-Where items come from. Several rules can use one source, and it is polled once for all of them.
+Where items come from. Several rules can use one trigger, and it is polled once for all of them.
 
 | Field | Required | Meaning |
 |---|---|---|
 | `identity` | yes | Whose account asks |
 | `every` | yes | Time between two polls |
-| `driver` | this or `command` | A built-in source: [`github`](github.md), [`linear`](linear.md), or [`manual`](manual.md) for tasks that you add by hand |
+| `driver` | this or `command` | A built-in trigger: [`github`](github.md), [`linear`](linear.md), or [`manual`](manual.md) for tasks that you add by hand |
 | `command` | this or `driver` | A command that prints the items as JSON. It runs in the project directory |
 | `id` | with `command` | What identifies an item. Only one run per `id` works at a time, except for the entries of one `for_each`. A driver knows it |
 | `type` | no | What kind of thing an item is, for the screen: a column and a filter. For example `"ticket"` or `item.kind`. Without it: the type that the driver gives |
-| `parent` | no | The `id` of the item that this one belongs to, for example `item.parent_id`. The screen then shows it under that item. It may come from another source of the same configuration. Without it: the parent that the driver gives |
-| `attention` | no | A condition: the item waits for a person. Then the screen shows it as "needs you", in its own color and near the top. For example `item.status == "Blocked"`. It never starts or stops anything. For a question of a rule use [`ask`](#channel), which needs no `attention` |
-| `attention_text` | no | Needs `attention`. What the person should do, for example `"ask ${item.assignee}"`. The screen shows it in the column `WHY` and on the page of the item. With `condition ? "one text" : "another"` it can differ from item to item. Without it, `WHY` has the first false condition, as for other items |
+| `parent` | no | The `id` of the item that this one belongs to, for example `item.parent_id`. The screen then shows it under that item. It may come from another trigger of the same configuration. Without it: the parent that the driver gives |
+| `filter` | no | A condition on `item`. An item for which it is false does not exist for any rule, nor on the screen. Without it: all items |
 | `name` | no | A short name for people, for example `"${item.repo}#${item.number}"`. It is only shown, never used to decide. Without it: the name that the driver gives, or else the `id` |
 
 When an item has a field `url`, or its `id` is a link, `o` on the screen opens that page in the browser.
 
-To see such items, the source must give them. So do not take them out in the query, but in `when` of the rules:
+`filter` takes out what no rule may ever see. It counts as gone, so fabrk forgets it after two polls. For everything else use `when` in a rule, because the screen then says why the item waits.
 
-```hcl
-source "prs" {
-  # …
-  attention      = contains(item.labels, "needs-design")
-  attention_text = "add a design, then take the label away"
-}
-
-rule "review" {
-  # …
-  when = item.needs_review && !contains(item.labels, "needs-design")
-}
-```
+A trigger gives the current state of its items, and nothing else. What happens with them is in the rules.
 
 ### With a driver
 
 All other fields of the block are settings of the driver. For `github` these are `query`, `reviewer` and `project`, see [github.md](github.md). For `linear` it is `issues` or `projects`, see [linear.md](linear.md). `manual` has none.
 
 ```hcl
-source "prs" {
+trigger "prs" {
   driver   = "github"
   query    = "repo:my-org/backend is:pr is:open"
   identity = identity.me
@@ -216,7 +203,7 @@ source "prs" {
 The command prints one JSON array, or one object after another. Every key of an object is a field of `item`.
 
 ```hcl
-source "tickets" {
+trigger "tickets" {
   id       = item.key
   command  = "./tickets.sh | jq '[.[] | {key, status, assignee}]'"
   identity = identity.me
@@ -234,10 +221,11 @@ What to do with an item. When several rules want the same item, the first one in
 
 | Field | Default | Meaning |
 |---|---|---|
-| `source` | required | Where the items come from, as `source.<name>` |
-| `identity` | required | Whose account the command uses, as `identity.<name>` |
-| `workdir` | required | The directory of the command. It must exist. `~` works, and a relative path starts at the project directory |
-| `run` | required | The command, started with `bash -c` |
+| `trigger` | required | Where the items come from, as `trigger.<name>` |
+| `identity` | with `run` | Whose account the command uses, as `identity.<name>` |
+| `workdir` | with `run` | The directory of the command. It must exist. `~` works, and a relative path starts at the project directory |
+| `run` | this or `question` | The command, started with `bash -c` |
+| `question` | this or `run` | A [text for a person](#question), instead of a command |
 | `when` | `true` | Start only when this is true |
 | `key` | the `id` | Which version of the item this is. Each version is handled once |
 | `done_when` | none | The work is finished when this is true. Without it, when the command ends with exit code 0 |
@@ -249,7 +237,7 @@ What to do with an item. When several rules want the same item, the first one in
 | `interactive` | `false` | A session with a person: no timeout by default, and not counted in the top-level `max_parallel` |
 | `stop` | none | A command that ends the session, when stopping the process is not enough |
 | `for_each` | none | A map, or a list of texts: the rule runs once for each entry, all at the same time |
-| `ask` | none | Who gets the questions of this rule, as `channel.<name>`. Without it they are only on the screen and in `fabrk answer` ([channels.md](channels.md)) |
+| `ask` | none | Who gets the questions of this rule, as `channel.<name>`, and hears when it gives up. Without it they are only on the screen and in `fabrk answer` ([channels.md](channels.md)) |
 
 ### `when`
 
@@ -304,14 +292,28 @@ settle = "2m"
 
 `retries` is for runs that **fail**. They start again after the `retry_pauses`, and the count starts again with a new `key`.
 
-`max_runs` is for runs that **succeed**, and stops loops where a reviewer and a writer never agree. Its count starts again only when the item leaves the source for at least two polls and comes back.
+`max_runs` is for runs that **succeed**, and stops loops where a reviewer and a writer never agree. Its count starts again only when the item leaves the trigger for at least two polls and comes back.
 
 ```hcl
 retries  = 1
 max_runs = 6
 ```
 
-In both cases the item is then stuck: the screen shows it, `on_stuck` runs once, and nothing starts until `r` in the screen or a new `key`.
+In both cases the item is then stuck: the screen shows it, and nothing starts until `r` in the screen or a new `key`. With [`ask`](channels.md#when-a-rule-gives-up) the rule also tells a person, and then waits for the answer or `r`.
+
+### `question`
+
+For work that only a person can do. The item needs you while `when` is true:
+
+```hcl
+rule "close-epic" {
+  trigger  = trigger.issues
+  when     = item.sub_issues > 0 && item.open_sub_issues == 0
+  question = "All sub-issues are closed: release if planned, then close the epic"
+}
+```
+
+Such a rule runs nothing. So it has only `trigger`, `when`, `key`, `settle`, `for_each` and `ask`, and it does not hold back the other rules. More in [channels.md](channels.md#a-rule-that-only-asks).
 
 ### `max_parallel`
 
@@ -327,7 +329,7 @@ For a session where you talk to the agent. It stays open until `done_when` is tr
 
 ```hcl
 rule "build" {
-  source      = source.issues
+  trigger     = trigger.issues
   identity    = identity.writer
   workdir     = "~/work/my-org"
   interactive = true
@@ -348,7 +350,7 @@ One rule, several commands at the same time for the same item:
 
 ```hcl
 rule "test" {
-  source   = source.prs
+  trigger  = trigger.prs
   identity = identity.me
   workdir  = "~/work/REPO"
   run      = "./test.sh ${each.value} ${item.head_sha}"
@@ -371,7 +373,7 @@ What the other rules did for the same item, for a rule that comes after them:
 
 ```hcl
 rule "publish" {
-  source   = source.prs
+  trigger  = trigger.prs
   identity = identity.me
   workdir  = "~/work/REPO"
   run      = "jq .test \"$FABRK_RUNS\" | ./publish.sh"
@@ -388,12 +390,12 @@ rule "publish" {
 
 For a rule with `for_each` there is one more name, `runs.test.linux.ok`, or all of them in a `for`, as above.
 
-- `runs` works in `when`, `done_when`, `run`, `stop` and `workdir`, and only for other rules with the same `source`.
+- `runs` works in `when`, `done_when`, `run`, `stop`, `workdir` and `question`, and only for other rules with the same `trigger`.
 - A condition about a `result` that does not exist yet is false, whatever it says. The screen shows `runs.triage is not finished`.
 - It is about the `key` that the other rule has now. After a new commit, `runs.test.linux.ok` is false until the new commit was tested. Give both rules the same `key`, or the later one handles the item only once.
 - When `when` of the other rule turns false, fabrk forgets what that rule did, and also its result.
 - **In a command, read results from the file `$FABRK_RUNS`.** It has the same names as JSON, without the own rule. A result in `${...}` has the same limits as a value of an item.
-- A result larger than 1 MB makes the run fail. fabrk keeps results only when a rule of the source uses `runs` or `FABRK_RUNS`; it does not look into scripts.
+- A result larger than 1 MB makes the run fail. fabrk keeps results only when a rule of the trigger uses `runs` or `FABRK_RUNS`; it does not look into scripts.
 
 ## `channel`
 
@@ -425,9 +427,9 @@ rule "build" {
 
 | Name | Where | What |
 |---|---|---|
-| `item.<field>` | `id`, `when`, `done_when`, `key`, `run`, `stop`, `workdir`, `on_stuck` | A field of the item |
+| `item.<field>` | `id`, `when`, `done_when`, `key`, `run`, `stop`, `workdir`, `question`, `filter` | A field of the item |
 | `run.id` | `run`, `stop`, `workdir` | 12 letters and digits, different for each run |
-| `runs.<rule>` | `when`, `done_when`, `run`, `stop`, `workdir` | What [other rules](#runs) did for the item |
+| `runs.<rule>` | `when`, `done_when`, `run`, `stop`, `workdir`, `question` | What [other rules](#runs) did for the item |
 | `each.key`, `each.value` | everywhere in a rule with [`for_each`](#for_each) where `item` works | Its entry |
 | `var.<name>` | everywhere, except inside a `variable` | A variable |
 
@@ -453,7 +455,7 @@ Operators are those of HCL: `==`, `!=`, `<`, `>`, `<=`, `>=`, `&&`, `||`, `!`, a
 
 A field that an item does not have is an error, and the screen shows it. Use `try(item.milestone, "")` for a field that is sometimes missing.
 
-**Values in commands.** An item value in `run`, `stop`, `workdir` or `on_stuck` may contain only letters, digits and `. _ : / # @ -`, and may not start with `#` or `-`. So the title of an issue can never become a command. Read such texts from `FABRK_ITEM`.
+**Values in commands.** An item value in `run`, `stop` or `workdir` may contain only letters, digits and `. _ : / # @ -`, and may not start with `#` or `-`. So the title of an issue can never become a command. Read such texts from `FABRK_ITEM`.
 
 ## What a command gets
 
@@ -462,7 +464,7 @@ A field that an item does not have is an error, and the screen shows it. Use `tr
 | `FABRK_ITEM` | The whole item as JSON |
 | `FABRK_RUN_ID` | The same as `run.id` |
 | `FABRK_RULE` | Name of the rule, with `for_each` like `test[linux]` |
-| `FABRK_RUNS` | A file with what the other rules did, as JSON. Only when a rule of the source uses [`runs`](#runs) |
+| `FABRK_RUNS` | A file with what the other rules did, as JSON. Only when a rule of the trigger uses [`runs`](#runs) |
 | `FABRK_QUESTION` | A file for a [question to a person](channels.md). When the command writes one, the rule waits for the answer and then runs again |
 | `FABRK_ANSWERS` | A file with the answers that the item got so far, as JSON. `[]` when there are none |
 | `FABRK_OUTPUT` | A file for the result. The screen shows it after the run, or stdout and stderr when the command did not write it |
@@ -473,12 +475,23 @@ run = "jq -r .title <<<\"$FABRK_ITEM\" > \"$FABRK_OUTPUT\""
 
 A dollar sign before a name, as here, is for the shell. `${...}` is for fabrk. To give `${...}` to the shell, write `$${...}`.
 
+## Old names
+
+fabrk says what to write instead when it finds one of these.
+
+| Before | Now |
+|---|---|
+| `source "x"`, `source = source.x` | `trigger "x"`, `trigger = trigger.x` |
+| `attention`, `attention_text` in a source | A rule with that `when` and a [`question`](#question) |
+| `question_label`, `questions`, `owner` in a source | A [`channel`](#channel), and `ask` in the rule |
+| `on_stuck` | `ask` in the rule |
+
 ## Recipes
 
 **Stop an item with a label.** Leave it out in the query. When a person removes the label, the item comes back and all counts start again.
 
 ```hcl
-source "prs" {
+trigger "prs" {
   driver   = "github"
   query    = "org:my-org is:pr is:open -label:needs-human"
   identity = identity.writer
@@ -486,13 +499,26 @@ source "prs" {
 }
 ```
 
-**Tell a person when something is stuck,** and stop until they acted. The label must exist in the repo:
+**Tell a person when something is stuck,** and start again after the answer. This needs a [`channel`](#channel):
 
 ```hcl
-on_stuck = "gh issue edit ${item.url} --add-label needs-human"
+rule "build" {
+  # …
+  ask = channel.owner
+}
 ```
 
-**Start from a board** instead of a label. The source needs `project`, the number of the board:
+**Tell a person what only a person can do,** such as an issue that waits for a design:
+
+```hcl
+rule "design" {
+  trigger  = trigger.issues
+  when     = contains(item.labels, "needs-design")
+  question = "Add a design to ${item.url}, then take the label away"
+}
+```
+
+**Start from a board** instead of a label. The trigger needs `project`, the number of the board:
 
 ```hcl
 when = item.status == "In Progress" && contains(item.assignees, "writer-bot")
@@ -502,7 +528,7 @@ when = item.status == "In Progress" && contains(item.assignees, "writer-bot")
 
 ```hcl
 rule "merge" {
-  source   = source.prs
+  trigger  = trigger.prs
   identity = identity.reviewer
   workdir  = "~/work/my-org"
   run      = "gh pr merge ${item.url} --squash --match-head-commit ${item.head_sha}"
@@ -511,17 +537,17 @@ rule "merge" {
 }
 ```
 
-**Work on something that is in no source.** Add it by hand with `fabrk task "Fix the login"` or `n` on the screen. The [`manual`](manual.md) driver gives it to a rule:
+**Work on something that is in no trigger.** Add it by hand with `fabrk task "Fix the login"` or `n` on the screen. The [`manual`](manual.md) driver gives it to a rule:
 
 ```hcl
-source "tasks" {
+trigger "tasks" {
   driver   = "manual"
   identity = identity.writer
   every    = "1h"
 }
 
 rule "do-task" {
-  source   = source.tasks
+  trigger  = trigger.tasks
   identity = identity.writer
   workdir  = "~/work/my-org/backend"
   run      = <<-EOT

@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dmalykh/fabrk/internal/core/model"
+	"github.com/dmalykh/fabrk/testing/mock"
 )
 
 // asks ends the active run with a question.
@@ -140,4 +141,136 @@ func TestQuestionStaysWhenTheItemLeaves(t *testing.T) {
 	w.pass(keepQuestions + time.Minute).poll().decide()
 	assert.Empty(t, w.State.Entries["first"])
 	assert.Equal(t, []string{"run0"}, closing(w.State))
+}
+
+// asksItself is a rule with a question instead of a command.
+func asksItself(name string) model.Rule {
+	result := rule(name)
+	result.Question = mock.Template(func(item model.Item, _ string) (string, error) { return "close " + read(item).Key + "?", nil })
+	return result
+}
+
+func only(t *testing.T, state model.State) model.Question {
+	t.Helper()
+	questions := state.Asking()
+	require.Len(t, questions, 1)
+	return questions[0]
+}
+
+func TestRuleThatOnlyAsks(t *testing.T) {
+	w := newWorld(asksItself("close"), rule("work")).poll(wanted("a", "1"))
+	decision := w.decide()
+	assert.Equal(t, []string{"work/a"}, starts(decision), "it holds back no other rule")
+	assert.Equal(t, model.VerdictAsks, verdict(t, decision, "close", "a").State)
+	asked := only(t, w.State)
+	assert.Equal(t, "close 1?", asked.Text)
+	assert.Equal(t, 1, lo.CountBy(decision.Actions, func(action model.Action) bool { return action.Kind == model.ActionAsk }))
+	assert.Len(t, asked.ID, 12)
+
+	decision = w.poll(wanted("a", "2")).decide()
+	assert.Empty(t, decision.Actions, "asked once")
+	assert.Equal(t, asked.ID, only(t, w.State).ID)
+	assert.Equal(t, "close 2?", only(t, w.State).Text, "nobody got it yet")
+
+	w.answers(asked.ID, "yes")
+	assert.Empty(t, w.State.Asking())
+	decision = w.poll(wanted("a", "2")).decide()
+	assert.Equal(t, model.VerdictDone, verdict(t, decision, "close", "a").State)
+	w.poll(wanted("a", "3")).decide()
+	assert.NotEqual(t, asked.ID, only(t, w.State).ID, "another key is another question")
+}
+
+func TestQuestionOfARuleGoesWithItsCondition(t *testing.T) {
+	w := newWorld(asksItself("close")).poll(wanted("a", "1"))
+	w.decide()
+	asked := only(t, w.State)
+	w.sent("close", "a").poll(wanted("a", "2")).decide()
+	assert.Equal(t, "close 1?", only(t, w.State).Text, "a person has read it already")
+	w.poll(item("a", fields{Key: "1"})).decide()
+	assert.Empty(t, w.State.Asking())
+	assert.Equal(t, []string{asked.ID}, closing(w.State))
+	w.poll(wanted("a", "1")).decide()
+	only(t, w.State)
+	w.poll().decide()
+	w.poll().decide()
+	assert.Empty(t, w.State.Asking(), "the item is gone, and no channel can be the reason")
+}
+
+func TestQuestionOfARuleWaitsForAFreshPoll(t *testing.T) {
+	w := newWorld(asksItself("close"), rule("work")).poll(item("a", fields{}))
+	w.poll(wanted("a", "1"))
+	w.Config.Rules = w.Config.Rules[1:]
+	w.decide()
+	w.exit(0)
+	w.Config.Rules = []model.Rule{asksItself("close")}
+	assert.Equal(t, model.VerdictPoll, verdict(t, w.decide(), "close", "a").State)
+	assert.Empty(t, w.State.Asking())
+}
+
+// gaveUp is a world whose rule failed too often and asks a person.
+func gaveUp(t *testing.T) *world {
+	t.Helper()
+	first := rule("first")
+	first.Ask, first.Retries = "owner", 0
+	w := newWorld(first, rule("second")).poll(wanted("a", "1"))
+	w.decide()
+	w.exit(1)
+	assert.Equal(t, "first gave up: failed 1 times, last: run run0: exit 1. An answer here starts it again.", only(t, w.State).Text)
+	return w
+}
+
+func TestStuckItemAsks(t *testing.T) {
+	w := gaveUp(t)
+	decision := w.poll(wanted("a", "1")).decide()
+	assert.Equal(t, model.VerdictStuck, verdict(t, decision, "first", "a").State)
+	assert.Equal(t, []string{"second/a"}, starts(decision), "the other rules go on")
+	w.exit(0)
+
+	// Its channel can change the item. Without this the rule would fail and ask again for ever.
+	for _, now := range []model.Item{wanted("a", "2"), item("a", fields{Key: "1"})} {
+		decision = w.poll(now).decide()
+		assert.Equal(t, model.VerdictStuck, verdict(t, decision, "first", "a").State)
+		for _, start := range starts(decision) {
+			assert.NotEqual(t, "first/a", start)
+		}
+		w.Active = nil
+	}
+	w.answers(only(t, w.State).ID, "use the other token")
+	decision = w.poll(wanted("a", "1")).decide()
+	require.Equal(t, "first/a", starts(decision)[0])
+	assert.Equal(t, "use the other token", decision.Actions[0].Said[0].Answer)
+}
+
+func TestStuckQuestionEndsWithoutAnAnswer(t *testing.T) {
+	w := gaveUp(t).sent("first", "a")
+	id := only(t, w.State).ID
+	w.State = w.engine.Retry(w.Snapshot, model.Request{Rule: "first", ItemID: "a"}).State
+	assert.Empty(t, w.State.Asking())
+	assert.Equal(t, []string{id}, closing(w.State))
+	assert.Equal(t, "first/a", starts(w.poll(wanted("a", "1")).decide())[0])
+
+	w = gaveUp(t)
+	w.Config.Rules[0].DoneWhen = doneWhen
+	decision := w.poll(item("a", fields{Key: "1", When: true, Done: true})).decide()
+	assert.Equal(t, model.VerdictDone, verdict(t, decision, "first", "a").State)
+	assert.Empty(t, w.State.Asking())
+}
+
+func TestMaxRunsAsks(t *testing.T) {
+	first := rule("first")
+	first.Ask, first.MaxRuns = "owner", 1
+	w := newWorld(first).poll(wanted("a", "1"))
+	w.decide()
+	w.exit(0)
+	w.poll(wanted("a", "2")).decide()
+	asked := only(t, w.State)
+	assert.Contains(t, asked.Text, "max_runs reached: 1 runs")
+	w.answers(asked.ID, "go on")
+	assert.Equal(t, []string{"first/a"}, starts(w.poll(wanted("a", "2")).decide()))
+	w.exit(0)
+	w.poll(wanted("a", "3")).decide()
+	only(t, w.State)
+	w.Config.Rules[0].MaxRuns = 5
+	assert.Equal(t, []string{"first/a"}, starts(w.poll(wanted("a", "3")).decide()), "the limit was raised")
+	assert.Empty(t, w.State.Asking())
 }

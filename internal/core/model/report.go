@@ -18,7 +18,7 @@ const (
 	EventReload EventType = "reload"
 	EventRetry  EventType = "retry" // a person asked for it
 	EventNow    EventType = "now"   // a person asked for a rule, and this is what happened
-	EventAsk    EventType = "ask"   // a run ended with a question
+	EventAsk    EventType = "ask"   // a run ended with a question, or a rule has one
 	EventAnswer EventType = "answer"
 )
 
@@ -45,15 +45,13 @@ type Report struct {
 	ConfigLoaded time.Time
 	ConfigError  string // the last change could not be used
 	MaxParallel  int
-	Sources      []SourceReport
-	Verdicts     []Verdict // every item with every rule of its source
+	Triggers     []TriggerReport `json:"Sources"` // the name in the files of older versions
+	Verdicts     []Verdict       // every item with every rule of its trigger
 	Active       []Run
 	Titles       map[string]string `json:",omitempty"` // item id; only items that have one
 	Types        map[string]string `json:",omitempty"` // item id; only items that have one
 	Links        map[string]string `json:",omitempty"` // too
 	Parents      map[string]string `json:",omitempty"` // item id, id of its parent; only items that have one
-	Attention    map[string]bool   `json:",omitempty"` // item id; only items that wait for a person
-	Todos        map[string]string `json:",omitempty"` // item id, what the person should do; only for items in Attention
 	Questions    []QuestionReport  `json:",omitempty"` // the open ones, the oldest first
 	Rules        []RuleReport      `json:",omitempty"`
 }
@@ -64,6 +62,7 @@ type QuestionReport struct {
 	Rule    string
 	ItemID  string
 	Name    string `json:",omitempty"` // of the item, for people
+	Final   bool   `json:",omitempty"` // nothing starts after the answer
 	Text    string // can have many lines
 	Asked   time.Time
 	Channel string `json:",omitempty"` // that delivered it
@@ -73,7 +72,7 @@ type QuestionReport struct {
 // RuleReport is a rule as the loop uses it now.
 type RuleReport struct {
 	Name     string
-	Source   string
+	Trigger  string `json:"Source"` // the name in the files of older versions
 	Identity string
 	DoneWhen bool `json:",omitempty"` // the end of its command alone does not finish the work
 
@@ -85,10 +84,11 @@ type RuleReport struct {
 	MaxParallel int    // 0 in a report of an older version
 	Interactive bool   `json:",omitempty"`
 	Ask         string `json:",omitempty"` // name of its channel
+	OnlyAsks    bool   `json:",omitempty"` // it has a question instead of a command
 }
 
-// SourceReport is the current picture of a source.
-type SourceReport struct {
+// TriggerReport is the current picture of a trigger.
+type TriggerReport struct {
 	Name    string
 	Error   string // of the last poll
 	Polled  time.Time

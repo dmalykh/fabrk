@@ -19,7 +19,7 @@ import (
 func poll(t *testing.T, cfg Config, dir, command string) ([]model.Item, error) {
 	t.Helper()
 	cfg.Environ = append(cfg.Environ, "PATH=/usr/bin:/bin", "FABRK_VAR_x=secret")
-	return New(slog.New(slog.DiscardHandler), cfg).Poll(t.Context(), model.Source{
+	return New(slog.New(slog.DiscardHandler), cfg).Poll(t.Context(), model.Trigger{
 		Name:     "prs",
 		Command:  command,
 		Dir:      dir,
@@ -81,7 +81,7 @@ func TestPollErrorHasStderrWithoutToken(t *testing.T) {
 	assert.ErrorContains(t, err, "exit status 3")
 }
 
-func TestPollRunsInSourceDir(t *testing.T) {
+func TestPollRunsInTriggerDir(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "items.json"), []byte(`[{"url":"a"}]`), 0o600))
 	items, err := poll(t, Config{}, dir, "cat items.json")

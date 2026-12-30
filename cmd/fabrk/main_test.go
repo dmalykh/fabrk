@@ -24,14 +24,14 @@ variable "token" {
 identity "me" {
   env = { TOKEN = var.token }
 }
-source "issues" {
+trigger "issues" {
   id       = item.id
   identity = identity.me
   every    = "5m"
   command  = "touch polled; cat items.json"
 }
 rule "implement" {
-  source   = source.issues
+  trigger  = trigger.issues
   identity = identity.me
   workdir  = "."
   when     = contains(item.labels, "ready") && length(item.blocked_by) == 0
@@ -39,7 +39,7 @@ rule "implement" {
   run      = "echo done"
 }
 rule "close" {
-  source    = source.issues
+  trigger    = trigger.issues
   identity  = identity.me
   workdir   = "."
   done_when = item.closed
@@ -95,7 +95,7 @@ func TestValidateOK(t *testing.T) {
 	c := newTerminal(t)
 	code, out, _ := c.call("validate", c.project("one", rules))
 	assert.Equal(t, 0, code)
-	for _, want := range []string{"one: ok, 1 source, 2 rules", "issues", "every 5m", "implement", "as me", `when contains(item.labels, "ready") && length(item.blocked_by) == 0`, "always", "done when item.closed"} {
+	for _, want := range []string{"one: ok, 1 trigger, 2 rules", "issues", "every 5m", "implement", "as me", `when contains(item.labels, "ready") && length(item.blocked_by) == 0`, "always", "done when item.closed"} {
 		assert.Contains(t, out, want)
 	}
 	assert.NotContains(t, out, "s3cret")

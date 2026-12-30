@@ -13,32 +13,32 @@ import (
 
 const voting = `
 identity "me" {}
-source "tasks" {
+trigger "tasks" {
   id       = item.id
   identity = identity.me
   every    = "2m"
   command  = "cat tasks.json"
 }
-source "others" {
+trigger "others" {
   id       = item.id
   identity = identity.me
   every    = "2m"
   command  = "cat others.json"
 }
 rule "triage" {
-  source   = source.tasks
+  trigger  = trigger.tasks
   identity = identity.me
   workdir  = "."
   run      = "true"
 }
 rule "elsewhere" {
-  source   = source.others
+  trigger  = trigger.others
   identity = identity.me
   workdir  = "."
   run      = "true"
 }
 rule "ask" {
-  source   = source.tasks
+  trigger  = trigger.tasks
   identity = identity.me
   workdir  = "."
   for_each = { claude = "claude -p", agy = "agy -p" }
@@ -50,7 +50,7 @@ rule "ask" {
 func vote(lines string) map[string]string {
 	return map[string]string{"fabrk.hcl": voting + `
 rule "decide" {
-  source   = source.tasks
+  trigger  = trigger.tasks
   identity = identity.me
   workdir  = "."
   ` + lines + `
@@ -67,7 +67,7 @@ func TestForEach(t *testing.T) {
 	assert.Equal(t, "claude -p # claude", text)
 	assert.Equal(t, `"agy -p"`, rules["ask[agy]"].Text.Each)
 	assert.True(t, rules["decide"].Results)
-	assert.False(t, rules["elsewhere"].Results, "no rule of its source uses results")
+	assert.False(t, rules["elsewhere"].Results, "no rule of its trigger uses results")
 }
 
 func TestForEachValues(t *testing.T) {
@@ -93,7 +93,7 @@ func TestMistakesInForEachAndRuns(t *testing.T) {
 		`when = each.key == "a"`:                       "each needs for_each",
 		`when = runs.nobody.ok`:                        "runs.nobody: there is no such rule",
 		`when = runs.decide.ok`:                        "a rule cannot use its own runs",
-		`when = runs.elsewhere.ok`:                     "has another source",
+		`when = runs.elsewhere.ok`:                     "has another trigger",
 		`when = runs.triage.okay`:                      "okay",
 		`when = runs.ask.gemini.ok`:                    "gemini",
 		`when = runs.ask.ok`:                           "ok",

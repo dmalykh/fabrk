@@ -24,14 +24,6 @@ func (h *history) tell(ctx context.Context, what, item, rule, reason string) {
 	h.logger.InfoContext(ctx, what, attrs...)
 }
 
-// tellMistake writes a mistake in a source once.
-func (h *history) tellMistake(ctx context.Context, source, mistake string) {
-	if key := source + ": " + mistake; !h.mistakes[key] {
-		h.mistakes[key] = true
-		h.logger.WarnContext(ctx, "a mistake in the source", "source", source, "error", mistake)
-	}
-}
-
 // firstWords keeps a long question or answer out of the log. The whole text is in the history.
 func firstWords(text string) string {
 	const most = 200
@@ -97,7 +89,7 @@ func hurriedText(started int, verdicts []model.Verdict) string {
 	return strings.Join(parts, ", ")
 }
 
-// groups of items in the first line of a source; an item is in the first one that fits one of its rules.
+// groups of items in the first line of a trigger; an item is in the first one that fits one of its rules.
 var groups = []struct {
 	name string
 	fits func(verdict model.Verdict) bool
@@ -116,18 +108,18 @@ func is(state model.VerdictState) func(model.Verdict) bool {
 	return func(verdict model.Verdict) bool { return verdict.State == state }
 }
 
-// tellFirst counts the items of a source after its first poll, instead of a line for each.
-func (h *history) tellFirst(ctx context.Context, cfg model.Config, sources map[string]*sourceState, verdicts []model.Verdict) {
-	for _, source := range cfg.Sources {
-		if !sources[source.Name].first {
+// tellFirst counts the items of a trigger after its first poll, instead of a line for each.
+func (h *history) tellFirst(ctx context.Context, cfg model.Config, triggers map[string]*triggerState, verdicts []model.Verdict) {
+	for _, trigger := range cfg.Triggers {
+		if !triggers[trigger.Name].first {
 			continue
 		}
 		best := map[string]int{} // item id, index of its group
-		for _, id := range h.known[source.Name] {
+		for _, id := range h.known[trigger.Name] {
 			best[id] = len(groups) - 1
 		}
 		for _, verdict := range verdicts {
-			if ruleSource(cfg, verdict.Rule) != source.Name {
+			if ruleTrigger(cfg, verdict.Rule) != trigger.Name {
 				continue
 			}
 			fits := slices.IndexFunc(groups, func(group struct {
@@ -138,7 +130,7 @@ func (h *history) tellFirst(ctx context.Context, cfg model.Config, sources map[s
 			})
 			best[verdict.ItemID] = min(best[verdict.ItemID], fits)
 		}
-		h.tell(ctx, "source", source.Name, "", summary(best))
+		h.tell(ctx, "trigger", trigger.Name, "", summary(best))
 	}
 }
 
@@ -163,16 +155,16 @@ func summary(best map[string]int) string {
 	return fmt.Sprintf("%d %s: %s", len(best), items, strings.Join(parts, ", "))
 }
 
-func ruleSource(cfg model.Config, name string) string {
+func ruleTrigger(cfg model.Config, name string) string {
 	index := slices.IndexFunc(cfg.Rules, func(rule model.Rule) bool { return rule.Name == name })
 	if index < 0 {
 		return ""
 	}
-	return cfg.Rules[index].Source
+	return cfg.Rules[index].Trigger
 }
 
 // tellQueued says once that an item will start by itself, and once that a rule has a mistake.
-func (h *history) tellQueued(ctx context.Context, cfg model.Config, sources map[string]*sourceState, verdicts []model.Verdict) {
+func (h *history) tellQueued(ctx context.Context, cfg model.Config, triggers map[string]*triggerState, verdicts []model.Verdict) {
 	for _, verdict := range verdicts {
 		key := pair{verdict.Rule, verdict.ItemID}
 		reason, queued := verdict.Queued()
@@ -180,7 +172,7 @@ func (h *history) tellQueued(ctx context.Context, cfg model.Config, sources map[
 		switch {
 		case queued && h.queued[key] != version:
 			h.queued[key] = version
-			if !sources[ruleSource(cfg, verdict.Rule)].first { // the first ones are only counted
+			if !triggers[ruleTrigger(cfg, verdict.Rule)].first { // the first ones are only counted
 				h.tell(ctx, lo.Ternary(verdict.State == model.VerdictSettling, "settling", "queued"), verdict.Label(), verdict.Rule, reason)
 			}
 		case !queued && verdict.State != model.VerdictPoll:
@@ -191,7 +183,7 @@ func (h *history) tellQueued(ctx context.Context, cfg model.Config, sources map[
 			h.tell(ctx, "error", verdict.Label(), verdict.Rule, verdict.Why)
 		}
 	}
-	for _, source := range sources {
-		source.first = false
+	for _, trigger := range triggers {
+		trigger.first = false
 	}
 }

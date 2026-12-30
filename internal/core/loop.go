@@ -6,7 +6,7 @@ import (
 	"github.com/dmalykh/fabrk/internal/core/model"
 )
 
-// Loop polls the sources and carries out the decisions of the Engine.
+// Loop polls the triggers and carries out the decisions of the Engine.
 type Loop interface {
 	// Run returns nil when ctx ends. Running commands go on.
 	Run(ctx context.Context, cfg model.Config, reloads <-chan model.Reload) error

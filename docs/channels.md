@@ -1,6 +1,6 @@
 # Questions to a person
 
-A command that cannot decide something can ask. fabrk keeps the question, holds the item, brings the question to a person, and runs the rule again with the answer. A source has nothing to do with it, so this works for items from anywhere.
+A command that cannot decide something can ask. fabrk keeps the question, holds the item, brings the question to a person, and runs the rule again with the answer. A trigger has nothing to do with it, so this works for items from anywhere.
 
 ## How a rule asks
 
@@ -15,7 +15,7 @@ channel "owner" {
 }
 
 rule "build" {
-  source   = source.issues
+  trigger  = trigger.issues
   identity = identity.writer
   workdir  = "~/work/my-org"
   ask      = channel.owner
@@ -40,14 +40,37 @@ rule "build" {
 
 While a question is open:
 
-- The item **needs you** on the screen. This needs no `attention` in the source.
+- The item **needs you** on the screen.
 - The rule waits, whatever `when` and `key` say. So a label or a comment of the channel starts nothing.
 - The other rules wait too, except the other entries of the same `for_each`.
 - Asking is not a failure, and it does not count for `max_runs`.
 
-A question ends with an answer, when a person starts the item with `r`, when `done_when` turns true, or when the item was away from its source for a week. After an answer the rule runs again when `when` is true and the limits allow it. fabrk forgets the answers when the work is finished.
+A question ends with an answer, when a person starts the item with `r`, when `done_when` turns true, or when the item was away from its trigger for a week. After an answer the rule runs again when `when` is true and the limits allow it. fabrk forgets the answers when the work is finished.
 
 A question counts when the command ended by itself, with any exit code. It does not count after a timeout or when fabrk stopped the command. Only the first 16 KB are kept.
+
+## When a rule gives up
+
+A rule with `ask` also asks when its item is [stuck](configuration.md#retries-and-max_runs): "build gave up: failed 4 times, last: exit 1. An answer here starts it again." The answer is in `$FABRK_ANSWERS` of the next run, so it can say what to do differently. The other rules go on meanwhile. Without `ask` the item is only shown as stuck, and `r` starts it again.
+
+## A rule that only asks
+
+For work that only a person can do, a rule has a `question` instead of a command:
+
+```hcl
+rule "close-epic" {
+  trigger  = trigger.issues
+  ask      = channel.owner
+  when     = item.sub_issues > 0 && item.open_sub_issues == 0
+  question = "All sub-issues are closed: release if planned, then close the epic"
+}
+```
+
+- It is open while `when` is true, and goes away by itself when that is over. An answer ends it too, until `key` changes.
+- It runs nothing and costs nothing, and the other rules go on.
+- Without `ask` it is only on the screen and in `fabrk answer`.
+- `when` must not depend on what the channel does to the item, such as its label. Otherwise the question ends itself and comes back.
+- When a channel has it and the item leaves its trigger, it stays for a week, as every question does.
 
 ## How a person answers
 
@@ -68,12 +91,12 @@ It writes the question as a comment on the issue or the PR, mentions the owner, 
 | `owner` | yes | The login of the person. Only their answer counts |
 | `label` | | A label that the item has while a question is open. It must exist in the repo |
 
-- The item needs a field `url` with a GitHub issue or PR, or such an `id`. The source can be any.
+- The item needs a field `url` with a GitHub issue or PR, or such an `id`. The trigger can be any.
 - The token is `GH_TOKEN` or `GITHUB_TOKEN` of the channel's `identity`. It must be allowed to comment, and to set labels when there is a `label`. Use another account than that of `owner`: GitHub notifies nobody about their own comment.
 - **An answer** is every comment or review of `owner` after the question, except those that begin with `<!--`. Several are joined. An approval without a text is `Approved`, a refusal without one `Changes requested`, and a 👍 on the question counts when there is nothing else.
-- One comment answers all open questions about its issue or PR.
+- fabrk writes one question about an issue or PR at a time. The next one follows after the answer.
 - When no question is open any more, fabrk takes the label away, also when a person had set it.
-- **Do not leave the label out in the query of a source** (`-label:needs-owner`), and there is no need for it in `when`: fabrk holds the item itself.
+- **Do not leave the label out in the query of a trigger** (`-label:needs-owner`), and there is no need for it in `when`: fabrk holds the item itself.
 
 ## With commands
 

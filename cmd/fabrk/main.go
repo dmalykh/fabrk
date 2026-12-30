@@ -1,4 +1,4 @@
-// fabrk polls sources, checks conditions and runs commands, all configured in HCL.
+// fabrk polls triggers, checks conditions and runs commands, all configured in HCL.
 package main
 
 import (
@@ -21,14 +21,14 @@ import (
 	"github.com/dmalykh/fabrk/pkg/realpath"
 )
 
-const usage = `fabrk polls sources, checks conditions and runs commands, all configured in HCL.
+const usage = `fabrk polls triggers, checks conditions and runs commands, all configured in HCL.
 
   fabrk                       the screen: every item, what happens with it, and why
   fabrk add <dir>...          remember project directories, for example: fabrk add .
   fabrk remove <dir>...       forget them, nothing in them is touched
   fabrk validate [dir...]     is the configuration correct? Shows the flow, asks nobody
   fabrk plan [dir...]         poll once and show what would start now; starts nothing
-  fabrk task "<text>"         add a task to a source with the driver manual; --dir and --source say which one
+  fabrk task "<text>"         add a task to a trigger with the driver manual; --dir and --trigger say which one
   fabrk task remove <id>      take it out again
   fabrk answer                the questions that wait for you
   fabrk answer <id> "<text>"  answer one; its rule then goes on

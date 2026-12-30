@@ -58,8 +58,8 @@ func (s *Screen) pressAnswer(pressed tea.KeyPressMsg) tea.Cmd {
 }
 
 func (s *Screen) answer(dir string, question model.QuestionReport, text string) tea.Cmd {
-	notice := "answered, " + question.Rule + " goes on with " + question.Name + lo.Ternary(s.view.Running, "", " when fabrk runs")
-	return func() tea.Msg { return doneMsg{notice: notice, err: s.source.Answer(s.ctx, dir, question.ID, text)} }
+	notice := "answered, " + question.Rule + lo.Ternary(question.Final, " is done with ", " goes on with ") + question.Name + lo.Ternary(s.view.Running, "", " when fabrk runs")
+	return func() tea.Msg { return doneMsg{notice: notice, err: s.data.Answer(s.ctx, dir, question.ID, text)} }
 }
 
 // questionLines are the open questions about the item, for its page.

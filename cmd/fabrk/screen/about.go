@@ -8,7 +8,7 @@ import (
 	"github.com/samber/lo"
 )
 
-// describe opens the page of the marked rule or source.
+// describe opens the page of the marked rule or trigger.
 func (s *Screen) describe() tea.Cmd {
 	shown, size, list := s.rows(), s.layout(), s.lists[s.page]
 	if len(shown.keys) == 0 {
@@ -17,7 +17,7 @@ func (s *Screen) describe() tea.Cmd {
 	list.show(shown, size.width, size.height)
 	s.about.GotoTop()
 	if s.page == pageSources {
-		s.feed, _ = lo.Find(s.feeds, func(source SourceRow) bool { return source.key() == list.key })
+		s.feed, _ = lo.Find(s.feeds, func(trigger TriggerRow) bool { return trigger.key() == list.key })
 		s.open(pageSource)
 		return nil
 	}
@@ -26,11 +26,11 @@ func (s *Screen) describe() tea.Cmd {
 	return nil
 }
 
-// showAbout writes all settings of the rule or the source.
+// showAbout writes all settings of the rule or the trigger.
 func (s *Screen) showAbout(size layout) (title string) {
 	text := &sheet{width: size.width}
 	if s.page == pageSource {
-		title = s.showSource(text)
+		title = s.showTrigger(text)
 	} else {
 		title = s.showRule(text)
 	}

@@ -184,7 +184,7 @@ func (s *service) report(last *string, problem string) {
 
 func (p *program) printStart(project *app.App) {
 	cfg := project.Project()
-	fmt.Fprintf(project.Out(p.out), "%s: %s, %s\n", project.Dir(), count(len(cfg.Sources), "source", "sources"), count(len(lo.UniqBy(cfg.Rules, groupOf)), "rule", "rules"))
+	fmt.Fprintf(project.Out(p.out), "%s: %s, %s\n", project.Dir(), count(len(cfg.Triggers), "trigger", "triggers"), count(len(lo.UniqBy(cfg.Rules, groupOf)), "rule", "rules"))
 }
 
 func (p *program) printGoingOn(ctx context.Context, apps []*app.App) {

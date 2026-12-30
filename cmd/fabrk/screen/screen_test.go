@@ -20,7 +20,7 @@ import (
 	"github.com/dmalykh/fabrk/internal/core/model"
 )
 
-// fake is a source that writes down what was asked.
+// fake is a service that writes down what was asked.
 type fake struct {
 	view  app.Overview
 	text  string
@@ -51,8 +51,8 @@ func (f *fake) RunNow(_ context.Context, dir, rule string) error {
 	return f.err
 }
 
-func (f *fake) AddTask(_ context.Context, dir, source, title string) (string, error) {
-	f.calls = append(f.calls, strings.Join([]string{"task", dir, source, title}, " "))
+func (f *fake) AddTask(_ context.Context, dir, trigger, title string) (string, error) {
+	f.calls = append(f.calls, strings.Join([]string{"task", dir, trigger, title}, " "))
 	return "task-1", f.err
 }
 
@@ -76,14 +76,14 @@ func (f *fake) UpgradeCommand() string                { return "brew update && b
 // person looks at a screen and presses keys.
 type person struct {
 	t      *testing.T
-	source *fake
+	data   *fake
 	screen *Screen
 }
 
 func open(t *testing.T, view app.Overview) *person {
 	t.Helper()
-	source := &fake{view: view}
-	p := &person{t: t, source: source, screen: New(t.Context(), source)}
+	data := &fake{view: view}
+	p := &person{t: t, data: data, screen: New(t.Context(), data)}
 	p.send(tea.WindowSizeMsg{Width: 120, Height: 30})
 	p.look()
 	return p
@@ -117,7 +117,7 @@ func (p *person) do(cmd tea.Cmd) {
 
 func (p *person) look() {
 	p.t.Helper()
-	p.send(lookMsg{view: p.source.view, at: t0})
+	p.send(lookMsg{view: p.data.view, at: t0})
 }
 
 var special = map[string]tea.Key{
@@ -171,7 +171,7 @@ func (p *person) hasItems(names ...string) {
 }
 
 func TestFirstLook(t *testing.T) {
-	p := &person{t: t, source: &fake{}, screen: New(t.Context(), &fake{})}
+	p := &person{t: t, data: &fake{}, screen: New(t.Context(), &fake{})}
 	assert.Empty(t, p.sees(), "before the size is known")
 	p.send(tea.WindowSizeMsg{Width: 120, Height: 30})
 	assert.Contains(t, p.sees(), "reading")
@@ -224,12 +224,12 @@ func TestSelectionStays(t *testing.T) {
 	assert.Contains(t, p.marked(), "ui#9")
 
 	more := project("beta", model.Report{Verdicts: []model.Verdict{verdict("fix", "new#1", model.VerdictStuck, "x")}})
-	p.source.view.Projects = append(p.source.view.Projects, more)
+	p.data.view.Projects = append(p.data.view.Projects, more)
 	p.look()
 	assert.Contains(t, p.marked(), "ui#9", "a row came above it")
 
-	p.source.view = overview(sample().Projects[0], more)
-	p.source.view.Projects[0].Report.Verdicts = p.source.view.Projects[0].Report.Verdicts[:1]
+	p.data.view = overview(sample().Projects[0], more)
+	p.data.view.Projects[0].Report.Verdicts = p.data.view.Projects[0].Report.Verdicts[:1]
 	p.look()
 	assert.Contains(t, p.marked(), "ui#48", "its row left")
 	p.press("G", "down", "down")
@@ -252,7 +252,7 @@ func many(count int) app.Overview {
 func TestSizes(t *testing.T) {
 	for _, size := range [][2]int{{40, 10}, {80, 24}, {200, 50}, {10, 3}, {1, 1}, {500, 5}, {60, 18}, {59, 40}, {120, 12}} {
 		p := open(t, many(100))
-		p.source.text = strings.Repeat("一二三 out ", 5000)
+		p.data.text = strings.Repeat("一二三 out ", 5000)
 		p.send(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
 		check := func(where string) {
 			lines := p.lines()
@@ -429,7 +429,7 @@ func TestViewHistory(t *testing.T) {
 
 func TestPromptShowsTheCommands(t *testing.T) {
 	p := open(t, sample())
-	const everything = "items  rules  sources  dirs  events  help  quit"
+	const everything = "items  rules  triggers  dirs  events  help  quit"
 	p.press(":")
 	assert.Regexp(t, `│ : {20,24}`+everything+` +│`, p.sees())
 	p.write("e")
@@ -437,7 +437,7 @@ func TestPromptShowsTheCommands(t *testing.T) {
 	p.press("backspace").write("x")
 	assert.Regexp(t, `│ :x {19,23}no such command, there is: +`+everything+` +│`, p.sees(), "nothing fits, so all of them")
 	p.press("enter")
-	assert.Contains(t, p.sees(), "unknown: x, there is: items, rules, sources, dirs, events, help, quit")
+	assert.Contains(t, p.sees(), "unknown: x, there is: items, rules, triggers, dirs, events, help, quit")
 
 	p.press("/")
 	assert.NotContains(t, p.sees(), everything, "a filter is any text")
@@ -479,7 +479,7 @@ func TestSettlingIsCounted(t *testing.T) {
 
 func TestNeedsYouHasItsOwnColor(t *testing.T) {
 	view := sample()
-	view.Projects[0].Report.Attention = map[string]bool{"ui#1": true}
+	needsYou(&view, "ui#1")
 	p := open(t, view)
 	p.hasItems("api#1", "api#2", "api#3", "ui#9", "ui#48", "ui#1")
 	assert.Regexp(t, `Items: +1 running  3 queued  1 stuck  1 needs you`, p.sees())
@@ -487,11 +487,19 @@ func TestNeedsYouHasItsOwnColor(t *testing.T) {
 	require.True(t, found)
 	assert.Contains(t, line, "\x1b[1;35m", "bold magenta")
 
-	view.Projects[0].Report.Attention["ui#2"] = true
+	needsYou(&view, "ui#2")
 	view.Projects[1].Report.Verdicts = nil
 	view.Projects[0].Report.Verdicts = view.Projects[0].Report.Verdicts[2:]
 	p = open(t, view)
 	assert.Regexp(t, `Items: +1 running  2 need you  0 waiting`, p.sees())
+}
+
+// needsYou adds a rule that only asks, with an open question.
+func needsYou(view *app.Overview, itemID string) {
+	report := &view.Projects[0].Report
+	report.Rules = append(report.Rules, model.RuleReport{Name: "close", Trigger: "prs", OnlyAsks: true, Text: model.RuleText{When: []string{"item.done"}, Question: `"Close it"`}})
+	report.Verdicts = append(report.Verdicts, verdict("close", itemID, model.VerdictAsks, "Close it"))
+	report.Questions = append(report.Questions, model.QuestionReport{ID: "q" + itemID, Rule: "close", ItemID: itemID, Name: itemID, Final: true, Text: "Close it", Asked: t0})
 }
 
 // click presses the mouse on a text.
@@ -520,29 +528,29 @@ func withLinks() app.Overview {
 func TestLinks(t *testing.T) {
 	p := open(t, withLinks())
 	p.press("o")
-	assert.Equal(t, []string{"browse https://example.com/7"}, p.source.calls)
+	assert.Equal(t, []string{"browse https://example.com/7"}, p.data.calls)
 	assert.Contains(t, p.sees(), "opened https://example.com/7")
 
 	p.press("enter")
 	assert.Regexp(t, `│ Fix it   https://example.com/7 +│`, p.sees())
-	p.source.calls = nil
+	p.data.calls = nil
 	p.press("o")
 	p.click("https://example.com/7")
 	p.click("https://example.com/9")
-	assert.Equal(t, []string{"browse https://example.com/7", "browse https://example.com/7", "browse https://example.com/9"}, p.source.calls)
+	assert.Equal(t, []string{"browse https://example.com/7", "browse https://example.com/7", "browse https://example.com/9"}, p.data.calls)
 	p.click("RULES")
-	assert.Len(t, p.source.calls, 3, "a click elsewhere does nothing")
+	assert.Len(t, p.data.calls, 3, "a click elsewhere does nothing")
 	p.send(tea.WindowSizeMsg{Width: 120, Height: 16})
 	assert.Contains(t, p.sees(), "https://example.com/7", "also when the page is scrolled")
 
-	p.source.err = errors.New("no browser")
+	p.data.err = errors.New("no browser")
 	p.press("o")
 	assert.Contains(t, p.sees(), "no browser")
 
 	p = open(t, sample())
 	p.press("o")
 	assert.Contains(t, p.sees(), "api#3 has no link")
-	assert.Empty(t, p.source.calls)
+	assert.Empty(t, p.data.calls)
 }
 
 // hover moves the mouse to a text, and returns what the terminal is told.
@@ -574,7 +582,7 @@ func TestPointerOverALink(t *testing.T) {
 	assert.Equal(t, arrow, p.hover("RULES"))
 	assert.NotRegexp(t, underlined, p.screen.View().Content)
 	assert.Empty(t, p.hover("RUNS"))
-	assert.Empty(t, p.source.calls, "only a click opens it")
+	assert.Empty(t, p.data.calls, "only a click opens it")
 
 	p.hover("https://example.com/7")
 	p.press("q")
@@ -589,7 +597,7 @@ func TestCutLinkIsNotOpened(t *testing.T) {
 	p.press("enter")
 	assert.Empty(t, p.hover("https://example.com/aaa"), "no hand")
 	p.click("https://example.com/aaa")
-	assert.Empty(t, p.source.calls)
+	assert.Empty(t, p.data.calls)
 	assert.Contains(t, p.sees(), "the link does not fit")
 }
 
@@ -660,7 +668,7 @@ func TestEventsAreNewAfterALook(t *testing.T) {
 	p := open(t, view)
 	p.press(":").write("events").press("enter")
 	assert.Contains(t, p.sees(), "exit 0")
-	p.source.view.Projects[0].Events = append(p.source.view.Projects[0].Events, ended("fix", "ui#1", "exit 5"))
+	p.data.view.Projects[0].Events = append(p.data.view.Projects[0].Events, ended("fix", "ui#1", "exit 5"))
 	p.look()
 	assert.Contains(t, p.sees(), "exit 5")
 	p.press("/").write("exit 5")
@@ -670,10 +678,10 @@ func TestEventsAreNewAfterALook(t *testing.T) {
 func TestVersion(t *testing.T) {
 	p := open(t, app.Overview{})
 	assert.Regexp(t, `^<items> +v0\.10\.0$`, p.lines()[28])
-	p.source.newer = "v0.11.0"
+	p.data.newer = "v0.11.0"
 	p.send(askMsg{})
 	assert.Regexp(t, `^<items> +v0\.10\.0  v0\.11\.0 is available: brew update && brew upgrade fabrk$`, p.lines()[28])
-	p.source.err = errors.New("offline")
+	p.data.err = errors.New("offline")
 	p.send(askMsg{})
 	assert.Contains(t, p.sees(), "v0.11.0 is available", "a failed question changes nothing")
 	p.send(tea.WindowSizeMsg{Width: 60, Height: 30})

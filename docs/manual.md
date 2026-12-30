@@ -1,16 +1,16 @@
 # The `manual` driver
 
-It gives the tasks that you add by hand, for work that is in no other source.
+It gives the tasks that you add by hand, for work that is in no other trigger.
 
 ```hcl
-source "tasks" {
+trigger "tasks" {
   driver   = "manual"
   identity = identity.me
   every    = "1h"
 }
 
 rule "do-task" {
-  source   = source.tasks
+  trigger  = trigger.tasks
   identity = identity.me
   workdir  = "~/work/REPO"
   run      = <<-EOT
@@ -23,8 +23,8 @@ The driver has no settings. `every` can be long, because fabrk looks at once whe
 
 ## Add a task
 
-- **In the terminal:** `fabrk task "Fix the login"`. When several sources take tasks, `--dir <dir>` and `--source <name>` say which one. A text that begins with `-` goes after `--`.
-- **On the screen:** `n`, then the text and `enter`. When several sources take tasks, `tab` picks another. The screen knows a source after fabrk worked with it once.
+- **In the terminal:** `fabrk task "Fix the login"`. When several triggers take tasks, `--dir <dir>` and `--trigger <name>` say which one. A text that begins with `-` goes after `--`.
+- **On the screen:** `n`, then the text and `enter`. When several triggers take tasks, `tab` picks another. The screen knows a trigger after fabrk worked with it once.
 
 `fabrk task remove <id>` takes a task out. If its command runs, it goes on.
 
@@ -42,6 +42,6 @@ The driver has no settings. `every` can be long, because fabrk looks at once whe
 
 When the command ends with exit code 0. The task then stays in the list as done, which `w` on the screen shows, and does not run again. A command that fails is tried again, as in every rule.
 
-A task never changes, so a `done_when` about it never turns true. If the command opens a PR, a source of PRs can follow it from there.
+A task never changes, so a `done_when` about it never turns true. If the command opens a PR, a trigger of PRs can follow it from there.
 
-The tasks are files in `.fabrk/tasks/<source>/` in the project. Another name for the source is another folder: its old tasks stay in the old one.
+The tasks are files in `.fabrk/tasks/<trigger>/` in the project. Another name for the trigger is another folder: its old tasks stay in the old one.

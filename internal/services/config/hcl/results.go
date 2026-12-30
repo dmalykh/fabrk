@@ -19,7 +19,7 @@ import (
 const runsVariable = "FABRK_RUNS"
 
 var (
-	outlineSchema = &hcl.BodySchema{Attributes: []hcl.AttributeSchema{{Name: "source"}, {Name: "for_each"}, {Name: "when"}, {Name: "done_when"}, {Name: "run"}, {Name: "stop"}, {Name: "workdir"}}}
+	outlineSchema = &hcl.BodySchema{Attributes: []hcl.AttributeSchema{{Name: "trigger"}, {Name: "for_each"}, {Name: "when"}, {Name: "done_when"}, {Name: "run"}, {Name: "stop"}, {Name: "workdir"}, {Name: "question"}}}
 
 	allTrue = every("Returns true when all are true, also when there are none.", true)
 	anyTrue = every("Returns true when at least one is true.", false)
@@ -50,7 +50,7 @@ func every(description string, usual bool) function.Function {
 
 // ruleOutline is what other rules must know about a rule.
 type ruleOutline struct {
-	source  string
+	trigger string
 	entries []entry // one without a key when there is no for_each
 	results bool    // it uses what other rules printed
 }
@@ -67,7 +67,7 @@ func (p *project) outlines(blocks hcl.Blocks) map[string]ruleOutline {
 	for _, block := range blocks {
 		content, _, _ := block.Body.PartialContent(outlineSchema) // decodeRule reports the mistakes
 		attrs := content.Attributes
-		outline := ruleOutline{source: p.reference(attrs["source"], "source"), entries: p.entries(attrs["for_each"])}
+		outline := ruleOutline{trigger: p.reference(attrs["trigger"], "trigger"), entries: p.entries(attrs["for_each"])}
 		for _, attr := range attrs {
 			outline.results = outline.results || strings.Contains(p.longText(attr), runsVariable) ||
 				slices.ContainsFunc(attr.Expr.Variables(), func(traversal hcl.Traversal) bool { return traversal.RootName() == "runs" })
@@ -132,7 +132,7 @@ func eachValue(key, value cty.Value) cty.Value {
 func (p *project) decodeEntries(block *hcl.Block, names map[string]bool) []model.Rule {
 	name := block.Labels[0]
 	outline := p.rules[name]
-	results := lo.SomeBy(lo.Values(p.rules), func(other ruleOutline) bool { return other.results && other.source == outline.source })
+	results := lo.SomeBy(lo.Values(p.rules), func(other ruleOutline) bool { return other.results && other.trigger == outline.trigger })
 	defer func() { p.current, p.each = "", cty.NilVal }()
 	return lo.Map(outline.entries, func(entry entry, _ int) model.Rule {
 		p.current, p.each = name, entry.each
@@ -166,8 +166,8 @@ func (p *project) checkRuns(traversal hcl.Traversal) bool {
 		p.fail(traversal.SourceRange(), "runs.%s: there is no such rule", name)
 	case name == p.current:
 		p.fail(traversal.SourceRange(), "runs.%s: a rule cannot use its own runs", name)
-	case other.source != p.rules[p.current].source:
-		p.fail(traversal.SourceRange(), "runs.%s: the rule %s has another source, so it never works on the same item", name, name)
+	case other.trigger != p.rules[p.current].trigger:
+		p.fail(traversal.SourceRange(), "runs.%s: the rule %s has another trigger, so it never works on the same item", name, name)
 	default:
 		return true
 	}
@@ -191,7 +191,7 @@ func (p *project) possibleRuns() cty.Value {
 	unknown := outcomeValue(cty.UnknownVal(cty.Bool), cty.UnknownVal(cty.Bool), cty.DynamicVal)
 	runs := map[string]cty.Value{}
 	for name, rule := range p.rules {
-		if name == p.current || rule.source != p.rules[p.current].source {
+		if name == p.current || rule.trigger != p.rules[p.current].trigger {
 			continue
 		}
 		runs[name] = unknown
@@ -245,7 +245,7 @@ func (c *condition) runsText(traversal hcl.Traversal, variables map[string]cty.V
 		value, diags := traversal.TraverseAbs(context)
 		if !diags.HasErrors() && value.IsWhollyKnown() {
 			if encoded, err := ctyjson.Marshal(value, value.Type()); err == nil {
-				return oneLine(traversal.SourceRange(), c.source) + " = " + c.shown(readable(encoded))
+				return oneLine(traversal.SourceRange(), c.file) + " = " + c.shown(readable(encoded))
 			}
 		}
 	}

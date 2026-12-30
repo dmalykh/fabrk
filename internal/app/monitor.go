@@ -195,7 +195,7 @@ func (w *watched) cleanReport(report *model.Report) {
 	for index := range report.Active {
 		run := &report.Active[index]
 		if _, known := report.Titles[run.ItemID]; !known {
-			report.Titles[run.ItemID] = model.Item{Raw: run.Item}.Title() // the item can have left its source
+			report.Titles[run.ItemID] = model.Item{Raw: run.Item}.Title() // the item can have left its trigger
 		}
 		if _, known := report.Links[run.ItemID]; !known {
 			report.Links[run.ItemID] = model.Item{ID: run.ItemID, Raw: run.Item}.Link()
@@ -213,7 +213,6 @@ func (w *watched) cleanReport(report *model.Report) {
 	for id, link := range report.Links {
 		report.Links[id] = w.line(link)
 	}
-	report.Todos = lo.MapValues(report.Todos, func(text, _ string) string { return w.line(text) })
 	for id, kind := range report.Types {
 		report.Types[id] = w.line(kind)
 	}
@@ -226,6 +225,7 @@ func (w *watched) cleanReport(report *model.Report) {
 		}
 		text.Each = w.line(text.Each)
 		text.Key, text.Workdir, text.Run, text.Stop = w.line(text.Key), w.line(text.Workdir), w.lines(text.Run), w.lines(text.Stop)
+		text.Question = w.lines(text.Question)
 	}
 	for index := range report.Verdicts {
 		verdict := &report.Verdicts[index]
@@ -239,11 +239,11 @@ func (w *watched) cleanReport(report *model.Report) {
 		question.Name = w.line((model.Item{ID: question.ItemID, Name: question.Name}).Label())
 		question.Text, question.Problem = w.lines(question.Text), w.line(question.Problem)
 	}
-	for index := range report.Sources {
-		source := &report.Sources[index]
-		source.Error = w.line(source.Error)
-		for setting := range source.Text {
-			source.Text[setting].Text = w.lines(source.Text[setting].Text)
+	for index := range report.Triggers {
+		trigger := &report.Triggers[index]
+		trigger.Error = w.line(trigger.Error)
+		for setting := range trigger.Text {
+			trigger.Text[setting].Text = w.lines(trigger.Text[setting].Text)
 		}
 	}
 	report.ConfigError = w.line(report.ConfigError)
@@ -324,15 +324,15 @@ func (m *Monitor) Answer(ctx context.Context, dir, id, text string) error {
 	return project.app.Answer(ctx, id, text)
 }
 
-// AddTask adds a task to a source with the driver manual.
-func (m *Monitor) AddTask(ctx context.Context, dir, source, title string) (id string, err error) {
+// AddTask adds a task to a trigger with the driver manual.
+func (m *Monitor) AddTask(ctx context.Context, dir, trigger, title string) (id string, err error) {
 	m.mu.Lock()
 	project, err := m.project(dir)
 	m.mu.Unlock()
 	if err != nil {
 		return "", err
 	}
-	return project.app.AddTask(ctx, source, title)
+	return project.app.AddTask(ctx, trigger, title)
 }
 
 // RunNow asks for a rule to run now.

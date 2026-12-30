@@ -3,7 +3,7 @@
 It gives the issues or the projects that a filter finds in Linear, with the fields that rules need. It only reads.
 
 ```hcl
-source "issues" {
+trigger "issues" {
   driver = "linear"
   issues = {
     team  = { key = { eq = "ABC" } }
@@ -21,7 +21,7 @@ source "issues" {
 
 The filter cannot be empty, because that would find the whole workspace. Linear checks the names in it, so a wrong one shows up as a failed poll and not in `fabrk validate`. Archived issues and projects are never found.
 
-The key is `LINEAR_API_KEY` of the source's `identity`. Create one in Linear under Settings → Security & access → Personal API keys; reading is enough for this driver. For an OAuth token, write `Bearer ` before it.
+The key is `LINEAR_API_KEY` of the trigger's `identity`. Create one in Linear under Settings → Security & access → Personal API keys; reading is enough for this driver. For an OAuth token, write `Bearer ` before it.
 
 ```hcl
 variable "linear_key" {
@@ -35,17 +35,17 @@ identity "writer" {
 
 ## Projects and their issues
 
-The screen shows a sub-issue under its parent issue, and any other issue under its project, when a source of the same configuration gives them:
+The screen shows a sub-issue under its parent issue, and any other issue under its project, when a trigger of the same configuration gives them:
 
 ```hcl
-source "projects" {
+trigger "projects" {
   driver   = "linear"
   projects = { status = { type = { eq = "started" } } }
   identity = identity.writer
   every    = "5m"
 }
 
-source "issues" {
+trigger "issues" {
   driver = "linear"
   issues = {
     project = { status = { type = { eq = "started" } } }
@@ -57,7 +57,7 @@ source "issues" {
 
 # An issue that nothing blocks and that has no sub-issues of its own.
 rule "implement" {
-  source   = source.issues
+  trigger  = trigger.issues
   identity = identity.writer
   workdir  = "~/projects"
   run      = "my-agent ${item.url}"
@@ -67,9 +67,9 @@ rule "implement" {
 
 An issue that is added to the project later is found by the next poll.
 
-The `id` of an issue is its URL without the title, for example `https://linear.app/acme/issue/ABC-12`, so a new title does not make it a new item. The `id` of a project is the one that Linear gives it. A source with its own `id` needs its own `parent` too.
+The `id` of an issue is its URL without the title, for example `https://linear.app/acme/issue/ABC-12`, so a new title does not make it a new item. The `id` of a project is the one that Linear gives it. A trigger with its own `id` needs its own `parent` too.
 
-Issues are shown as `ABC-12`, projects with their name. Their type on the screen is `issue` or `project`. Set `name` or `type` in the source for something else.
+Issues are shown as `ABC-12`, projects with their name. Their type on the screen is `issue` or `project`. Set `name` or `type` in the trigger for something else.
 
 ## Fields of an issue
 

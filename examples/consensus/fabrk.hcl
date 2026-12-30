@@ -20,7 +20,7 @@ identity "voter" {
   }
 }
 
-source "issues" {
+trigger "issues" {
   driver   = "github"
   query    = "repo:${var.repo} is:issue is:open label:question"
   identity = identity.me
@@ -29,7 +29,7 @@ source "issues" {
 
 # One Claude reads the issue. It says if the question is worth three opinions, and writes it down for the others.
 rule "triage" {
-  source   = source.issues
+  trigger  = trigger.issues
   identity = identity.me
   workdir  = var.workdir
   run      = <<-EOT
@@ -41,7 +41,7 @@ rule "triage" {
 
 # Three models get the same question at the same time. None sees the answer of another.
 rule "ask" {
-  source   = source.issues
+  trigger  = trigger.issues
   identity = identity.voter
   workdir  = var.workdir
   timeout  = "10m"
@@ -59,7 +59,7 @@ rule "ask" {
 
 # The coordinator. A voter that gave up does not hold it up, but two answers are the least.
 rule "decide" {
-  source   = source.issues
+  trigger  = trigger.issues
   identity = identity.me
   workdir  = var.workdir
 

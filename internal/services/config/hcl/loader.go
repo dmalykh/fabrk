@@ -44,24 +44,24 @@ var (
 	ghScopePattern = regexp.MustCompile(`\b(org|repo|user):|\s(--repo|--owner)[\s=]|\s-R|\b(repos|orgs)/`)
 
 	rootSchema = &hcl.BodySchema{
-		Attributes: []hcl.AttributeSchema{{Name: "max_parallel"}, {Name: "retry_pauses"}, {Name: "close_after"}, {Name: "on_stuck"}},
+		Attributes: []hcl.AttributeSchema{{Name: "max_parallel"}, {Name: "retry_pauses"}, {Name: "close_after"}},
 		Blocks: []hcl.BlockHeaderSchema{
 			{Type: "variable", LabelNames: []string{"name"}},
 			{Type: "identity", LabelNames: []string{"name"}},
-			{Type: "source", LabelNames: []string{"name"}},
+			{Type: "trigger", LabelNames: []string{"name"}},
 			{Type: "channel", LabelNames: []string{"name"}},
 			{Type: "rule", LabelNames: []string{"name"}},
 		},
 	}
 	identitySchema = &hcl.BodySchema{Attributes: []hcl.AttributeSchema{{Name: "env"}}}
-	sourceSchema   = &hcl.BodySchema{Attributes: []hcl.AttributeSchema{
-		{Name: "id"}, {Name: "name"}, {Name: "type"}, {Name: "parent"}, {Name: "attention"}, {Name: "attention_text"}, {Name: "identity", Required: true}, {Name: "every", Required: true}, {Name: "command"}, {Name: "driver"},
+	triggerSchema  = &hcl.BodySchema{Attributes: []hcl.AttributeSchema{
+		{Name: "id"}, {Name: "name"}, {Name: "type"}, {Name: "parent"}, {Name: "filter"}, {Name: "identity", Required: true}, {Name: "every", Required: true}, {Name: "command"}, {Name: "driver"},
 	}}
 	channelSchema = &hcl.BodySchema{Attributes: []hcl.AttributeSchema{
 		{Name: "identity", Required: true}, {Name: "driver"}, {Name: "send"}, {Name: "receive"}, {Name: "every"},
 	}}
 	ruleSchema = &hcl.BodySchema{Attributes: []hcl.AttributeSchema{
-		{Name: "source", Required: true}, {Name: "identity", Required: true}, {Name: "workdir", Required: true}, {Name: "run", Required: true},
+		{Name: "trigger"}, {Name: "identity"}, {Name: "workdir"}, {Name: "run"}, {Name: "question"},
 		{Name: "when"}, {Name: "key"}, {Name: "settle"}, {Name: "timeout"}, {Name: "retries"}, {Name: "max_runs"}, {Name: "max_parallel"},
 		{Name: "done_when"}, {Name: "stop"}, {Name: "interactive"}, {Name: "for_each"}, {Name: "ask"},
 	}}
@@ -95,7 +95,7 @@ func (l *Loader) Load(ctx context.Context, dir string) (model.Config, error) {
 	}
 	slices.Sort(paths)
 
-	project := &project{dir: dir, environ: l.cfg.Environ, drivers: l.drivers, channels: l.channels, sources: map[string][]byte{}}
+	project := &project{dir: dir, environ: l.cfg.Environ, drivers: l.drivers, channels: l.channels, texts: map[string][]byte{}}
 	files := make([]*hcl.File, 0, len(paths))
 	parser := hclparse.NewParser()
 	for _, path := range paths {
@@ -120,7 +120,7 @@ func (l *Loader) Load(ctx context.Context, dir string) (model.Config, error) {
 	if err := project.err(); err != nil {
 		return model.Config{Secrets: project.possibleSecrets()}, err
 	}
-	l.logger.DebugContext(ctx, "configuration loaded", "dir", dir, "sources", len(cfg.Sources), "rules", len(cfg.Rules))
+	l.logger.DebugContext(ctx, "configuration loaded", "dir", dir, "triggers", len(cfg.Triggers), "rules", len(cfg.Rules))
 	return cfg, nil
 }
 
@@ -130,7 +130,7 @@ type project struct {
 	environ    []string
 	drivers    map[string]core.Driver
 	channels   map[string]core.ChannelDriver
-	sources    map[string][]byte // file name, text
+	texts      map[string][]byte // by file name
 	diags      hcl.Diagnostics
 	variables  map[string]variable
 	identities map[string]model.Identity
@@ -147,7 +147,7 @@ func (p *project) fail(where hcl.Range, format string, args ...any) {
 	p.report(hcl.Diagnostics{{Severity: hcl.DiagError, Summary: fmt.Sprintf(format, args...), Subject: &where}})
 }
 
-// err never quotes the source text, because it may contain a secret.
+// err never quotes the file, because it may contain a secret.
 func (p *project) err() error {
 	var problems []error
 	for _, diag := range p.diags {
@@ -171,11 +171,16 @@ func describe(diag *hcl.Diagnostic) string {
 
 // blocks returns the blocks by type, and the names of all as type.name.
 func (p *project) blocks(body hcl.Body) (content *hcl.BodyContent, blocks map[string]hcl.Blocks, names map[string]bool) {
-	content, diags := body.Content(rootSchema)
+	content, diags := body.Content(withOld(rootSchema))
 	p.report(diags)
+	p.explainOld(content.Attributes)
 
 	blocks, names = map[string]hcl.Blocks{}, map[string]bool{}
 	for _, block := range content.Blocks {
+		if block.Type == oldTrigger {
+			p.fail(block.TypeRange, "%s is now called trigger, also in rules: trigger = trigger.%s", oldTrigger, block.Labels[0])
+			block.Type = "trigger" // so that its other mistakes are found too
+		}
 		name := block.Labels[0]
 		if !namePattern.MatchString(name) {
 			p.fail(block.LabelRanges[0], "the name %q may contain only letters, digits, _ and -", name)
@@ -189,8 +194,8 @@ func (p *project) blocks(body hcl.Body) (content *hcl.BodyContent, blocks map[st
 	return content, blocks, names
 }
 
-func (p *project) decode(ctx context.Context, body hcl.Body, sources map[string][]byte) model.Config {
-	p.sources = sources
+func (p *project) decode(ctx context.Context, body hcl.Body, texts map[string][]byte) model.Config {
+	p.texts = texts
 	content, blocks, names := p.blocks(body)
 	p.variables = p.decodeVariables(ctx, blocks["variable"])
 	p.identities = map[string]model.Identity{}
@@ -203,11 +208,10 @@ func (p *project) decode(ctx context.Context, body hcl.Body, sources map[string]
 		MaxParallel: p.number(content.Attributes["max_parallel"], defaultMaxParallel, 1),
 		RetryPauses: p.pauses(content.Attributes["retry_pauses"]),
 		CloseAfter:  p.duration(content.Attributes["close_after"], defaultCloseAfter, 0),
-		OnStuck:     p.template(content.Attributes["on_stuck"], usage{item: true, command: true}),
 		Secrets:     p.secrets(),
 	}
-	for _, block := range blocks["source"] {
-		cfg.Sources = append(cfg.Sources, p.decodeSource(block))
+	for _, block := range blocks["trigger"] {
+		cfg.Triggers = append(cfg.Triggers, p.decodeTrigger(block))
 	}
 	for _, block := range blocks["channel"] {
 		cfg.Channels = append(cfg.Channels, p.decodeChannel(block))
@@ -246,34 +250,31 @@ func (p *project) decodeIdentity(block *hcl.Block) model.Identity {
 	return identity
 }
 
-func (p *project) decodeSource(block *hcl.Block) model.Source {
-	content, rest, diags := block.Body.PartialContent(sourceSchema)
+func (p *project) decodeTrigger(block *hcl.Block) model.Trigger {
+	content, rest, diags := block.Body.PartialContent(triggerSchema)
 	p.report(diags)
 	attrs := content.Attributes
 	others, diags := rest.JustAttributes()
 	p.report(diags)
-	source := model.Source{
-		Name:      block.Labels[0],
-		Dir:       p.dir,
-		Identity:  p.identity(attrs["identity"]),
-		ID:        p.template(attrs["id"], usage{item: true}),
-		ItemName:  p.template(attrs["name"], usage{item: true}),
-		ItemType:  p.template(attrs["type"], usage{item: true}),
-		Parent:    p.template(attrs["parent"], usage{item: true}),
-		Attention: p.condition(attrs["attention"], usage{item: true}),
-		Todo:      p.template(attrs["attention_text"], usage{item: true}),
-		Every:     p.duration(attrs["every"], 0, time.Nanosecond),
-		Text:      p.settings(attrs, others),
-	}
-	if attrs["attention_text"] != nil && attrs["attention"] == nil {
-		p.fail(attrs["attention_text"].NameRange, "attention_text needs attention: it is only shown for items that wait for a person")
+	p.explainOld(others)
+	trigger := model.Trigger{
+		Name:     block.Labels[0],
+		Dir:      p.dir,
+		Identity: p.identity(attrs["identity"]),
+		ID:       p.template(attrs["id"], usage{item: true}),
+		ItemName: p.template(attrs["name"], usage{item: true}),
+		ItemType: p.template(attrs["type"], usage{item: true}),
+		Parent:   p.template(attrs["parent"], usage{item: true}),
+		Filter:   p.condition(attrs["filter"], usage{item: true}),
+		Every:    p.duration(attrs["every"], 0, time.Nanosecond),
+		Text:     p.settings(attrs, others),
 	}
 	if attrs["driver"] != nil {
-		p.decodeDriver(block, &source, attrs, others)
-		return source
+		p.decodeDriver(block, &trigger, attrs, others)
+		return trigger
 	}
 	for _, name := range slices.Sorted(maps.Keys(others)) {
-		p.fail(others[name].NameRange, "a source with a command has no attribute %q", name)
+		p.fail(others[name].NameRange, "a trigger with a command has no attribute %q", name)
 	}
 	for _, name := range []string{"id", "command"} {
 		if attrs[name] == nil {
@@ -281,20 +282,20 @@ func (p *project) decodeSource(block *hcl.Block) model.Source {
 		}
 	}
 	if attr := attrs["command"]; attr != nil {
-		source.Command = p.command(attr)
-		if ghPattern.MatchString(source.Command) && !ghScopePattern.MatchString(source.Command) {
+		trigger.Command = p.command(attr)
+		if ghPattern.MatchString(trigger.Command) && !ghScopePattern.MatchString(trigger.Command) {
 			p.fail(attr.Range, "command calls gh without org:, repo: or user:, so it would search all of GitHub")
 		}
 	}
-	return source
+	return trigger
 }
 
 // decodeDriver gives all attributes that fabrk does not know to the driver.
-func (p *project) decodeDriver(block *hcl.Block, source *model.Source, attrs, others hcl.Attributes) {
+func (p *project) decodeDriver(block *hcl.Block, trigger *model.Trigger, attrs, others hcl.Attributes) {
 	if attrs["command"] != nil {
-		p.fail(attrs["command"].NameRange, "a source has a command or a driver, not both")
+		p.fail(attrs["command"].NameRange, "a trigger has a command or a driver, not both")
 	}
-	source.Driver, source.Settings = readDriver(p, block, attrs["driver"], others, p.drivers)
+	trigger.Driver, trigger.Settings = readDriver(p, block, attrs["driver"], others, p.drivers)
 }
 
 // readDriver returns the name of the driver, and all attributes that fabrk does not know as its settings.
@@ -376,24 +377,23 @@ func (p *project) command(attr *hcl.Attribute) string {
 }
 
 func (p *project) decodeRule(block *hcl.Block, names map[string]bool) model.Rule {
-	content, diags := block.Body.Content(ruleSchema)
-	p.report(diags)
-	attrs := content.Attributes
+	attrs := p.ruleAttributes(block)
 	condition := usage{item: true, runs: true, each: true}
 	command := usage{item: true, run: true, runs: true, each: true, command: true}
 	path := command
 	path.path = true
 	rule := model.Rule{
 		Name:         block.Labels[0],
-		Source:       p.reference(attrs["source"], "source"),
+		Trigger:      p.reference(attrs["trigger"], "trigger"),
 		Identity:     p.identity(attrs["identity"]),
 		Run:          p.template(attrs["run"], command),
 		Workdir:      p.template(attrs["workdir"], path),
 		Stop:         p.template(attrs["stop"], command),
+		Question:     p.template(attrs["question"], usage{item: true, runs: true, each: true}),
 		When:         p.condition(attrs["when"], condition),
 		DoneWhen:     p.condition(attrs["done_when"], condition),
-		WhenText:     p.sourceText(attrs["when"]),
-		DoneWhenText: p.sourceText(attrs["done_when"]),
+		WhenText:     p.writtenText(attrs["when"]),
+		DoneWhenText: p.writtenText(attrs["done_when"]),
 		Key:          p.template(attrs["key"], usage{item: true, each: true}),
 		Settle:       p.duration(attrs["settle"], 0, 0),
 		Retries:      p.number(attrs["retries"], defaultRetries, 0),
@@ -402,13 +402,13 @@ func (p *project) decodeRule(block *hcl.Block, names map[string]bool) model.Rule
 		Interactive:  p.flag(attrs["interactive"]),
 		Ask:          p.reference(attrs["ask"], "channel"),
 		Text: model.RuleText{
-			When: p.partTexts(attrs["when"]), DoneWhen: p.partTexts(attrs["done_when"]), Key: p.sourceText(attrs["key"]), Workdir: p.sourceText(attrs["workdir"]),
-			Run: p.longText(attrs["run"]), Stop: p.longText(attrs["stop"]),
+			When: p.partTexts(attrs["when"]), DoneWhen: p.partTexts(attrs["done_when"]), Key: p.writtenText(attrs["key"]), Workdir: p.writtenText(attrs["workdir"]),
+			Run: p.longText(attrs["run"]), Stop: p.longText(attrs["stop"]), Question: p.longText(attrs["question"]),
 		},
 	}
 	rule.Timeout = p.duration(attrs["timeout"], lo.Ternary(rule.Interactive, 0, defaultTimeout), time.Nanosecond)
-	if rule.Source != "" && !names["source."+rule.Source] {
-		p.fail(attrs["source"].Expr.Range(), "source.%s is not defined", rule.Source)
+	if rule.Trigger != "" && !names["trigger."+rule.Trigger] {
+		p.fail(attrs["trigger"].Expr.Range(), "trigger.%s is not defined", rule.Trigger)
 	}
 	if rule.Ask != "" && !names["channel."+rule.Ask] {
 		p.fail(attrs["ask"].Expr.Range(), "channel.%s is not defined", rule.Ask)
@@ -543,11 +543,11 @@ func (p *project) flag(attr *hcl.Attribute) bool {
 	return flag
 }
 
-func (p *project) sourceText(attr *hcl.Attribute) string {
+func (p *project) writtenText(attr *hcl.Attribute) string {
 	if attr == nil {
 		return ""
 	}
-	return oneLine(attr.Expr.Range(), p.sources[attr.Expr.Range().Filename])
+	return oneLine(attr.Expr.Range(), p.texts[attr.Expr.Range().Filename])
 }
 
 // partTexts are the parts of a condition between &&.
@@ -556,7 +556,7 @@ func (p *project) partTexts(attr *hcl.Attribute) []string {
 		return nil
 	}
 	return lo.Map(splitAnd(attr.Expr), func(expr hcl.Expression, _ int) string {
-		return oneLine(expr.Range(), p.sources[expr.Range().Filename])
+		return oneLine(expr.Range(), p.texts[expr.Range().Filename])
 	})
 }
 
@@ -574,9 +574,9 @@ func (p *project) longText(attr *hcl.Attribute) string {
 	if attr == nil {
 		return ""
 	}
-	return strings.TrimSpace(string(attr.Expr.Range().SliceBytes(p.sources[attr.Expr.Range().Filename])))
+	return strings.TrimSpace(string(attr.Expr.Range().SliceBytes(p.texts[attr.Expr.Range().Filename])))
 }
 
-func oneLine(where hcl.Range, source []byte) string {
-	return strings.Join(strings.Fields(string(where.SliceBytes(source))), " ")
+func oneLine(where hcl.Range, file []byte) string {
+	return strings.Join(strings.Fields(string(where.SliceBytes(file))), " ")
 }

@@ -18,7 +18,7 @@ func (e *Engine) Decide(in model.Snapshot) model.Decision {
 		d.checkActive(run)
 	}
 	for _, rule := range in.Config.Rules {
-		poll := in.Polls[rule.Source]
+		poll := in.Polls[rule.Trigger]
 		for _, item := range lo.UniqBy(poll.Items, func(item model.Item) string { return item.ID }) {
 			d.verdicts = append(d.verdicts, d.decideItem(rule, poll, item, busy))
 		}
@@ -48,10 +48,10 @@ func newLoad(in model.Snapshot) *load {
 	return busy
 }
 
-// leftOpen: the item of a session left the source, so done_when can never close it. It must not hold up the other items.
+// leftOpen: the item of a session left the trigger, so done_when can never close it. It must not hold up the other items.
 func leftOpen(in model.Snapshot, run model.Run) bool {
 	rule, known := lo.Find(in.Config.Rules, func(rule model.Rule) bool { return rule.Name == run.Rule })
-	poll, polled := in.Polls[rule.Source]
+	poll, polled := in.Polls[rule.Trigger]
 	return run.Interactive && known && polled && poll.Started.After(run.Started) &&
 		!lo.ContainsBy(poll.Items, func(item model.Item) bool { return item.ID == run.ItemID })
 }
@@ -73,7 +73,7 @@ func (d *decision) checkActive(run model.Run) {
 	item := model.Item{ID: run.ItemID, Raw: run.Item}
 
 	if known && rule.DoneWhen != nil && entry.DoneAt.IsZero() {
-		poll := d.in.Polls[rule.Source]
+		poll := d.in.Polls[rule.Trigger]
 		current, found := lo.Find(poll.Items, func(item model.Item) bool { return item.ID == run.ItemID })
 		if found && poll.OK {
 			if done, err := rule.DoneWhen.Match(d.withRuns(rule, current)); err == nil {
@@ -115,6 +115,9 @@ func (d *decision) decideItem(rule model.Rule, poll model.Poll, item model.Item,
 	}
 
 	item = d.withRuns(rule, item)
+	if rule.Question != nil {
+		return d.decideQuestion(rule, poll, item, verdict)
+	}
 	owners := busy.owners[item.ID]
 	if slices.Contains(owners, rule.Name) {
 		return verdict(model.VerdictRunning, "%s", whyRunning(rule, busy.runs[runKey(rule.Name, item.ID)], item))
@@ -141,10 +144,7 @@ func (d *decision) decideItem(rule model.Rule, poll model.Poll, item model.Item,
 	}
 	if !wanted && !forced {
 		d.forgetUnwanted(rule, item.ID)
-		parts, someTrue := missing(rule.When, item)
-		result := verdict(lo.Ternary(someTrue, model.VerdictWaits, model.VerdictNoMatch), "%s", joined(parts))
-		result.Missing = parts
-		return result
+		return unwanted(rule, item, verdict)
 	}
 	alreadyDone := false
 	if rule.DoneWhen != nil {
@@ -168,6 +168,14 @@ func (d *decision) decideItem(rule model.Rule, poll model.Poll, item model.Item,
 		}
 	}
 	return d.decideStart(rule, item, busy, alreadyDone, verdict)
+}
+
+// unwanted says which parts of when are false.
+func unwanted(rule model.Rule, item model.Item, verdict newVerdict) model.Verdict {
+	parts, someTrue := missing(rule.When, item)
+	result := verdict(lo.Ternary(someTrue, model.VerdictWaits, model.VerdictNoMatch), "%s", joined(parts))
+	result.Missing = parts
+	return result
 }
 
 // skipPauses stays in the state, so an item that finds no free slot now does not settle again later.
@@ -229,9 +237,9 @@ func (d *decision) holdBack(rule model.Rule, item model.Item, verdict newVerdict
 	case entry.Stuck != "":
 		return verdict(model.VerdictStuck, "%s", entry.Stuck), true
 	case reachedMax(rule, entry):
-		entry.Stuck, entry.StuckOnMax = fmt.Sprintf("max_runs reached: %d runs", entry.Finished), true
+		entry.StuckOnMax = true
+		entry = d.stick(rule, item, entry.Key, entry, fmt.Sprintf("max_runs reached: %d runs", entry.Finished))
 		d.setEntry(rule.Name, item.ID, entry)
-		d.actions = append(d.actions, model.Action{Kind: model.ActionStuck, Rule: rule, Item: item, Key: entry.Key, Reason: entry.Stuck})
 		return verdict(model.VerdictStuck, "%s", entry.Stuck), true
 	case d.in.Now.Before(settled):
 		d.wakeAt(settled)
@@ -281,7 +289,7 @@ func (d *decision) forgetUnwanted(rule model.Rule, itemID string) {
 	d.setEntry(rule.Name, itemID, kept)
 }
 
-// forgetGone removes what is known about items that left the source. One poll without an item is not enough:
+// forgetGone removes what is known about items that left the trigger. One poll without an item is not enough:
 // an answer in pages can miss one that moves while it is read, and finished work would run again.
 func (d *decision) forgetGone(rule model.Rule, poll model.Poll, busy *load) {
 	if !poll.OK {
@@ -297,7 +305,7 @@ func (d *decision) forgetGone(rule model.Rule, poll model.Poll, busy *load) {
 			continue
 		case entry.GoneSince.IsZero():
 			entry.GoneSince = poll.Started
-		case poll.Started.After(entry.GoneSince) && (len(entry.Questions) == 0 || poll.Started.After(entry.GoneSince.Add(keepQuestions))):
+		case poll.Started.After(entry.GoneSince) && (!outlives(entry) || poll.Started.After(entry.GoneSince.Add(keepQuestions))):
 			d.withdraw(entry)
 			delete(d.state.Entries[rule.Name], itemID)
 			continue
@@ -306,11 +314,11 @@ func (d *decision) forgetGone(rule model.Rule, poll model.Poll, busy *load) {
 	}
 }
 
-// forgetOldEnds removes ends that are older than the last poll of every source.
+// forgetOldEnds removes ends that are older than the last poll of every trigger.
 func (d *decision) forgetOldEnds() {
 	oldest := d.in.Now
-	for _, source := range d.in.Config.Sources {
-		poll, ok := d.in.Polls[source.Name]
+	for _, trigger := range d.in.Config.Triggers {
+		poll, ok := d.in.Polls[trigger.Name]
 		if !ok || !poll.OK {
 			return
 		}
