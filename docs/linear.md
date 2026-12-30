@@ -1,0 +1,107 @@
+# The `linear` driver
+
+It gives the issues or the projects that a filter finds in Linear, with the fields that rules need. It only reads.
+
+```hcl
+source "issues" {
+  driver = "linear"
+  issues = {
+    team  = { key = { eq = "ABC" } }
+    state = { type = { nin = ["completed", "canceled", "duplicate"] } }
+  }
+  identity = identity.writer
+  every    = "2m"
+}
+```
+
+| Setting | Required | Meaning |
+|---|---|---|
+| `issues` | this or `projects` | Gives issues. The value is an [`IssueFilter`](https://linear.app/developers/filtering) of Linear's API, written in HCL |
+| `projects` | this or `issues` | Gives projects. The value is a `ProjectFilter` |
+
+The filter cannot be empty, because that would find the whole workspace. Linear checks the names in it, so a wrong one shows up as a failed poll and not in `fabrk validate`. Archived issues and projects are never found.
+
+The key is `LINEAR_API_KEY` of the source's `identity`. Create one in Linear under Settings → Security & access → Personal API keys; reading is enough for this driver. For an OAuth token, write `Bearer ` before it.
+
+```hcl
+variable "linear_key" {
+  sensitive = true
+}
+
+identity "writer" {
+  env = { LINEAR_API_KEY = var.linear_key }
+}
+```
+
+## Projects and their issues
+
+The screen shows a sub-issue under its parent issue, and any other issue under its project, when a source of the same configuration gives them:
+
+```hcl
+source "projects" {
+  driver   = "linear"
+  projects = { status = { type = { eq = "started" } } }
+  identity = identity.writer
+  every    = "5m"
+}
+
+source "issues" {
+  driver = "linear"
+  issues = {
+    project = { status = { type = { eq = "started" } } }
+    state   = { type = { nin = ["completed", "canceled", "duplicate"] } }
+  }
+  identity = identity.writer
+  every    = "2m"
+}
+
+# An issue that nothing blocks and that has no sub-issues of its own.
+rule "implement" {
+  source   = source.issues
+  identity = identity.writer
+  workdir  = "~/projects"
+  run      = "my-agent ${item.url}"
+  when     = item.status_type == "unstarted" && item.sub_issues == 0 && length(item.blocked_by) == 0
+}
+```
+
+An issue that is added to the project later is found by the next poll.
+
+The `id` of an issue is its URL without the title, for example `https://linear.app/acme/issue/ABC-12`, so a new title does not make it a new item. The `id` of a project is the one that Linear gives it. A source with its own `id` needs its own `parent` too.
+
+Issues are shown as `ABC-12`, projects with their name. Their type on the screen is `issue` or `project`. Set `name` or `type` in the source for something else.
+
+## Fields of an issue
+
+| Field | Meaning |
+|---|---|
+| `url`, `title` | The URL is the short one, without the title |
+| `identifier` | For example `ABC-12` |
+| `team` | Key of the team, for example `ABC` |
+| `project`, `project_id` | Name and `id` of the project, or empty |
+| `author`, `assignee` | Display names, or empty |
+| `labels` | Names, at most 20 |
+| `priority` | 0 is none, 1 urgent, 2 high, 3 medium, 4 low |
+| `branch` | The name that Linear suggests for a Git branch |
+| `status` | Name of the status, as your team calls it |
+| `status_type` | `triage`, `backlog`, `unstarted`, `started`, `completed`, `canceled` or `duplicate`. The same in every team |
+| `parent`, `parent_status`, `parent_status_type` | URL and status of the parent issue, or empty |
+| `sub_issues`, `open_sub_issues` | How many, counted up to 50. Open means not completed, canceled or duplicate |
+| `blocked_by` | URLs of the open issues that block this one |
+
+## Fields of a project
+
+| Field | Meaning |
+|---|---|
+| `id`, `url`, `name` | |
+| `status` | Name of the status |
+| `status_type` | `backlog`, `planned`, `started`, `paused`, `completed` or `canceled` |
+| `lead` | Display name, or empty |
+| `labels` | Names, at most 20 |
+| `priority` | As for an issue |
+| `open_issues` | How many issues are not completed, canceled or duplicate, sub-issues included. Counted up to 250 |
+
+## Limits
+
+- A key can use 3,000,000 points per hour, and more on larger plans. One request costs about 8,000 for each 25 issues, and about 6,000 for each 20 projects. So 100 issues every two minutes cost about a third. A narrow filter costs less.
+- When an issue has more than 50 relations to it, the poll fails instead of leaving out a blocker.

@@ -8,6 +8,7 @@ import (
 	"github.com/dmalykh/fabrk/internal/core"
 	"github.com/dmalykh/fabrk/internal/core/model"
 	"github.com/dmalykh/fabrk/internal/services/source/github"
+	"github.com/dmalykh/fabrk/internal/services/source/linear"
 	"github.com/dmalykh/fabrk/internal/services/source/manual"
 )
 
@@ -18,6 +19,7 @@ const ManualDriver = "manual"
 func Drivers(logger *slog.Logger, environ []string) map[string]core.Driver {
 	return map[string]core.Driver{
 		"github":     github.New(logger, github.Config{Environ: environ}),
+		"linear":     linear.New(logger, linear.Config{Environ: environ}),
 		ManualDriver: newManual(logger),
 	}
 }

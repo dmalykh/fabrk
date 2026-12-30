@@ -1,6 +1,6 @@
 # Configuration
 
-All fields of fabrk, with examples. The fields that the drivers give are in [github.md](github.md) and [manual.md](manual.md). Why things work as they do is in the [spec](spec.md).
+All fields of fabrk, with examples. The fields that the drivers give are in [github.md](github.md), [linear.md](linear.md) and [manual.md](manual.md). Why things work as they do is in the [spec](spec.md).
 
 - [A complete example](#a-complete-example)
 - [Files](#files)
@@ -171,7 +171,7 @@ Where items come from. Several rules can use one source, and it is polled once f
 |---|---|---|
 | `identity` | yes | Whose account asks |
 | `every` | yes | Time between two polls |
-| `driver` | this or `command` | A built-in source: [`github`](github.md), or [`manual`](manual.md) for tasks that you add by hand |
+| `driver` | this or `command` | A built-in source: [`github`](github.md), [`linear`](linear.md), or [`manual`](manual.md) for tasks that you add by hand |
 | `command` | this or `driver` | A command that prints the items as JSON. It runs in the project directory |
 | `id` | with `command` | What identifies an item. Only one run per `id` works at a time, except for the entries of one `for_each`. A driver knows it |
 | `type` | no | What kind of thing an item is, for the screen: a column and a filter. For example `"ticket"` or `item.kind`. Without it: the type that the driver gives |
@@ -199,7 +199,7 @@ rule "review" {
 
 ### With a driver
 
-All other fields of the block are settings of the driver. For `github` these are `query`, `reviewer` and `project`, see [github.md](github.md). `manual` has none.
+All other fields of the block are settings of the driver. For `github` these are `query`, `reviewer` and `project`, see [github.md](github.md). For `linear` it is `issues` or `projects`, see [linear.md](linear.md). `manual` has none.
 
 ```hcl
 source "prs" {

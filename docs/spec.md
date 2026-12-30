@@ -11,7 +11,7 @@ fabrk is a small Go command-line program. It polls a source of items, checks a c
 source (gives items) -> when (condition) -> run (a command)
 ```
 
-fabrk only runs commands. The engine, the configuration and the runner have no knowledge of GitHub, Linear, Claude, Herdr, epics or merging: those names appear only in HCL and in the commands it calls. What a service like GitHub needs is in a driver, one package behind one interface (3.2). A driver knows its service, never somebody's repos, labels or tools. The one exception outside a driver is a safety check on `gh` commands (section 8).
+fabrk only runs commands. The engine, the configuration and the runner have no knowledge of GitHub, Linear, Claude, Herdr, epics or merging: those names appear only in HCL and in the commands it calls. What a service like GitHub or Linear needs is in a driver, one package behind one interface (3.2). A driver knows its service, never somebody's repos, labels or tools. The one exception outside a driver is a safety check on `gh` commands (section 8).
 
 The work is done in three steps:
 
@@ -172,13 +172,13 @@ A project is a directory. All `*.hcl` files directly in it are read together as 
 | `name` | no | A short name of an item, only for people (7.1) |
 | `attention` | no | A condition: the item waits for a person. Only for the screen (7.2) |
 | `attention_text` | no | What the person should do. Only for the screen (7.2), and only with `attention` |
-| `parent` | no | The `id` of the item above this one. Only for the screen (7.2). The `github` driver gives the parent of an issue, and the issue that a PR closes |
-| `type` | no | What kind of thing an item is, only for people (7.2). The `github` driver gives `pr` or `issue` |
+| `parent` | no | The `id` of the item above this one. Only for the screen (7.2). The `github` driver gives the parent of an issue, and the issue that a PR closes. The `linear` driver gives the parent of an issue, or else its project |
+| `type` | no | What kind of thing an item is, only for people (7.2). The `github` driver gives `pr` or `issue`, the `linear` driver `issue` or `project` |
 | `id` | with `command` | What identifies an item. The lock is named after it. A driver knows it |
 | `identity` | yes | Environment for the command |
 | `every` | yes | Time between polls, for example `"2m"` |
 | `command` | this or `driver` | Runs in the config directory and prints the items as JSON: one array, or one object per line |
-| `driver` | this or `command` | A source that is built in. All other attributes of the block are its settings. There are two: [`github`](github.md), and [`manual`](manual.md) for tasks that a person adds |
+| `driver` | this or `command` | A source that is built in. All other attributes of the block are its settings. There are three: [`github`](github.md), [`linear`](linear.md), and [`manual`](manual.md) for tasks that a person adds |
 
 - Several rules can use one source. It is polled once for all of them. This matters: a GraphQL query for 50 PRs with CI, reviews and threads cost 27 of the 5,000 points an account has per hour.
 - The fields of `item` are whatever the command prints. The fields of a driver are in its own document.
@@ -444,7 +444,7 @@ Problems: no problems                                  <l>     Output   <:> Comm
 - **Large items.** An item over 128 KB does not fit in an environment variable. It is stuck with that reason; the source should print fewer fields.
 - **Damaged state.** If `state.json` cannot be read, fabrk refuses to start. Starting with an empty state would repeat finished work. After the file is deleted, fabrk reads from the run folders what is done, without the old failures.
 - **`gh` without a scope.** fabrk refuses to start when a source command calls `gh` and its text names no `org:`, `repo:` or `user:` (or the same as a flag or path: `--repo`, `-R`, `--owner`, `repos/`, `orgs/` **[detail]**). Without a scope, a search covers all of GitHub. fabrk cannot see inside scripts or query files.
-- **The `github` driver** has the same rule for its `query`.
+- **The `github` driver** has the same rule for its `query`, and the `linear` driver refuses an empty filter.
 - **Text in the terminal.** Item values in the screen and the log are shown on one line, cut after 200 characters, and without control characters, so they cannot change the terminal. Sensitive values are masked there too.
 - **Who can edit the configuration.** Changes are used at once, so anyone, or any agent, that can write to the project directory decides which commands run with your tokens. Keep it outside every `workdir`.
 - **Text reaches the agent.** Anyone who can comment on an item can talk to the agent that reads it. In public repos the source or `when` should filter by author.
