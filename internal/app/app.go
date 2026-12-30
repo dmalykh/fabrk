@@ -245,6 +245,11 @@ func (a *App) Retry(ctx context.Context, rule, itemID string) error {
 	return a.state.AddRequest(ctx, model.Request{Rule: rule, ItemID: itemID})
 }
 
+// Restart asks the loop to start an item now, whatever its conditions say.
+func (a *App) Restart(ctx context.Context, rule, itemID string) error {
+	return a.state.AddRequest(ctx, model.Request{Rule: rule, ItemID: itemID, Force: true})
+}
+
 // RunNow asks the loop to run a rule now.
 func (a *App) RunNow(ctx context.Context, rule string) error {
 	return a.state.AddRequest(ctx, model.Request{Rule: rule})

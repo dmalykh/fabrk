@@ -146,7 +146,7 @@ func TestInteractiveRunHasNoOutput(t *testing.T) {
 func TestRetryKey(t *testing.T) {
 	p := open(t, sample())
 	p.press("r")
-	assert.Contains(t, p.sees(), "api#3 runs now, there is nothing to retry")
+	assert.Contains(t, p.sees(), "api#3 runs now, there is nothing to restart")
 	assert.Empty(t, p.source.calls)
 	p.press("down", "r")
 	assert.Equal(t, []string{"retry /alpha review api#2"}, p.source.calls)
@@ -163,32 +163,70 @@ func TestRetryKey(t *testing.T) {
 	assert.Contains(t, p.sees(), "will be tried again: review, when fabrk runs")
 }
 
-func TestRetryKeySaysWhatBlocks(t *testing.T) {
+func TestRestartKey(t *testing.T) {
 	const label, open3 = `!contains(item.labels, "hold")   [item.labels = ["hold"]]`, `item.open   [item.open = false]`
-	waits := func(rule string, missing ...string) model.Verdict {
-		return verdict(rule, "b#7", model.VerdictWaits, "", missing...)
+	of := func(rule string, state model.VerdictState, why string, missing ...string) model.Verdict {
+		return verdict(rule, "b#7", state, why, missing...)
 	}
 	for name, test := range map[string]struct {
 		verdicts []model.Verdict
-		want     string
+		question string // empty when it starts at once
+		rules    []string
 	}{
-		"one rule":       {[]model.Verdict{waits("fix", label)}, `nothing failed, so there is nothing to retry: fix waits until !contains(item.labels, "hold")`},
-		"the same block": {[]model.Verdict{waits("review", label), waits("fix", label), waits("merge", label, open3)}, `nothing to retry: review and fix wait until !contains(item.labels, "hold")`},
-		"several":        {[]model.Verdict{waits("merge", open3, label)}, `merge waits until item.open and !contains(item.labels, "hold")`},
-		"queued":         {[]model.Verdict{verdict("fix", "b#7", model.VerdictLimit, "limit: 3 in total")}, "b#7 starts by itself, there is nothing to retry: no free slot, limit: 3 in total"},
-		"settling":       {[]model.Verdict{verdict("fix", "b#7", model.VerdictSettling, "until 16:05")}, "b#7 starts by itself, settles until 16:05; r on fix in :rules starts it now"},
-		"done":           {[]model.Verdict{verdict("fix", "b#7", model.VerdictDone, "done_when is true")}, "nothing failed, so there is nothing to retry: fix, done_when is true"},
-		"mistake":        {[]model.Verdict{verdict("fix", "b#7", model.VerdictError, "no field x")}, "a retry does not help, fix has a mistake: no field x"},
+		"settling": {[]model.Verdict{of("fix", model.VerdictSettling, "until 16:05"), of("work", model.VerdictWaits, "", label)}, "", []string{"fix"}},
+		"retry":    {[]model.Verdict{of("fix", model.VerdictRetry, "at 16:05")}, "", []string{"fix"}},
+		"waiting":  {[]model.Verdict{of("merge", model.VerdictWaits, "", label, open3), of("fix", model.VerdictWaits, "", label)}, `Start fix for b#7 anyway? y/n   needs !contains(item.labels, "hold"), now`, []string{"fix"}},
+		"done":     {[]model.Verdict{of("fix", model.VerdictDone, "already done")}, "Start fix for b#7 anyway? y/n   already done", []string{"fix"}},
+		"mistake":  {[]model.Verdict{of("fix", model.VerdictError, "when: no field x")}, "Start fix for b#7 anyway? y/n   when: no field x", []string{"fix"}},
+		"for_each": {[]model.Verdict{of("ask[a]", model.VerdictSettling, "until 16:05"), of("ask[b]", model.VerdictSettling, "until 16:05"), of("ask[c]", model.VerdictDone, ""), of("fix", model.VerdictSettling, "until 16:05")}, "", []string{"ask[a]", "ask[b]"}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			p := open(t, overview(project("p", model.Report{Verdicts: test.verdicts})))
-			p.press("w", "r")
-			assert.Contains(t, p.sees(), test.want)
+			calls := lo.Map(test.rules, func(rule string, _ int) string { return "restart /p " + rule + " b#7" })
+			view := overview(project("p", model.Report{Verdicts: test.verdicts}))
+			view.Running = true
+			p := open(t, view).press("w", "r")
+			if test.question != "" {
+				assert.Contains(t, p.sees(), test.question)
+				assert.Empty(t, p.source.calls)
+				p.press("n")
+				assert.Empty(t, p.source.calls)
+				assert.NotContains(t, p.sees(), "y/n")
+				p.press("r", "y")
+			}
+			assert.Equal(t, calls, p.source.calls)
+			assert.Contains(t, p.sees(), "b#7 starts now: "+strings.Join(test.rules, ", "))
+
+			p.source.view.Running, p.source.calls = false, nil
+			p.look()
 			p.press("enter", "r")
-			assert.Contains(t, p.sees(), test.want, "also on the page of the item")
+			assert.Contains(t, p.sees(), "fabrk does not run, start it with s", "also on the page of the item")
 			assert.Empty(t, p.source.calls)
 		})
 	}
+}
+
+func TestRestartKeyOfAnItemThatNeedsYou(t *testing.T) {
+	report := model.Report{Verdicts: []model.Verdict{verdict("fix", "b#7", model.VerdictWaits, "", "item.ok")}, Attention: map[string]bool{"b#7": true}}
+	view := overview(project("p", report))
+	view.Running = true
+	p := open(t, view).press("r")
+	assert.Contains(t, p.sees(), "Start fix for b#7 anyway? y/n   needs item.ok")
+	p.press("y")
+	assert.Equal(t, []string{"restart /p fix b#7"}, p.source.calls)
+}
+
+func TestRestartKeyRefuses(t *testing.T) {
+	limit := model.Report{Verdicts: []model.Verdict{verdict("fix", "b#7", model.VerdictLimit, "limit: 3 in total")}}
+	p := open(t, overview(project("p", limit))).press("r")
+	assert.Contains(t, p.sees(), "b#7 starts by itself: no free slot, limit: 3 in total")
+	assert.Empty(t, p.source.calls)
+
+	other := model.Report{Verdicts: []model.Verdict{verdict("fix", "b#7", model.VerdictRunning, "work is running")}}
+	p = open(t, overview(project("p", other)))
+	p.screen.filter = Filter{Rule: "fix", Waiting: true}
+	p.press("r")
+	assert.Contains(t, p.sees(), "b#7 runs now, there is nothing to restart")
+	assert.Empty(t, p.source.calls)
 }
 
 func TestServiceKey(t *testing.T) {

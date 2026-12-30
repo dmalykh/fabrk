@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -8,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dmalykh/fabrk/internal/core/model"
+	"github.com/dmalykh/fabrk/testing/mock"
 )
 
 // interactive is a rule for an open session that ends when the item is done.
@@ -286,4 +288,101 @@ func TestRetry(t *testing.T) {
 		assert.Equal(t, entries(), retry(request[0], request[1]).Entries, request)
 	}
 	assert.Equal(t, entries(), w.State.Entries, "the input is not changed")
+}
+
+func (w *world) force(rule, item string) *world {
+	w.State = w.engine.Retry(w.Snapshot, model.Request{Rule: rule, ItemID: item, Force: true}).State
+	return w
+}
+
+func TestForceStartsAnyState(t *testing.T) {
+	slow, broken := rule("slow"), rule("broken")
+	slow.Settle = time.Hour
+	broken.When = mock.Condition(func(model.Item) (bool, error) { return false, errors.New("no field x") })
+	unwanted := item("a", fields{Key: "1"})
+	for name, test := range map[string]struct {
+		rule  model.Rule
+		item  model.Item
+		entry model.Entry
+		state model.VerdictState
+	}{
+		"settling": {slow, wanted("a", "1"), model.Entry{}, model.VerdictSettling},
+		"waiting":  {rule("work"), unwanted, model.Entry{}, model.VerdictWaits},
+		"mistake":  {broken, wanted("a", "1"), model.Entry{}, model.VerdictError},
+		"done":     {rule("work"), wanted("a", "1"), model.Entry{Done: []string{"1"}, Key: "1", KeySince: t0, Finished: 1}, model.VerdictDone},
+		"retry":    {rule("work"), wanted("a", "1"), model.Entry{Key: "1", KeySince: t0, Failures: 1, RetryAt: t0.Add(time.Hour)}, model.VerdictRetry},
+		"stuck":    {rule("work"), wanted("a", "1"), model.Entry{Key: "1", KeySince: t0, Failures: 4, Stuck: "failed"}, model.VerdictStuck},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(test.rule)
+			w.State.Entries = map[string]map[string]model.Entry{test.rule.Name: {"a": test.entry}}
+			before := w.poll(test.item).decide()
+			if test.state == model.VerdictWaits {
+				assert.Contains(t, []model.VerdictState{model.VerdictWaits, model.VerdictNoMatch}, before.Verdicts[0].State)
+			} else {
+				assert.Equal(t, test.state, before.Verdicts[0].State)
+			}
+			require.Empty(t, starts(before))
+
+			decision := w.force(test.rule.Name, "a").decide()
+			assert.Equal(t, []string{test.rule.Name + "/a"}, starts(decision))
+			entry := w.State.Entries[test.rule.Name]["a"]
+			assert.False(t, entry.Forced)
+			assert.Empty(t, entry.Done)
+			assert.Empty(t, entry.Stuck)
+
+			w.force(test.rule.Name, "a")
+			w.exit(0)
+			assert.Empty(t, starts(w.poll(test.item).decide()), "once, also when it is asked again while it runs")
+		})
+	}
+}
+
+func TestForceWaitsForAFreeSlot(t *testing.T) {
+	w := newWorld(rule("work")).poll(wanted("a", "1"), item("b", fields{Key: "1"}))
+	require.Equal(t, []string{"work/a"}, starts(w.decide()))
+	decision := w.force("work", "b").decide()
+	assert.Equal(t, model.VerdictLimit, verdict(t, decision, "work", "b").State)
+	w.exit(0)
+	assert.Equal(t, []string{"work/b"}, starts(w.poll(wanted("a", "1"), item("b", fields{Key: "1"})).decide()))
+}
+
+func TestForceStartsTheCountForMaxRunsAnew(t *testing.T) {
+	limited := rule("work")
+	limited.MaxRuns = 1
+	w := newWorld(limited).poll(wanted("a", "1"))
+	w.decide()
+	w.exit(0)
+	assert.Equal(t, []string{"work/a"}, starts(w.poll(wanted("a", "1")).force("work", "a").decide()))
+	assert.Zero(t, w.State.Entries["work"]["a"].Finished)
+}
+
+func TestForceIgnoresWhatItCannotStart(t *testing.T) {
+	w := newWorld(rule("work"), rule("other")).poll(wanted("a", "1"))
+	w.decide()
+	before := w.State
+	w.force("work", "a").force("other", "a").force("work", "gone").force("nope", "a")
+	assert.Equal(t, before.Entries, w.State.Entries)
+}
+
+func TestForceWithDoneWhenThatIsTrueAlready(t *testing.T) {
+	session := rule("work")
+	session.DoneWhen = doneWhen
+	done, open := item("a", fields{Key: "1", When: true, Done: true}), wanted("a", "1")
+	w := newWorld(session).poll(done)
+	require.Empty(t, starts(w.decide()))
+	require.Len(t, starts(w.force("work", "a").decide()), 1)
+
+	w.poll(done).decide()
+	assert.Empty(t, w.poll(done).pass(10*time.Minute).decide().Actions, "it says nothing about this run")
+	ended := *w
+	ended.exit(0)
+	ended.poll(done).decide()
+	assert.Equal(t, []string{"1"}, ended.State.Entries["work"]["a"].Done, "the end of the command finishes it")
+
+	w.poll(open).decide()
+	w.poll(done).decide()
+	actions := w.pass(3 * time.Minute).decide().Actions
+	require.Len(t, actions, 1)
+	assert.Equal(t, "done", actions[0].Reason, "it was false in between")
 }

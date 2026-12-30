@@ -400,7 +400,7 @@ For every item that a source prints, fabrk can say what happens with it, why, an
 `fabrk` without a command opens a screen in the style of k9s, with Bubble Tea v2 and the components of Bubbles v2 (table, viewport, text input, keys and help).
 
 ```
-Service:  running since 18:09                          <?>     Help     <r> Retry        <i> Identity   <0> all
+Service:  running since 18:09                          <?>     Help     <r> Restart      <i> Identity   <0> all
 Project:  all                                          <:q>    Quit     <w> Waiting                     <1> backend
 Identity: all                                          <q>     Back     <s> Start/stop                  <2> ui
 Items:    1 running  1 queued  1 settling  114 waiting <enter> Open     </> Filter
@@ -428,7 +428,13 @@ Problems: no problems                                  <l>     Output   <:> Comm
 - **Sources** are one more list (`:sources`): identity, driver or command, number of items, interval, next poll, the result of the last one, rules, and what it asks for. `enter` shows the items of a source, `d` all its settings as written.
 - **The prompt** `:` shows the commands that fit next to the cursor, and all of them when none does.
 - **`RULE`** and `IDENTITY` say which rule is next or running, and as whom. **`FINISHED`** is the list of rules that already did their work on the item. There are no percentages, because fabrk cannot know how far a command is.
-- **`r`** tries a stuck item again, with every rule that gave up on it. For an item that is not stuck it says what blocks it. After `max_runs`, the count starts anew.
+- **`r`** starts an item now, in any state, with the rule in its line (`R` picks another one) and the entries of its `for_each` that are in the same state:
+  - A stuck item is tried again, with every rule that gave up on it. After `max_runs`, the count starts anew.
+  - A settling item, or one in the pause before a retry, starts at once.
+  - An item that waits, needs you, is done or has a mistake in `when` starts after a question, whatever `when`, `done_when` and `key` say. It starts once: when it ends or fails and `when` is still false, nothing starts again.
+  - The limits and the lock of an item count as always; the wish then waits for them. An item that runs, or that only waits for a free slot, is left alone.
+  - When `done_when` is already true at such a start, it says nothing about the new run. The run is then finished when its command ends, or when `done_when` was false in between.
+  - Without a running service only stuck items can be tried again, because the wish would come true at a moment that nobody expects.
 - **`r` on a rule** runs it now: fabrk asks its source at once and starts every item that is ready, without `settle` and without the pause before a retry. `when`, `done_when`, `key` and the limits count as always, and stuck items stay stuck. An item that finds no free slot starts later without settling again. The last line then says what happened, for example `work: 2 started, 1 waits for a free slot`, and it stays in the events and the log as `now`. Without a running service nothing is asked, because the wish would come true at a moment that nobody expects.
 - **`s`** starts the service, or stops it after a question. In an output it switches autoscroll, as in the logs of k9s. Closing the screen stops nothing.
 

@@ -97,7 +97,7 @@ After an upgrade run `fabrk stop` and `fabrk start`, because the service goes on
 ## The screen
 
 ```
-Service:  running since 18:09                          <?>     Help     <r> Retry        <i> Identity   <0> all
+Service:  running since 18:09                          <?>     Help     <r> Restart      <i> Identity   <0> all
 Project:  all                                          <:q>    Quit     <w> Waiting                     <1> backend
 Identity: all                                          <q>     Back     <s> Start/stop                  <2> ui
 Items:    1 running  1 queued  1 settling  114 waiting <enter> Open     </> Filter
@@ -123,7 +123,7 @@ The keys are those of [k9s](https://k9scli.io) wherever both have the same thing
 - **`:rules`** lists the rules with their conditions and how many items each one has. `enter` shows the items of a rule as this rule sees them, `d` all its settings and how many items each condition holds back. **`:sources`** lists the sources: what they ask for, how many items they found, and if the last poll worked; `enter` and `d` do the same there. **`:dirs`** and **`:events`** are two more lists; `-` goes to the last one. `:` shows all commands, and `tab` completes one.
 - **`o`** opens the page of an item in the browser. Its link is also in the title of the item page, and a click on any link opens it. A link under the mouse is underlined, and the pointer becomes a hand if your terminal can do that.
 - **`n`** writes a new task, when a source has [`driver = "manual"`](docs/manual.md).
-- **`r`** tries a stuck item again: one whose command failed too often. For any other item it says what the item waits for. In the list of rules, `r` runs a rule now: it asks the source at once and starts what is ready, without `settle` or the pause before a retry. **`s`** starts or stops the service; in an output it switches autoscroll. `?` shows all keys.
+- **`r`** starts the selected item now, with the rule in its line. A stuck, settling or retrying item starts at once. One that waits, needs you, is done or has a mistake starts after a `y`, although its conditions say no. Only the limits still count, and a command that runs is not stopped. In the list of rules, `r` runs a rule now: it asks the source at once and starts what is ready, without `settle` or the pause before a retry. **`s`** starts or stops the service; in an output it switches autoscroll. `?` shows all keys.
 - **`g`** goes to the top, **`G`** to the bottom, `ctrl-f` and `ctrl-b` move by a page, and the mouse wheel scrolls. To select text with the mouse, hold `option` (iTerm2) or `shift` (most others).
 - Closing the screen stops nothing, and stopping the service does not touch commands that run.
 - Secrets are shown as `***`. While the configuration has a mistake and fabrk cannot find out what is secret, the output of runs stays hidden.

@@ -312,8 +312,8 @@ func (s *Screen) lastLine(size layout) string {
 	switch {
 	case s.prompt.Focused() && !size.tall:
 		return s.promptLine(s.width)
-	case s.question:
-		return soon.Render("Stop the service? Running commands go on. y/n")
+	case s.question != nil:
+		return soon.Render(s.question.text)
 	case s.notice != "" && s.problem:
 		return alarm.Render(s.notice)
 	case s.notice != "" || size.tall:

@@ -111,10 +111,12 @@ func TestParentThatOnlyShowsTheWay(t *testing.T) {
 	p.press("g")
 	assert.Regexp(t, `^plan#1 `, p.marked(), "it can be selected")
 	p.press("r")
-	assert.Contains(t, p.sees(), "nothing failed, so there is nothing to retry")
+	assert.Contains(t, p.sees(), "for plan#1 anyway? y/n")
+	p.press("n")
 	p.screen.filter.Rule = "review"
 	p.press("w", "g", "r")
-	assert.Contains(t, p.sees(), "nothing failed, so there is nothing to retry", "also when its rule does not fit")
+	assert.Contains(t, p.sees(), "for plan#1 anyway? y/n", "also when its rule does not fit")
+	p.press("n")
 	p.press("enter")
 	assert.Contains(t, p.sees(), "<plan#1>")
 }

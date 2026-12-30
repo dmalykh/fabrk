@@ -168,7 +168,7 @@ func (s *session) tick(ctx context.Context) {
 			s.history.tellEnd(ctx, event, ended[index])
 			continue
 		}
-		s.history.tell(ctx, "retry", cmp.Or(event.Name, event.Item), event.Rule, "")
+		s.history.tell(ctx, "retry", cmp.Or(event.Name, event.Item), event.Rule, event.Reason)
 	}
 	s.history.tellFirst(ctx, s.cfg, s.sources, decision.Verdicts)
 	for _, end := range ended {
@@ -191,7 +191,7 @@ func (s *session) isDue(at time.Time) bool {
 	return s.changed || clockWentBack || !s.next.IsZero() && !at.Before(s.next)
 }
 
-// takeRequests frees the stuck items that a person wants to try again, and notes the rules that shall run now.
+// takeRequests frees the items that a person wants to start again, and notes the rules that shall run now.
 func (s *session) takeRequests(ctx context.Context, in model.Snapshot) (model.Snapshot, []model.Event) {
 	requests, err := s.Loop.state.TakeRequests(ctx)
 	if err != nil {
@@ -213,12 +213,15 @@ func (s *session) takeRequests(ctx context.Context, in model.Snapshot) (model.Sn
 		}
 		before := in.State.Entries[request.Rule][request.ItemID]
 		in.State = s.engine.Retry(in, request).State
-		if before.Stuck == "" || in.State.Entries[request.Rule][request.ItemID].Stuck != "" {
+		after := in.State.Entries[request.Rule][request.ItemID]
+		freed, forced := before.Stuck != "" && after.Stuck == "", after.Forced && !before.Forced
+		if !freed && !forced {
 			continue
 		}
 		events = append(events, model.Event{
 			Type: model.EventRetry, Rule: request.Rule, Identity: s.identities[request.Rule].Name,
 			Item: request.ItemID, Name: s.history.names[request.ItemID], Key: before.Key,
+			Reason: lo.Ternary(forced, "a person starts it in any state", ""),
 		})
 		s.pollSoon(request.Rule)
 	}
@@ -391,6 +394,10 @@ func (s *session) start(ctx context.Context, action model.Action) {
 		s.locks[action.Item.ID] = err.Error()
 		state := s.state.Clone()
 		state.LastEnd[action.Item.ID] = now() // look again after the next poll
+		if entry, known := state.Entries[action.Rule.Name][action.Item.ID]; known && action.Forced {
+			entry.Forced = true // the wish waits for the lock too
+			state.Entries[action.Rule.Name][action.Item.ID] = entry
+		}
 		s.keep(ctx, state)
 		return
 	}

@@ -76,8 +76,11 @@ func (d *decision) checkActive(run model.Run) {
 		poll := d.in.Polls[rule.Source]
 		current, found := lo.Find(poll.Items, func(item model.Item) bool { return item.ID == run.ItemID })
 		if found && poll.OK {
-			if done, err := rule.DoneWhen.Match(d.withRuns(rule, current)); err == nil && done {
-				entry.DoneAt = d.in.Now
+			if done, err := rule.DoneWhen.Match(d.withRuns(rule, current)); err == nil {
+				entry.DoneBefore = entry.DoneBefore && done
+				if done && !entry.DoneBefore {
+					entry.DoneAt = d.in.Now
+				}
 			}
 		}
 	}
@@ -128,23 +131,25 @@ func (d *decision) decideItem(rule model.Rule, poll model.Poll, item model.Item,
 		return verdict(model.VerdictError, "done_when: %s", err)
 	}
 
+	forced := d.entry(rule.Name, item.ID).Forced
 	wanted, err := match(rule.When, item)
-	if err != nil {
+	if err != nil && !forced {
 		return verdict(model.VerdictError, "when: %s", err)
 	}
-	if !wanted {
+	if !wanted && !forced {
 		d.forgetUnwanted(rule, item.ID)
 		parts, someTrue := missing(rule.When, item)
 		result := verdict(lo.Ternary(someTrue, model.VerdictWaits, model.VerdictNoMatch), "%s", joined(parts))
 		result.Missing = parts
 		return result
 	}
+	alreadyDone := false
 	if rule.DoneWhen != nil {
-		done, err := rule.DoneWhen.Match(item)
+		alreadyDone, err = rule.DoneWhen.Match(item)
 		if err != nil {
 			return verdict(model.VerdictError, "done_when: %s", err)
 		}
-		if done {
+		if alreadyDone && !forced {
 			return verdict(model.VerdictDone, "done_when is true")
 		}
 	}
@@ -154,7 +159,12 @@ func (d *decision) decideItem(rule model.Rule, poll model.Poll, item model.Item,
 	if d.in.Hurry[rule.Name] {
 		d.skipPauses(rule, item.ID)
 	}
-	return d.decideStart(rule, item, busy, verdict)
+	if !forced {
+		if waits, held := d.holdBack(rule, item, verdict); held {
+			return waits
+		}
+	}
+	return d.decideStart(rule, item, busy, alreadyDone, verdict)
 }
 
 // skipPauses stays in the state, so an item that finds no free slot now does not settle again later.
@@ -206,35 +216,47 @@ func reachedMax(rule model.Rule, entry model.Entry) bool {
 
 type newVerdict func(state model.VerdictState, format string, args ...any) model.Verdict
 
-// decideStart starts a wanted item, or says what it waits for.
-func (d *decision) decideStart(rule model.Rule, item model.Item, busy *load, verdict newVerdict) model.Verdict {
+// holdBack says why a wanted item does not start now, apart from the limits. A person can start it all the same.
+func (d *decision) holdBack(rule model.Rule, item model.Item, verdict newVerdict) (waits model.Verdict, held bool) {
 	entry := d.entry(rule.Name, item.ID)
 	settled := entry.KeySince.Add(rule.Settle)
 	switch {
 	case slices.Contains(entry.Done, entry.Key):
-		return verdict(model.VerdictDone, "already done")
+		return verdict(model.VerdictDone, "already done"), true
 	case entry.Stuck != "":
-		return verdict(model.VerdictStuck, "%s", entry.Stuck)
+		return verdict(model.VerdictStuck, "%s", entry.Stuck), true
 	case reachedMax(rule, entry):
 		entry.Stuck, entry.StuckOnMax = fmt.Sprintf("max_runs reached: %d runs", entry.Finished), true
 		d.setEntry(rule.Name, item.ID, entry)
 		d.actions = append(d.actions, model.Action{Kind: model.ActionStuck, Rule: rule, Item: item, Key: entry.Key, Reason: entry.Stuck})
-		return verdict(model.VerdictStuck, "%s", entry.Stuck)
+		return verdict(model.VerdictStuck, "%s", entry.Stuck), true
 	case d.in.Now.Before(settled):
 		d.wakeAt(settled)
-		return verdict(model.VerdictSettling, "until %s", clock(settled))
+		return verdict(model.VerdictSettling, "until %s", clock(settled)), true
 	case d.in.Now.Before(entry.RetryAt):
 		d.wakeAt(entry.RetryAt)
-		return verdict(model.VerdictRetry, "at %s, after: %s", clock(entry.RetryAt), entry.LastFailure)
+		return verdict(model.VerdictRetry, "at %s, after: %s", clock(entry.RetryAt), entry.LastFailure), true
+	}
+	return model.Verdict{}, false
+}
+
+// decideStart starts an item, or says which limit it waits for.
+func (d *decision) decideStart(rule model.Rule, item model.Item, busy *load, alreadyDone bool, verdict newVerdict) model.Verdict {
+	switch {
 	case busy.rules[rule.Name] >= rule.MaxParallel:
 		return verdict(model.VerdictLimit, "limit: %d of this rule", rule.MaxParallel)
 	case !rule.Interactive && busy.total >= d.in.Config.MaxParallel:
 		return verdict(model.VerdictLimit, "limit: %d in total", d.in.Config.MaxParallel)
 	}
-	entry.DoneAt, entry.TimedOut, entry.Unclear = time.Time{}, false, false
+	entry := d.entry(rule.Name, item.ID)
+	forced := entry.Forced
+	if forced { // what is known about this version is about the run before
+		entry.Done, entry.Stuck, entry.StuckOnMax = lo.Without(entry.Done, entry.Key), "", false
+	}
+	entry.DoneAt, entry.TimedOut, entry.Unclear, entry.Forced, entry.DoneBefore = time.Time{}, false, false, false, alreadyDone
 	d.setEntry(rule.Name, item.ID, entry)
 	busy.add(rule.Name, item.ID, rule.Interactive)
-	d.actions = append(d.actions, model.Action{Kind: model.ActionStart, Rule: rule, Item: item, Key: entry.Key})
+	d.actions = append(d.actions, model.Action{Kind: model.ActionStart, Rule: rule, Item: item, Key: entry.Key, Forced: forced})
 	return verdict(model.VerdictStart, "")
 }
 

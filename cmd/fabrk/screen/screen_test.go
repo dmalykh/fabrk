@@ -40,6 +40,11 @@ func (f *fake) Retry(_ context.Context, dir, rule, itemID string) error {
 	return f.err
 }
 
+func (f *fake) Restart(_ context.Context, dir, rule, itemID string) error {
+	f.calls = append(f.calls, strings.Join([]string{"restart", dir, rule, itemID}, " "))
+	return f.err
+}
+
 func (f *fake) RunNow(_ context.Context, dir, rule string) error {
 	f.calls = append(f.calls, "now "+dir+" "+rule)
 	return f.err
@@ -342,7 +347,7 @@ func TestCommands(t *testing.T) {
 	p.press(":").write("nope").press("enter")
 	assert.Contains(t, p.sees(), "unknown: nope")
 	p.press("?")
-	assert.Contains(t, p.sees(), "Try a stuck item again")
+	assert.Contains(t, p.sees(), "Start an item now, in any state")
 }
 
 func TestLeavingLikeK9s(t *testing.T) {
@@ -592,7 +597,7 @@ func TestMouseWheel(t *testing.T) {
 
 	p.press("s")
 	wheel(tea.MouseWheelDown)
-	assert.True(t, p.screen.question, "only a key answers a question")
+	assert.NotNil(t, p.screen.question, "only a key answers a question")
 	p.press("n", "/")
 	wheel(tea.MouseWheelDown)
 	p.write("repo#7").press("enter")

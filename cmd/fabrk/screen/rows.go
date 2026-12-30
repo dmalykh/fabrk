@@ -218,31 +218,37 @@ func why(verdict model.Verdict) string {
 	}
 }
 
-// noRetry says why an item that is not stuck cannot be tried again, and what it waits for.
-func noRetry(row Row, verdicts []model.Verdict) string {
-	const nothing = "nothing failed, so there is nothing to retry: "
-	switch row.State {
-	case Running:
-		return row.Name + " runs now, there is nothing to retry"
-	case Queued:
-		return row.Name + " starts by itself, there is nothing to retry: " + row.Why
-	case Settling:
-		return row.Name + " starts by itself, " + row.Why + "; r on " + row.Rule + " in :rules starts it now"
-	case Mistake:
-		return "a retry does not help, " + row.Rule + " has a mistake: " + row.Why
+// restart is what the key r does with an item.
+type restart struct {
+	rules    []string
+	force    bool   // they start whatever their conditions say, otherwise they gave up and only try again
+	question string // to answer first, because fabrk itself would not start it
+	refusal  string // then nothing happens
+}
+
+func restartOf(row Row, verdicts []model.Verdict) restart {
+	verdicts = lo.Filter(verdicts, func(verdict model.Verdict, _ int) bool { return verdict.ItemID == row.ItemID })
+	rules := func(wanted func(model.Verdict) bool) []string {
+		return lo.FilterMap(verdicts, func(verdict model.Verdict, _ int) (string, bool) { return verdict.Rule, wanted(verdict) })
 	}
-	main, _ := lo.Find(verdicts, func(verdict model.Verdict) bool { return verdict.ItemID == row.ItemID && verdict.Rule == row.Rule })
-	if len(main.Missing) == 0 {
-		return nothing + row.Rule + ", " + row.Why
+	if stuck := rules(func(verdict model.Verdict) bool { return verdict.State == model.VerdictStuck }); len(stuck) > 0 && row.State <= Stuck {
+		return restart{rules: stuck}
 	}
-	rules := lo.FilterMap(verdicts, func(verdict model.Verdict, _ int) (string, bool) {
-		return verdict.Rule, verdict.ItemID == row.ItemID && slices.Equal(verdict.Missing, main.Missing)
-	})
-	parts := lo.Map(main.Missing, func(part string, _ int) string {
-		condition, _ := splitPart(part)
-		return condition
-	})
-	return nothing + strings.Join(rules, " and ") + lo.Ternary(len(rules) == 1, " waits", " wait") + " until " + strings.Join(parts, " and ")
+	main, found := lo.Find(verdicts, func(verdict model.Verdict) bool { return verdict.Rule == row.Rule })
+	switch {
+	case row.State == Running, main.State == model.VerdictRunning:
+		return restart{refusal: row.Name + " runs now, there is nothing to restart"}
+	case !found, main.State == model.VerdictStart, main.State == model.VerdictLimit:
+		return restart{refusal: row.Name + " starts by itself: " + row.Why}
+	}
+	// The other entries of its for_each may run at the same time.
+	wish := restart{force: true, rules: rules(func(verdict model.Verdict) bool {
+		return verdict.State == main.State && model.SameGroup(verdict.Rule, main.Rule)
+	})}
+	if row.State != Queued && row.State != Settling {
+		wish.question = "Start " + strings.Join(wish.rules, ", ") + " for " + row.Name + " anyway? y/n   " + why(main)
+	}
+	return wish
 }
 
 // needs says a false condition as a sentence.

@@ -60,7 +60,7 @@ func (s *Screen) linkAt(shown string, x int) (found spot, ok bool) {
 
 // click opens the link under the mouse. The terminal cannot do it, because the screen gets the mouse for the wheel.
 func (s *Screen) click(x, y int) tea.Cmd {
-	if s.question || y < 0 || y >= len(s.shown) {
+	if s.question != nil || y < 0 || y >= len(s.shown) {
 		return nil
 	}
 	found, ok := s.linkAt(s.shown[y], x)
@@ -78,7 +78,7 @@ func (s *Screen) click(x, y int) tea.Cmd {
 func (s *Screen) hover(x, y int) tea.Cmd {
 	s.mouse = tea.Position{X: x, Y: y}
 	over := false
-	if !s.question && y >= 0 && y < len(s.shown) {
+	if s.question == nil && y >= 0 && y < len(s.shown) {
 		found, ok := s.linkAt(s.shown[y], x)
 		over = ok && !found.cut
 	}
