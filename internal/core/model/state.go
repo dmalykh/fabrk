@@ -42,6 +42,7 @@ type Entry struct {
 	LastFailure string
 	RetryAt     time.Time
 	Finished    int    // for max_runs
+	CountKey    string `json:",omitempty"` // what Finished is about, from max_runs_key
 	Stuck       string // reason; empty = not stuck
 	StuckOnMax  bool
 	DoneAt      time.Time // done_when was first true for the active run

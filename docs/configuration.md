@@ -234,6 +234,8 @@ What to do with an item. When several rules want the same item, the first one in
 | `timeout` | `"1h"` | A longer run is stopped and counts as failed. Interactive rules have no timeout unless you set one |
 | `retries` | `3` | How often a failed run starts again before the item is stuck |
 | `max_runs` | no limit | How many finished runs an item gets from this rule. Then it is stuck |
+| `max_runs_key` | none | The count of `max_runs` starts again when this text [changes](#retries-and-max_runs) |
+| `once` | `false` | What is done stays done, also when the item comes back [later](#once) |
 | `max_parallel` | `1` | How many commands of this rule run at once |
 | `interactive` | `false` | A session with a person: no timeout by default, and not counted in the top-level `max_parallel` |
 | `stop` | none | A command that ends the session, when stopping the process is not enough |
@@ -272,6 +274,16 @@ key = "${item.head_sha} ${item.last_comment_id}"
 
 A change that comes during a run starts nothing at that moment. When the run has ended, the new `key` starts one more run.
 
+### `once`
+
+fabrk forgets what it did for an item when `when` turns false, or when the item leaves its trigger for two polls. When it comes back, the work starts again. That is wrong for work that must happen only one time, such as a welcome message:
+
+```hcl
+once = true
+```
+
+Then fabrk remembers it for good: once for each item, or with `key` once for each version of it. `r` on the screen and `fabrk retry` still start it again. A new name for the rule makes fabrk forget everything.
+
 ### `done_when`
 
 Use it when the end of the command does not say that the work is finished:
@@ -297,7 +309,7 @@ settle = "2m"
 
 `retries` is for runs that **fail**. They start again after the `retry_pauses`, and the count starts again with a new `key`.
 
-`max_runs` is for runs that **succeed**, and stops loops where a reviewer and a writer never agree. Its count starts again only when the item leaves the trigger for at least two polls and comes back.
+`max_runs` is for runs that **succeed**, and stops loops where a reviewer and a writer never agree. Its count starts again only when the item leaves the trigger for at least two polls and comes back, or with a new `max_runs_key`.
 
 ```hcl
 retries  = 1
@@ -309,7 +321,16 @@ In both cases the item is then stuck: the screen shows it, and nothing starts un
 Without `ask` there is one more way out:
 
 - After `retries`, a new `key` frees the item too.
-- After `max_runs`, a new `key` does not, or the loop would never stop. Raise `max_runs`, or let the item leave the trigger for at least two polls.
+- After `max_runs`, a new `key` does not, or the loop would never stop. Raise `max_runs`, set `max_runs_key`, or let the item leave the trigger for at least two polls.
+
+`max_runs_key` is for a loop where a person can step in. Here the writer and the reviewer get six more rounds after every review by a person:
+
+```hcl
+max_runs     = 6
+max_runs_key = item.last_person_review_at
+```
+
+It must not change by the work of the loop itself, or `max_runs` has no effect.
 
 ### `on_uncertain`
 

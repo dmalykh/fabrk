@@ -137,7 +137,7 @@ func (h *history) report(ctx context.Context, cfg model.Config, triggers map[str
 		Rules: lo.Map(cfg.Rules, func(rule model.Rule, index int) model.RuleReport {
 			return model.RuleReport{
 				Name: rule.Name, Trigger: rule.Trigger, Identity: rule.Identity.Name, DoneWhen: rule.DoneWhen != nil, Text: rule.Text, Settle: rule.Settle,
-				Timeout: rule.Timeout, Retries: rule.Retries, MaxRuns: rule.MaxRuns, MaxParallel: rule.MaxParallel, Interactive: rule.Interactive, Ask: rule.Ask, Uncertain: string(rule.Uncertain), Usage: extra.Rules[index].Usage, OnlyAsks: rule.Question != nil,
+				Timeout: rule.Timeout, Retries: rule.Retries, MaxRuns: rule.MaxRuns, Once: rule.Once, MaxParallel: rule.MaxParallel, Interactive: rule.Interactive, Ask: rule.Ask, Uncertain: string(rule.Uncertain), Usage: extra.Rules[index].Usage, OnlyAsks: rule.Question != nil,
 			}
 		}),
 	}

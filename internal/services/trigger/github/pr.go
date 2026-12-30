@@ -114,6 +114,7 @@ type pr struct {
 	Unanswered       int      `json:"unanswered"`
 	LastCommentID    int      `json:"last_comment_id"`
 	LastReplyAt      string   `json:"last_reply_at"`
+	LastPersonAt     string   `json:"last_person_review_at"`
 	Truncated        bool     `json:"truncated"`
 }
 
@@ -146,7 +147,7 @@ func newPR(from prNode, reviewer string, now time.Time) pr {
 	if len(waiting) > 0 {
 		item.LastCommentID = lo.MaxBy(waiting, func(a, b note) bool { return a.CreatedAt.After(b.CreatedAt) }).ID
 	}
-	item.LastReplyAt = stamp(replied)
+	item.LastReplyAt, item.LastPersonAt = stamp(replied), stamp(from.lastPersonReview(reviewer))
 	return item
 }
 
@@ -180,6 +181,18 @@ func (p prNode) verdict(reviewer string) *review {
 		}
 	}
 	return nil
+}
+
+// lastPersonReview is about people who can push, without the author, the reviewer and bots. An answer in a thread is a review too.
+func (p prNode) lastPersonReview(reviewer string) time.Time {
+	var last time.Time
+	for _, current := range p.Reviews.Nodes {
+		person := current.CanPush && !p.isAuthor(current.Author) && current.Author.Type != "Bot" && current.Author.Login != reviewer
+		if person && current.SubmittedAt.After(last) {
+			last = current.SubmittedAt
+		}
+	}
+	return last
 }
 
 // changesRequested: the last approval or refusal of anybody is a refusal.

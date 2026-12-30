@@ -133,10 +133,16 @@ func (s *Screen) showRule(text *sheet) (title string) {
 		}
 		text.fact("Workdir", rule.Text.Workdir)
 		text.fact("Key", lo.CoalesceOrEmpty(rule.Text.Key, "none, an item is handled once"))
+		if rule.Once {
+			text.fact("Once", "yes, also when the item comes back")
+		}
 		text.fact("Settle", lo.Ternary(rule.Settle == 0, "-", long(rule.Settle)))
 		text.fact("Timeout", lo.Ternary(rule.Timeout == 0, "none", long(rule.Timeout)))
 		text.fact("Retries", strconv.Itoa(rule.Retries))
 		text.fact("Max runs", lo.Ternary(rule.MaxRuns == 0, "no limit", strconv.Itoa(rule.MaxRuns)))
+		if rule.Text.MaxRunsKey != "" {
+			text.fact("Max runs key", rule.Text.MaxRunsKey)
+		}
 		text.fact("If killed", lo.CoalesceOrEmpty(rule.Uncertain, "retry"))
 		text.fact("Max parallel", strconv.Itoa(rule.MaxParallel))
 		text.fact("Usage", usageText(rule.Usage))

@@ -133,6 +133,9 @@ func (d *decision) decideItem(rule model.Rule, poll model.Poll, item model.Item,
 		result.Key = ""
 		return result
 	}
+	if err := d.restartCount(rule, item); err != nil {
+		return verdict(model.VerdictError, "max_runs_key: %s", err)
+	}
 	if waits, held := d.awaitAnswer(rule, poll, item, verdict); held {
 		return waits
 	}
@@ -227,6 +230,23 @@ func keyOf(rule model.Rule, item model.Item) (string, error) {
 	return rule.Key.Render(item, "")
 }
 
+// restartCount begins a new count for max_runs when the item has a new max_runs_key. It comes before awaitAnswer, which then
+// takes the question of a rule back that gave up.
+func (d *decision) restartCount(rule model.Rule, item model.Item) error {
+	if rule.MaxRunsKey == nil {
+		return nil
+	}
+	key, err := rule.MaxRunsKey.Render(item, "")
+	if err != nil {
+		return err
+	}
+	if entry := d.entry(rule.Name, item.ID); entry.CountKey != key {
+		entry.CountKey, entry.Finished = key, 0
+		d.setEntry(rule.Name, item.ID, entry)
+	}
+	return nil
+}
+
 func reachedMax(rule model.Rule, entry model.Entry) bool {
 	return rule.MaxRuns > 0 && entry.Finished >= rule.MaxRuns
 }
@@ -303,21 +323,24 @@ func day(at time.Time) string { return at.Local().Format("2 Jan 15:04") }
 // Answers stay too: a channel can change the item, for example with a label, and then they would be lost before their run starts.
 func (d *decision) forgetUnwanted(rule model.Rule, itemID string) {
 	entry := d.entry(rule.Name, itemID)
-	kept := model.Entry{Finished: entry.Finished, Questions: entry.Questions}
+	kept := model.Entry{Finished: entry.Finished, CountKey: entry.CountKey, Questions: entry.Questions}
+	if rule.Once {
+		kept.Done, kept.ResultKey, kept.Result = entry.Done, entry.ResultKey, entry.Result
+	}
 	if len(entry.Questions) > 0 {
 		kept.Session = entry.Session
 	}
 	if entry.StuckOnMax {
 		kept.Stuck, kept.StuckOnMax = entry.Stuck, true
 	}
-	if entry.Finished == 0 && len(entry.Questions) == 0 {
+	if entry.Finished == 0 && len(entry.Questions) == 0 && len(kept.Done) == 0 {
 		delete(d.state.Entries[rule.Name], itemID)
 		return
 	}
 	d.setEntry(rule.Name, itemID, kept)
 }
 
-// forgetGone removes what is known about items that left the trigger. One poll without an item is not enough:
+// forgetGone removes what is known about items that left the trigger. With once, it keeps what is done. One poll without an item is not enough:
 // an answer in pages can miss one that moves while it is read, and finished work would run again.
 func (d *decision) forgetGone(rule model.Rule, poll model.Poll, busy *load) {
 	if !poll.OK {
@@ -335,8 +358,11 @@ func (d *decision) forgetGone(rule model.Rule, poll model.Poll, busy *load) {
 			entry.GoneSince = poll.Started
 		case poll.Started.After(entry.GoneSince) && (!outlives(entry) || poll.Started.After(entry.GoneSince.Add(keepQuestions))):
 			d.withdraw(entry)
-			delete(d.state.Entries[rule.Name], itemID)
-			continue
+			if !rule.Once || len(entry.Done) == 0 {
+				delete(d.state.Entries[rule.Name], itemID)
+				continue
+			}
+			entry = model.Entry{Done: entry.Done, GoneSince: entry.GoneSince}
 		}
 		d.setEntry(rule.Name, itemID, entry)
 	}

@@ -127,7 +127,7 @@ func TestPR(t *testing.T) {
 		"url": "https://github.com/o/r/pull/1", "number": 1.0, "title": "t", "repo": "r", "author": "dev", "labels": []any{"ready"},
 		"head_sha": "a", "base": "main", "mergeable": "MERGEABLE", "ci": "SUCCESS",
 		"needs_review": true, "approved": false, "changes_requested": false,
-		"unanswered": 0.0, "last_comment_id": 0.0, "last_reply_at": "", "truncated": false,
+		"unanswered": 0.0, "last_comment_id": 0.0, "last_reply_at": "", "last_person_review_at": "", "truncated": false,
 	}, got)
 	assert.Empty(t, pollOne(t, prSettings, aPR(object{"author": nil}))["author"])
 }
@@ -247,6 +247,15 @@ func TestLastReply(t *testing.T) {
 		"reviewThreads": nodes(thread(true, comment(4, "dev", 4, "done"))),
 	}))
 	assert.Equal(t, at(4), got["last_reply_at"])
+}
+
+func TestLastPersonReview(t *testing.T) {
+	reviews := []any{
+		mayPush(aReview(1, "ann", "COMMENTED", "a", 2, "x")), mayPush(aReview(2, "bob", "APPROVED", "a", 3, "")),
+		mayPush(aReview(3, "rev", "APPROVED", "a", 4, "")), mayPush(aReview(4, "dev", "COMMENTED", "a", 5, "")),
+		mayPush(aReview(5, "ci[bot]", "COMMENTED", "a", 6, "x")), aReview(6, "stranger", "APPROVED", "a", 7, ""),
+	}
+	assert.Equal(t, at(3), pollOne(t, prSettings, aPR(object{"reviews": nodes(reviews...)}))["last_person_review_at"])
 }
 
 func TestCI(t *testing.T) {

@@ -105,6 +105,7 @@ type RuleReport struct {
 	Timeout     time.Duration `json:",omitempty"` // 0 = none
 	Retries     int
 	MaxRuns     int         `json:",omitempty"` // 0 = no limit
+	Once        bool        `json:",omitempty"`
 	MaxParallel int         // 0 in a report of an older version
 	Usage       UsageReport `json:",omitzero"`
 	Interactive bool        `json:",omitempty"`

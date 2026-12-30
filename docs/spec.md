@@ -200,6 +200,8 @@ A project is a directory. All `*.hcl` files directly in it are read together as 
 | `retries` | | 3 | New starts after a run that did not end normally (4.4) |
 | `on_uncertain` | | `"retry"` | `"stuck"`: a run that was killed or timed out is not started again by itself (4.4) |
 | `max_runs` | | no limit | Finished runs per item for this rule, against endless review loops (4.4) |
+| `max_runs_key` | | none | The count of `max_runs` starts again when this text changes (4.4) |
+| `once` | | `false` | What is done is never forgotten (4.3) |
 | `max_parallel` | | 1 | Runs of this rule at once |
 | `done_when` | | none | Condition on the item that says the work is finished (4.3) |
 | `stop` | | none | Command that ends the session, when stopping the `run` process is not enough |
@@ -254,7 +256,7 @@ The lock cannot protect two people on two computers. Their queries should differ
 
 - After a run ends normally, its `key` is done for this rule and item.
 - fabrk decides about an item again only from a poll that started after its last run ended.
-- fabrk forgets what is done when `when` is false, or when two good polls in a row do not have the item. One is not enough, because an answer in pages can miss an item that moves while it is read. So removing a label that `when` checks and adding it back after the next poll runs the work again; a label in the query must be away for two polls.
+- fabrk forgets what is done when `when` is false, or when two good polls in a row do not have the item. One is not enough, because an answer in pages can miss an item that moves while it is read. So removing a label that `when` checks and adding it back after the next poll runs the work again; a label in the query must be away for two polls. A rule with `once` keeps what is done for good, for work that must not happen twice.
 
 | What happens | Result |
 |---|---|
@@ -283,7 +285,7 @@ A run that did not end normally (non-zero exit, killed, timeout, or `done_when` 
 
 A rule with `ask` also asks a person through its channel: what failed, and that an answer starts the item again. Then only an answer, `r`, `done_when` or a week without the item ends it, not `key` or `when`. The channel can change both with its comment or label, and the rule would fail and ask again for ever. The other rules go on. The next run gets the answer in `FABRK_ANSWERS`.
 
-Reaching `max_runs` also makes the item stuck. That count starts again only when the item leaves the trigger for at least two polls and comes back, for example a PR that is made a draft and then ready again **[detail]**. A normal `when` change must not reset it, or a review loop would never be stopped.
+Reaching `max_runs` also makes the item stuck. That count starts again only when the item leaves the trigger for at least two polls and comes back, for example a PR that is made a draft and then ready again **[detail]**. A normal `when` change must not reset it, or a review loop would never be stopped. A new `max_runs_key` resets it too, for example after a review by a person. The question of the stuck item is then withdrawn.
 
 **Killed in the middle.** After a timeout, a signal or a lost wrapper nobody knows how far the command came. With `on_uncertain = "stuck"` such an item waits for a person, without any retry. With `done_when` the next poll decides first.
 

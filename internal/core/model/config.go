@@ -98,7 +98,9 @@ type Rule struct {
 	Settle       time.Duration
 	Timeout      time.Duration // 0 = none
 	Retries      int
-	MaxRuns      int // 0 = no limit
+	MaxRuns      int      // 0 = no limit
+	MaxRunsKey   Template // its count starts again with a new value; nil when not set
+	Once         bool     // what is done stays done, also when the item goes away or When turns false
 	MaxParallel  int
 	MaxUsage     float64 // in 24 hours, 0 = no limit
 	Interactive  bool
@@ -118,14 +120,15 @@ const (
 
 // RuleText is a rule as written in the HCL, for people.
 type RuleText struct {
-	Each     string   `json:",omitempty"` // the value of its entry in for_each
-	When     []string `json:",omitempty"` // the parts between && at the top level
-	DoneWhen []string `json:",omitempty"`
-	Key      string   `json:",omitempty"`
-	Workdir  string   `json:",omitempty"`
-	Run      string   `json:",omitempty"` // can have many lines
-	Stop     string   `json:",omitempty"` // too
-	Question string   `json:",omitempty"` // too
+	Each       string   `json:",omitempty"` // the value of its entry in for_each
+	When       []string `json:",omitempty"` // the parts between && at the top level
+	DoneWhen   []string `json:",omitempty"`
+	Key        string   `json:",omitempty"`
+	MaxRunsKey string   `json:",omitempty"`
+	Workdir    string   `json:",omitempty"`
+	Run        string   `json:",omitempty"` // can have many lines
+	Stop       string   `json:",omitempty"` // too
+	Question   string   `json:",omitempty"` // too
 }
 
 // Reload is a changed configuration, or the reason why it cannot be used.

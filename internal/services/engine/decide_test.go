@@ -264,6 +264,47 @@ func TestMaxRuns(t *testing.T) {
 	assert.Len(t, starts(w.poll(wanted("a", "3")).decide()), 1, "the item left the trigger")
 }
 
+func TestMaxRunsKeyStartsANewCount(t *testing.T) {
+	limited := rule("first")
+	limited.MaxRuns, limited.Ask = 1, "owner"
+	limited.MaxRunsKey = mock.Template(func(item model.Item, _ string) (string, error) { return read(item).Note, nil })
+	w := newWorld(limited)
+	version := func(key, note string) model.Decision {
+		return w.poll(item("a", fields{Key: key, When: true, Note: note})).decide()
+	}
+	version("1", "")
+	w.exit(0)
+	assert.Equal(t, []string{"first/a"}, kinds(version("2", ""), model.ActionStuck))
+	w.poll(item("a", fields{Key: "2"})).decide()
+	assert.Empty(t, version("2", "").Actions, "when = false changes nothing")
+
+	assert.Equal(t, []string{"first/a"}, starts(version("2", "reviewed")))
+	assert.Empty(t, w.State.Asking(), "and nobody has to answer any more")
+	w.exit(0)
+	assert.Equal(t, []string{"first/a"}, kinds(version("3", "reviewed"), model.ActionStuck))
+}
+
+func TestOnce(t *testing.T) {
+	once := rule("first")
+	once.Once, once.MaxRuns = true, 5
+	w := newWorld(once).poll(wanted("a", "1"), wanted("b", "1"))
+	w.decide()
+	w.exit(0)
+	w.poll(item("a", fields{Key: "1"})).decide()
+	decision := w.poll(wanted("a", "1")).decide()
+	assert.Empty(t, starts(decision), "when was false")
+	assert.Equal(t, model.VerdictDone, verdict(t, decision, "first", "a").State)
+	for range 3 {
+		w.poll().decide()
+	}
+	assert.Equal(t, []string{"1"}, w.State.Entries["first"]["a"].Done)
+	assert.NotContains(t, w.State.Entries["first"], "b", "nothing was done for it")
+	assert.Empty(t, starts(w.poll(wanted("a", "1")).decide()), "it was gone")
+	assert.Len(t, starts(w.poll(wanted("a", "2")).decide()), 1, "a new version")
+	w.exit(0)
+	assert.Len(t, starts(w.poll(wanted("a", "2")).force("first", "a").decide()), 1, "a person wants it")
+}
+
 func TestSettle(t *testing.T) {
 	slow := rule("first")
 	slow.Settle = 2 * time.Minute
