@@ -12,4 +12,6 @@ type Loop interface {
 	Run(ctx context.Context, cfg model.Config, reloads <-chan model.Reload) error
 	// Plan polls once and starts nothing.
 	Plan(ctx context.Context, cfg model.Config) ([]model.Verdict, error)
+	// MarkDone polls once and marks items as done, see model.ActDone. Nothing else may work on the project at the same time.
+	MarkDone(ctx context.Context, cfg model.Config, request model.Request) ([]model.Verdict, error)
 }

@@ -32,12 +32,19 @@ const usage = `fabrk polls triggers, checks conditions and runs commands, all co
   fabrk task remove <id>      take it out again
   fabrk answer                the questions that wait for you
   fabrk answer <id> "<text>"  answer one; its rule then goes on
+  fabrk retry <item>          start an item again; --note "<text>" tells its command something, --rule says which rule
+  fabrk done <item>           this version of the item is finished, without a run
+  fabrk done --all <dir>...   the same for everything that would start now, also before fabrk add
+  fabrk skip <item>           stop its command, and leave the item alone until: fabrk unskip <item>
+  fabrk pause [dir...]        start nothing new until: fabrk resume [dir...]; running commands go on
+  fabrk poll [dir...]         ask all triggers now
   fabrk start                 start the service in the background, for all added directories
   fabrk start --foreground    the same in this terminal until Ctrl+C, for launchd, systemd or Docker
   fabrk stop                  stop the service; running commands go on
   fabrk version               the version, and if there is a newer one
 
 All commands work from anywhere. Without [dir...] they work on all added directories.
+An <item> is its name on the screen, its id or its link; --dir <dir> says in which project.
 The service notices add, remove and changed configurations while it works.
 `
 
@@ -99,7 +106,7 @@ func main() {
 
 func (p *program) run(ctx context.Context, args []string) int {
 	commands := map[string]func(context.Context, []string) error{
-		"add": p.add, "remove": p.remove, "validate": p.validate, "plan": p.plan, "task": p.task, "answer": p.answer, "start": p.start, "stop": p.stop, "version": p.showVersion, "help": p.help,
+		"add": p.add, "remove": p.remove, "validate": p.validate, "plan": p.plan, "task": p.task, "answer": p.answer, "retry": p.retry, "done": p.done, "skip": p.skip, "unskip": p.unskip, "pause": p.pause, "resume": p.resume, "poll": p.poll, "start": p.start, "stop": p.stop, "version": p.showVersion, "help": p.help,
 		"": func(ctx context.Context, _ []string) error { return p.show(ctx) },
 	}
 	name := ""

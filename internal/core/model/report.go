@@ -20,6 +20,11 @@ const (
 	EventNow    EventType = "now"   // a person asked for a rule, and this is what happened
 	EventAsk    EventType = "ask"   // a run ended with a question, or a rule has one
 	EventAnswer EventType = "answer"
+	EventDone   EventType = "done" // a person said it, no command ran
+	EventSkip   EventType = "skip"
+	EventUnskip EventType = "unskip"
+	EventPause  EventType = "pause"
+	EventResume EventType = "resume"
 )
 
 // Event is one line of the history.
@@ -54,7 +59,16 @@ type Report struct {
 	Parents      map[string]string `json:",omitempty"` // item id, id of its parent; only items that have one
 	Questions    []QuestionReport  `json:",omitempty"` // the open ones, the oldest first
 	Progress     map[string]string `json:",omitempty"` // run id, what its command says; only runs that say something
+	Skipped      []SkipReport      `json:",omitempty"`
+	Paused       time.Time         `json:",omitzero"` // since when nothing starts
 	Rules        []RuleReport      `json:",omitempty"`
+}
+
+// SkipReport is an item that a person took out.
+type SkipReport struct {
+	ItemID string
+	Name   string `json:",omitempty"` // for people
+	Since  time.Time
 }
 
 // QuestionReport is a question that waits for an answer.

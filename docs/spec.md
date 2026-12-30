@@ -289,6 +289,13 @@ Reaching `max_runs` also makes the item stuck. That count starts again only when
 
 **Not ready.** A command that finds its item not ready says so in the status file. That is no failure. The item starts again after 1, 2, 4 … 24 hours, or when it changes. The first poll after the run is what "changes" is measured against, because the run itself often changes the item. Between two such starts there is at least the first of the `retry_pauses`.
 
+**What a person can change.** These are saved in the state, so a restart keeps them.
+
+- **Retry** starts an item again, with an optional note that the command reads like an answer.
+- **Done** marks the current version of an item as finished for the rules that want it now. It does not count for `max_runs`. For all items, fabrk repeats it until no rule would start anything, because the end of one rule can start the next one. Items that are stuck or have a question stay as they are, since nothing starts for them by itself.
+- **Skip** takes an item away from all rules, stops its command and closes its questions. It is about the `id`, so the item stays skipped when it leaves the trigger and comes back. A run that was stopped by it is no failure.
+- **Pause** lets a project start nothing, also not with `r`. Polls, questions and running commands go on.
+
 ### 4.5 Restart, sleep, lost connection
 
 - Ctrl+C or a crash of fabrk does not touch running commands. The next start finds them by their run folders and locks, and does not start them twice.
@@ -364,6 +371,11 @@ Another rule of the same trigger can use the result (4.6).
 | `fabrk task remove <id>` | Takes a task out. Its command goes on when it runs |
 | `fabrk answer` | Prints the open questions of the added directories (4.7) |
 | `fabrk answer <id> "<text>"` | Answers one. Without a running service the answer counts when it starts |
+| `fabrk retry <item>` | Starts an item again (4.4). `--note` for its command, `--rule` for another rule than the one on the screen |
+| `fabrk done <item>`, `fabrk done --all <dir>...` | Marks work as done without a run (4.4). Without a running service it polls once itself |
+| `fabrk skip <item>`, `fabrk unskip <item>` | Takes an item away from all rules, and back (4.4) |
+| `fabrk pause [dir...]`, `fabrk resume [dir...]` | Starts nothing new in a project, and goes on (4.4) |
+| `fabrk poll [dir...]` | Asks a running service to poll all triggers now |
 | `fabrk start` | Starts the service in the background, for all added directories. Only one works at a time. Its log is `~/.fabrk/service.log`, started anew above 10 MB. When the service does not start, the error is printed |
 | `fabrk start --foreground` | The service in this terminal until Ctrl+C, with its log there. For launchd, systemd and Docker |
 | `fabrk stop` | Stops the service, also one in another terminal. Running commands go on. Only a process that holds the lock is ever stopped |

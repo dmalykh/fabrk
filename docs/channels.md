@@ -53,6 +53,8 @@ A question counts when the command ended by itself, with any exit code. It does 
 
 A rule with `ask` also asks when its item is [stuck](configuration.md#retries-and-max_runs): "build gave up: failed 4 times, last: exit 1. An answer here starts it again." The answer is in `$FABRK_ANSWERS` of the next run, so it can say what to do differently. The other rules go on meanwhile. Without `ask` the item is only shown as stuck, and `r` starts it again.
 
+A person can also give a note without being asked: `fabrk retry ui#48 --note "use the new API"`, or `c` on the screen. The next run finds it in the same file, with an empty `question`.
+
 ## A rule that only asks
 
 For work that only a person can do, a rule has a `question` instead of a command:

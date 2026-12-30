@@ -35,7 +35,9 @@ func (e *Engine) Finish(in model.Snapshot, run model.Run, status model.RunStatus
 	if status.Result != nil {
 		entry.ResultKey, entry.Result = run.Key, status.Result // it counts only when the work is finished
 	}
+	_, skipped := d.state.Skipped[run.ItemID]
 	switch {
+	case skipped && !done && !exitedWell: // it was stopped, and says nothing about the work
 	case status.Question != "" && status.State == model.RunExited && !done && !timedOut:
 		entry = d.ask(entry, run, status.Question)
 	case status.Note != nil && status.Note.NotReady != "" && status.State == model.RunExited && !done && !timedOut:
@@ -86,6 +88,9 @@ func (e *Engine) Retry(in model.Snapshot, request model.Request) model.Decision 
 		entry.Finished = 0
 	}
 	entry = free(entry)
+	if request.Note != "" {
+		entry = d.remark(rule, request.ItemID, entry, request.Note)
+	}
 	d.setEntry(request.Rule, request.ItemID, entry)
 	return d.result()
 }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -28,6 +29,7 @@ type session struct {
 	locks      map[string]string         // item id, who has it in another configuration
 	history    *history
 	pruned     time.Time
+	later      []model.Request      // that need a poll first
 	requests   []model.Request      // taken, but not in the saved state yet
 	hurried    map[string]time.Time // rule name, when a person wanted it to run now
 
@@ -137,7 +139,7 @@ func (s *session) tick(ctx context.Context) {
 	var actions []model.Action
 	var events, asks []model.Event
 	for _, end := range ended {
-		event := endEvent(in.State.Entries[end.run.Rule][end.run.ItemID], end)
+		event := endEvent(in.State, end)
 		in.Active = lo.Reject(in.Active, func(run model.Run, _ int) bool { return run.ID == end.run.ID })
 		decision := s.engine.Finish(in, end.run, end.status)
 		in.State = decision.State
@@ -160,7 +162,7 @@ func (s *session) tick(ctx context.Context) {
 	in.Hurry = s.hurry()
 	if len(ended)+len(s.requests)+len(in.Hurry) == 0 && !s.isDue(in.Now) {
 		s.prune(ctx)
-		s.history.report(ctx, s.cfg, s.triggers, s.active, s.explainLocks(s.verdicts), s.questionReports(), s.progress())
+		s.history.report(ctx, s.cfg, s.triggers, s.active, s.explainLocks(s.verdicts), s.extra())
 		return
 	}
 	decision := s.engine.Decide(in)
@@ -176,7 +178,7 @@ func (s *session) tick(ctx context.Context) {
 		return
 	}
 	s.changed, s.decided, s.next, s.verdicts = changed, in.Now, decision.Next, decision.Verdicts
-	s.active, s.requests = in.Active, nil
+	s.active, s.requests, s.later = in.Active, s.later, nil
 	for index, event := range events {
 		s.history.add(ctx, event)
 		if index < len(ended) {
@@ -198,7 +200,7 @@ func (s *session) tick(ctx context.Context) {
 	}
 	s.tellHurried(ctx, in.Hurry, before, decision.Verdicts)
 	s.prune(ctx)
-	s.history.report(ctx, s.cfg, s.triggers, s.active, s.explainLocks(decision.Verdicts), s.questionReports(), s.progress())
+	s.history.report(ctx, s.cfg, s.triggers, s.active, s.explainLocks(decision.Verdicts), s.extra())
 }
 
 // isDue says if a new decision can differ from the last one. Without it, every item would be read again for every rule at each tick.
@@ -215,7 +217,13 @@ func (s *session) takeRequests(ctx context.Context, in model.Snapshot) (model.Sn
 	}
 	s.requests = append(s.requests, requests...)
 	var events []model.Event
+	s.later = nil
 	for _, request := range s.requests {
+		if request.Act != "" {
+			state, happened := s.act(in, request)
+			in.State, events = state, append(events, happened...)
+			continue
+		}
 		if request.Question != "" {
 			state, answered := s.answer(in, model.Answer{ID: request.Question, Text: request.Answer})
 			in.State, events = state, append(events, answered...)
@@ -242,7 +250,7 @@ func (s *session) takeRequests(ctx context.Context, in model.Snapshot) (model.Sn
 		events = append(events, model.Event{
 			Type: model.EventRetry, Rule: request.Rule, Identity: s.identities[request.Rule].Name,
 			Item: request.ItemID, Name: s.history.names[request.ItemID], Key: before.Key,
-			Reason: lo.Ternary(forced, "a person starts it in any state", ""),
+			Reason: strings.TrimSpace(lo.Ternary(forced, "a person starts it in any state", "") + lo.Ternary(request.Note == "", "", " with the note: "+request.Note)),
 		})
 		s.pollSoon(request.Rule)
 	}
@@ -358,6 +366,11 @@ func (s *session) endedRuns(ctx context.Context) []ending {
 	return ended
 }
 
+// extra is the part of the report that comes from the state.
+func (s *session) extra() model.Report {
+	return model.Report{Questions: s.questionReports(), Progress: s.progress(), Skipped: s.skipReports(), Paused: s.state.Paused}
+}
+
 // progress is what the running commands say, by the id of the run.
 func (s *session) progress() map[string]string {
 	texts := map[string]string{}
@@ -395,18 +408,26 @@ const (
 	reasonAsked = "asked a question"
 
 	reasonNotReady = "not ready: "
+	reasonSkipped  = "skipped"
 )
 
 // wishes are the words of the log for what is not the end of a run.
-var wishes = map[model.EventType]string{model.EventAsk: "asks", model.EventAnswer: "answered", model.EventRetry: "retry"}
+var wishes = map[model.EventType]string{
+	model.EventAsk: "asks", model.EventAnswer: "answered", model.EventRetry: "retry",
+	model.EventDone: "done", model.EventSkip: "skip", model.EventUnskip: "unskip", model.EventPause: "pause", model.EventResume: "resume",
+}
 
-func endEvent(entry model.Entry, end ending) model.Event {
+func endEvent(state model.State, end ending) model.Event {
+	entry := state.Entries[end.run.Rule][end.run.ItemID]
+	_, skipped := state.Skipped[end.run.ItemID]
 	reason := fmt.Sprintf("exit %d", end.status.Code)
 	switch {
 	case !entry.DoneAt.IsZero():
 		reason = reasonDone
 	case entry.TimedOut:
 		reason = "timeout"
+	case skipped && (end.status.State != model.RunExited || end.status.Code != 0):
+		reason = reasonSkipped
 	case end.status.State == model.RunLost:
 		reason = "killed"
 	}

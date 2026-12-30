@@ -242,6 +242,10 @@ func (w *watched) cleanReport(report *model.Report) {
 		question.Name = w.line((model.Item{ID: question.ItemID, Name: question.Name}).Label())
 		question.Text, question.Problem = w.lines(question.Text), w.line(question.Problem)
 	}
+	for index := range report.Skipped {
+		skipped := &report.Skipped[index]
+		skipped.Name = w.line((model.Item{ID: skipped.ItemID, Name: skipped.Name}).Label())
+	}
 	for index := range report.Triggers {
 		trigger := &report.Triggers[index]
 		trigger.Error = w.line(trigger.Error)
@@ -303,6 +307,17 @@ func (m *Monitor) Retry(ctx context.Context, dir, rule, itemID string) error {
 		return err
 	}
 	return project.app.Retry(ctx, rule, itemID)
+}
+
+// Do leaves a wish for the loop of a project.
+func (m *Monitor) Do(ctx context.Context, dir string, request model.Request) error {
+	m.mu.Lock()
+	project, err := m.project(dir)
+	m.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return project.app.Do(ctx, request)
 }
 
 // Restart asks for an item to start now, whatever its conditions say.

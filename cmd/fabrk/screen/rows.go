@@ -29,11 +29,12 @@ const (
 	Queued
 	Settling
 	Waiting
+	Skipped // by a person
 	Done
 )
 
 func (s State) String() string {
-	return [...]string{"running", "stuck", "mistake", "needs you", "queued", "settling", "waiting", "done"}[s]
+	return [...]string{"running", "stuck", "mistake", "needs you", "queued", "settling", "waiting", "skipped", "done"}[s]
 }
 
 // Row is one item with the rule that matters most.
@@ -186,10 +187,12 @@ func stateOf(verdict model.Verdict) State {
 		return Mistake
 	case model.VerdictAsks:
 		return NeedsYou
-	case model.VerdictStart, model.VerdictRetry, model.VerdictLimit:
+	case model.VerdictStart, model.VerdictRetry, model.VerdictLimit, model.VerdictPaused:
 		return Queued
 	case model.VerdictDone:
 		return Done
+	case model.VerdictSkipped:
+		return Skipped
 	default:
 		return Waiting
 	}
@@ -242,9 +245,11 @@ func restartOf(row Row, verdicts []model.Verdict) restart {
 	}
 	main, found := lo.Find(verdicts, func(verdict model.Verdict) bool { return verdict.Rule == row.Rule })
 	switch {
+	case row.State == Skipped:
+		return restart{refusal: row.Name + " is skipped, take it back first"}
 	case row.State == Running, main.State == model.VerdictRunning:
 		return restart{refusal: row.Name + " runs now, there is nothing to restart"}
-	case !found, main.State == model.VerdictStart, main.State == model.VerdictLimit:
+	case !found, main.State == model.VerdictStart, main.State == model.VerdictLimit, main.State == model.VerdictPaused:
 		return restart{refusal: row.Name + " starts by itself: " + row.Why}
 	}
 	// The other entries of its for_each may run at the same time.
@@ -382,6 +387,8 @@ func projectState(project app.ProjectView, now time.Time) (text string, problem 
 		return project.Problem, true
 	case report.Time.IsZero():
 		return "has not run yet", false
+	case project.Running && !report.Paused.IsZero():
+		return "paused since " + clock(report.Paused, now), false
 	case !project.Running:
 		return "not running, last seen " + clock(report.Time, now), false
 	case now.Sub(report.Time) > silence:

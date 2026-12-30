@@ -85,7 +85,10 @@ func (d *decision) checkActive(run model.Run) {
 		}
 	}
 	reason := ""
+	_, skipped := d.state.Skipped[run.ItemID]
 	switch {
+	case skipped:
+		reason = "skipped"
 	case !entry.DoneAt.IsZero():
 		if !d.in.Now.Before(entry.DoneAt.Add(d.in.Config.CloseAfter)) {
 			reason = "done"
@@ -114,6 +117,9 @@ func (d *decision) decideItem(rule model.Rule, poll model.Poll, item model.Item,
 		return model.Verdict{Rule: rule.Name, ItemID: item.ID, Name: item.Name, Key: d.entry(rule.Name, item.ID).Key, State: state, Why: fmt.Sprintf(format, args...)}
 	}
 
+	if skip, skipped := d.state.Skipped[item.ID]; skipped && !slices.Contains(busy.owners[item.ID], rule.Name) {
+		return verdict(model.VerdictSkipped, "since %s, until: fabrk unskip", day(skip.Since))
+	}
 	item = d.withRuns(rule, item)
 	if rule.Question != nil {
 		return d.decideQuestion(rule, poll, item, verdict)
@@ -260,6 +266,8 @@ func (d *decision) holdBack(rule model.Rule, item model.Item, verdict newVerdict
 // decideStart starts an item, or says which limit it waits for.
 func (d *decision) decideStart(rule model.Rule, item model.Item, busy *load, alreadyDone bool, verdict newVerdict) model.Verdict {
 	switch {
+	case !d.state.Paused.IsZero():
+		return verdict(model.VerdictPaused, "since %s, until: fabrk resume", day(d.state.Paused))
 	case busy.rules[rule.Name] >= rule.MaxParallel:
 		return verdict(model.VerdictLimit, "limit: %d of this rule", rule.MaxParallel)
 	case !rule.Interactive && busy.total >= d.in.Config.MaxParallel:
@@ -280,6 +288,8 @@ func (d *decision) decideStart(rule model.Rule, item model.Item, busy *load, alr
 }
 
 func clock(at time.Time) string { return at.Local().Format(time.TimeOnly) }
+
+func day(at time.Time) string { return at.Local().Format("2 Jan 15:04") }
 
 // forgetUnwanted removes what is known about an item whose when is false. The count for max_runs stays, or a review loop would never be stopped.
 // Answers stay too: a channel can change the item, for example with a label, and then they would be lost before their run starts.

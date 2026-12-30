@@ -845,3 +845,37 @@ func TestNotes(t *testing.T) {
 		return len(events) > 1 && events[1] == "end a not ready: no design"
 	}, "%v", f.events())
 }
+
+func TestActs(t *testing.T) {
+	f := newFixture(t, item("a", "key", "k1"))
+	ctx := t.Context()
+	require.NoError(t, f.store.AddRequest(ctx, model.Request{Act: model.ActDone, All: true})) // before the first poll
+	f.run(t)
+	eventually(t, func() bool { return slices.Equal(f.events(model.EventDone), []string{"done a " + reasonMarked}) })
+	time.Sleep(quiet)
+	assert.Empty(t, f.runner.Runs())
+
+	f.answers.set(nil, item("a", "key", "k2"))
+	run := f.waitRuns(t, 1)[0]
+	require.NoError(t, f.store.AddRequest(ctx, model.Request{Act: model.ActSkip, ItemID: "a"}))
+	eventually(t, func() bool { return slices.Equal(f.runner.Stopped(), []string{run.ID}) })
+	eventually(t, func() bool { return slices.Contains(f.events(model.EventEnd), "end a skipped") })
+	eventually(t, func() bool { return len(f.report(t).Skipped) == 1 })
+	require.NoError(t, f.store.AddRequest(ctx, model.Request{Act: model.ActPause}))
+	require.NoError(t, f.store.AddRequest(ctx, model.Request{Act: model.ActUnskip, ItemID: "a"}))
+	eventually(t, func() bool { return !f.report(t).Paused.IsZero() && len(f.report(t).Skipped) == 0 })
+	time.Sleep(quiet)
+	assert.Len(t, f.runner.Runs(), 1)
+	require.NoError(t, f.store.AddRequest(ctx, model.Request{Act: model.ActResume}))
+	f.waitRuns(t, 2)
+	assert.Equal(t, []string{"skip a ", "pause  ", "unskip a ", "resume  "}, f.events(model.EventSkip, model.EventUnskip, model.EventPause, model.EventResume))
+}
+
+func TestPollRequest(t *testing.T) {
+	f := newFixture(t)
+	f.cfg.Triggers[0].Every = time.Hour
+	f.run(t)
+	eventually(t, func() bool { return f.answers.count() == 1 })
+	require.NoError(t, f.store.AddRequest(t.Context(), model.Request{Act: model.ActPoll}))
+	eventually(t, func() bool { return f.answers.count() == 2 })
+}

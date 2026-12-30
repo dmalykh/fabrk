@@ -46,6 +46,11 @@ func (f *fake) Restart(_ context.Context, dir, rule, itemID string) error {
 	return f.err
 }
 
+func (f *fake) Do(_ context.Context, dir string, request model.Request) error {
+	f.calls = append(f.calls, strings.TrimSpace(strings.Join([]string{string(request.Act), dir, request.Rule, request.ItemID, request.Note}, " ")))
+	return f.err
+}
+
 func (f *fake) RunNow(_ context.Context, dir, rule string) error {
 	f.calls = append(f.calls, "now "+dir+" "+rule)
 	return f.err

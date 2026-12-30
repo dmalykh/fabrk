@@ -302,7 +302,7 @@ retries  = 1
 max_runs = 6
 ```
 
-In both cases the item is then stuck: the screen shows it, and nothing starts until `r` in the screen. With [`ask`](channels.md#when-a-rule-gives-up) the rule also tells a person, and then waits for the answer or `r`.
+In both cases the item is then stuck: the screen shows it, and nothing starts until `r` in the screen or `fabrk retry <item>`. With [`ask`](channels.md#when-a-rule-gives-up) the rule also tells a person, and then waits for the answer or `r`.
 
 Without `ask` there is one more way out:
 

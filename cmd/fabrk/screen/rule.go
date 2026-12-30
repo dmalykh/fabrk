@@ -116,7 +116,7 @@ func (s *Screen) showRule(text *sheet) (title string) {
 	}
 	rule := s.rule
 	title = fmt.Sprintf("Rule(%s/%s)", rule.Project, rule.Name)
-	counts := lo.FilterMap([]State{Running, Stuck, Mistake, NeedsYou, Queued, Settling, Waiting, Done}, func(state State, _ int) (string, bool) {
+	counts := lo.FilterMap([]State{Running, Stuck, Mistake, NeedsYou, Queued, Settling, Waiting, Skipped, Done}, func(state State, _ int) (string, bool) {
 		return fmt.Sprintf("%d %s", rule.Counts[state], state), rule.Counts[state] > 0
 	})
 	text.fact("Items", lo.CoalesceOrEmpty(strings.Join(counts, "  "), "none"))

@@ -22,6 +22,8 @@ import (
 const (
 	lookPause  = time.Second
 	newerPause = time.Hour // between two questions for a newer version
+
+	notRunning = "fabrk does not run, start it with s"
 )
 
 // Data is what the screen shows and what it can change.
@@ -30,6 +32,7 @@ type Data interface {
 	Tail(ctx context.Context, dir, runID string) (string, error)
 	Retry(ctx context.Context, dir, rule, itemID string) error
 	Restart(ctx context.Context, dir, rule, itemID string) error
+	Do(ctx context.Context, dir string, request model.Request) error
 	RunNow(ctx context.Context, dir, rule string) error
 	AddTask(ctx context.Context, dir, trigger, title string) (id string, err error)
 	Answer(ctx context.Context, dir, id, text string) error
@@ -100,6 +103,7 @@ type Screen struct {
 	targets   []TriggerRow           // where the task in the prompt can go, the first one is chosen; empty when it asks for something else
 	questions []model.QuestionReport // that the prompt can answer, the first one is chosen; empty too
 	answering string                 // the directory of these
+	remark    *remark                // that the prompt asks for, nil when it asks for something else
 	question  *question              // y does it, any other key does not
 	busy      bool                   // it starts or stops
 	notice    string
@@ -342,7 +346,7 @@ func newPrompt() textinput.Model {
 
 // ask opens the prompt, with : for commands, / for a filter, or for a task or an answer.
 func (s *Screen) ask(prefix, text string) {
-	s.prompt.Prompt, s.targets, s.questions = prefix, nil, nil
+	s.prompt.Prompt, s.targets, s.questions, s.remark = prefix, nil, nil, nil
 	s.prompt.ShowSuggestions = prefix == ":"
 	s.prompt.SetValue(text)
 	s.prompt.CursorEnd()
@@ -355,6 +359,9 @@ func (s *Screen) pressPrompt(pressed tea.KeyPressMsg) tea.Cmd {
 	}
 	if len(s.questions) > 0 {
 		return s.pressAnswer(pressed)
+	}
+	if s.remark != nil {
+		return s.pressNote(pressed)
 	}
 	command := s.prompt.Prompt == ":"
 	switch name := pressed.String(); {
@@ -494,17 +501,17 @@ func (s *Screen) pressRestart() tea.Cmd {
 		s.notice, s.problem = wish.refusal, true
 		return nil
 	case wish.force && !s.view.Running: // it would start at a moment that nobody expects
-		s.notice, s.problem = "fabrk does not run, start it with s", true
+		s.notice, s.problem = notRunning, true
 		return nil
 	case wish.question != "":
-		s.question = &question{text: wish.question, yes: func() tea.Cmd { return s.restart(row, wish) }}
+		s.question = &question{text: wish.question, yes: func() tea.Cmd { return s.restart(row, wish, "") }}
 		return nil
 	default:
-		return s.restart(row, wish)
+		return s.restart(row, wish, "")
 	}
 }
 
-func (s *Screen) restart(row Row, wish restart) tea.Cmd {
+func (s *Screen) restart(row Row, wish restart, note string) tea.Cmd {
 	change, notice := s.data.Retry, row.Name+" will be tried again: "+strings.Join(wish.rules, ", ")
 	if wish.force {
 		change, notice = s.data.Restart, row.Name+" starts now: "+strings.Join(wish.rules, ", ")
@@ -514,6 +521,9 @@ func (s *Screen) restart(row Row, wish restart) tea.Cmd {
 	}
 	return func() tea.Msg {
 		return doneMsg{notice: notice, err: errors.Join(lo.Map(wish.rules, func(rule string, _ int) error {
+			if note != "" {
+				return s.data.Do(s.ctx, row.Dir, model.Request{Rule: rule, ItemID: row.ItemID, Force: wish.force, Note: note})
+			}
 			return change(s.ctx, row.Dir, rule, row.ItemID)
 		})...)}
 	}

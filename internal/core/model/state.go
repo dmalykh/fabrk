@@ -13,6 +13,14 @@ type State struct {
 	LastEnd map[string]time.Time        // item id
 	Handled map[string]bool             // run ids whose end is counted
 	Closing []Question                  `json:",omitempty"` // delivered, but no answer is needed any more; their channels do not know it yet
+	Skipped map[string]Skip             `json:",omitempty"` // item id; also of items that left their trigger
+	Paused  time.Time                   `json:",omitzero"`  // since when a person wants that nothing starts, zero = no
+}
+
+// Skip is about an item that a person took out: no rule touches it until the person says so.
+type Skip struct {
+	Name  string `json:",omitempty"` // of the item, for people
+	Since time.Time
 }
 
 // Entry is the state of one rule for one item.
@@ -58,9 +66,25 @@ type Request struct {
 	Force   bool   `json:",omitempty"` // start the item in any state
 	Trigger string `json:",omitempty"` // then the others are empty
 
+	Act  Act    `json:",omitempty"` // then only the fields that it names count
+	All  bool   `json:",omitempty"` // with ActDone: every item
+	Note string `json:",omitempty"` // for the next run of the item, it reads it like an answer
+
 	Question string `json:",omitempty"` // the id of one that Answer is for; then the others are empty
 	Answer   string `json:",omitempty"`
 }
+
+// Act is a wish that is about more than one start.
+type Act string
+
+const (
+	ActDone   Act = "done"   // the work for the item is finished without a run; an empty Rule means all that want it now
+	ActSkip   Act = "skip"   // no rule touches the item, and its command stops
+	ActUnskip Act = "unskip" // the end of it
+	ActPause  Act = "pause"  // nothing starts in the project
+	ActResume Act = "resume" // the end of it
+	ActPoll   Act = "poll"   // all triggers are asked now
+)
 
 // Clone returns a copy that shares nothing with s. Its maps are never nil.
 func (s State) Clone() State {
@@ -69,6 +93,8 @@ func (s State) Clone() State {
 		LastEnd: make(map[string]time.Time, len(s.LastEnd)),
 		Handled: make(map[string]bool, len(s.Handled)),
 		Closing: slices.Clone(s.Closing),
+		Skipped: make(map[string]Skip, len(s.Skipped)),
+		Paused:  s.Paused,
 	}
 	for rule, entries := range s.Entries {
 		clone.Entries[rule] = make(map[string]Entry, len(entries))
@@ -80,5 +106,6 @@ func (s State) Clone() State {
 	}
 	maps.Copy(clone.LastEnd, s.LastEnd)
 	maps.Copy(clone.Handled, s.Handled)
+	maps.Copy(clone.Skipped, s.Skipped)
 	return clone
 }

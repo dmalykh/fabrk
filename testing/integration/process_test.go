@@ -188,6 +188,11 @@ func (w *world) eventually(condition func() bool, args ...any) {
 	require.Eventually(w.t, condition, soon, 20*time.Millisecond, args...)
 }
 
+func (w *world) waitReport(dir, want string) {
+	w.t.Helper()
+	w.eventually(func() bool { return strings.Contains(w.status(dir), want) }, "%q in the report", want)
+}
+
 // status is what the last report says, one line per item and rule.
 func (w *world) status(dir string) string {
 	text, err := os.ReadFile(filepath.Join(w.root, dir, ".fabrk", "report.json"))

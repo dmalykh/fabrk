@@ -126,14 +126,14 @@ func (h *history) reasonsChanged(ctx context.Context, verdicts []model.Verdict) 
 	}
 }
 
-// report saves the current picture when it changed, and from time to time to show that the loop is alive.
-func (h *history) report(ctx context.Context, cfg model.Config, triggers map[string]*triggerState, active []model.Run, verdicts []model.Verdict, questions []model.QuestionReport, progress map[string]string) {
+// report adds what only the session knows, in extra, and saves the current picture when it changed, and from time to time to show that the loop is alive.
+func (h *history) report(ctx context.Context, cfg model.Config, triggers map[string]*triggerState, active []model.Run, verdicts []model.Verdict, extra model.Report) {
 	h.reasonsChanged(ctx, verdicts)
 	h.tellQueued(ctx, cfg, triggers, verdicts)
 	current := model.Report{
 		Started: h.started, ConfigLoaded: h.configLoaded, ConfigError: h.configError, MaxParallel: cfg.MaxParallel, Active: slices.Clone(active),
 		Titles: maps.Clone(h.titles), Types: maps.Clone(h.types), Links: maps.Clone(h.links), Parents: maps.Clone(h.parents),
-		Questions: questions, Progress: progress,
+		Questions: extra.Questions, Progress: extra.Progress, Skipped: extra.Skipped, Paused: extra.Paused,
 		Rules: lo.Map(cfg.Rules, func(rule model.Rule, _ int) model.RuleReport {
 			return model.RuleReport{
 				Name: rule.Name, Trigger: rule.Trigger, Identity: rule.Identity.Name, DoneWhen: rule.DoneWhen != nil, Text: rule.Text, Settle: rule.Settle,

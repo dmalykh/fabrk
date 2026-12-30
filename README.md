@@ -81,6 +81,19 @@ fabrk answer     # the open questions, and with an id and a text: answer one
 fabrk            # the screen: every item, what happens with it, and why
 ```
 
+These change what fabrk does with an item or a project, and each has a key on the screen:
+
+```bash
+fabrk retry ui#48 --note "use the new API"  # again, and the command reads the note
+fabrk done ui#48             # this version is finished, without a run
+fabrk done --all ~/my-flow   # the same for everything that would start now
+fabrk skip ui#48             # stop its command and leave it alone, until fabrk unskip ui#48
+fabrk pause ~/my-flow        # start nothing new, until fabrk resume
+fabrk poll                   # ask all triggers now
+```
+
+`fabrk done --all` is for the first day: it also works before `fabrk add`, so the old issues and PRs start nothing and only new ones do.
+
 The service notices `fabrk add` and `fabrk remove` while it works. A project with a mistake does not stop the others. To use a directory without adding it, name it: `fabrk validate .`
 
 `fabrk start` keeps the environment of the terminal it was started in. Under launchd, systemd or Docker use `fabrk start --foreground`, so that they can start it again: [ready-made files](docs/service.md). Two of them end the running commands together with the service:
@@ -150,6 +163,8 @@ The keys are those of [k9s](https://k9scli.io) wherever both have the same thing
 - **`a`** answers the question of an item.
 - **`n`** writes a new task, when a trigger has [`driver = "manual"`](docs/manual.md).
 - **`r`** starts the selected item now, with the rule in its line. A stuck, settling or retrying item starts at once. One that waits, needs you, is done or has a mistake starts after a `y`, although its conditions say no. Only the limits still count, and a command that runs is not stopped. In the list of rules, `r` runs a rule now: it asks the trigger at once and starts what is ready, without `settle` or the pause before a retry. **`s`** starts or stops the service; in an output it switches autoscroll. `?` shows all keys.
+- **`c`** starts an item again like `r`, with a note. The next run finds it at the end of the file `$FABRK_ANSWERS`.
+- **`x`** skips an item: its command stops, and no rule touches it until `x` is pressed again, also when it leaves its trigger and comes back. **`m`** marks the work of the rule in the line as done, without a run. **`P`** pauses the project or goes on, and **`u`** asks its triggers now.
 - **`g`** goes to the top, **`G`** to the bottom, `ctrl-f` and `ctrl-b` move by a page, and the mouse wheel scrolls. To select text with the mouse, hold `option` (iTerm2) or `shift` (most others).
 - Closing the screen stops nothing, and stopping the service does not touch commands that run.
 - Secrets are shown as `***`. While the configuration has a mistake and fabrk cannot find out what is secret, the output of runs stays hidden.

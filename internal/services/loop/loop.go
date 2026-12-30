@@ -79,13 +79,22 @@ func (l *Loop) Run(ctx context.Context, cfg model.Config, reloads <-chan model.R
 }
 
 func (l *Loop) Plan(ctx context.Context, cfg model.Config) ([]model.Verdict, error) {
-	state, err := l.state.Load(ctx)
+	in, err := l.look(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}
+	return l.engine.Decide(in).Verdicts, nil
+}
+
+// look polls every trigger once.
+func (l *Loop) look(ctx context.Context, cfg model.Config) (model.Snapshot, error) {
+	state, err := l.state.Load(ctx)
+	if err != nil {
+		return model.Snapshot{}, err
+	}
 	active, err := l.unhandledRuns(ctx, state)
 	if err != nil {
-		return nil, err
+		return model.Snapshot{}, err
 	}
 	in := model.Snapshot{Config: cfg, Polls: map[string]model.Poll{}, Active: active, State: state, Now: now()}
 
@@ -96,12 +105,12 @@ func (l *Loop) Plan(ctx context.Context, cfg model.Config) ([]model.Verdict, err
 	}
 	group.Wait()
 	if err := errors.Join(lo.Map(results, func(result pollResult, _ int) error { return result.err })...); err != nil {
-		return nil, err
+		return model.Snapshot{}, err
 	}
 	for _, result := range results {
 		in.Polls[result.trigger] = model.Poll{Started: result.started, OK: true, Items: result.items}
 	}
-	return l.engine.Decide(in).Verdicts, nil
+	return in, nil
 }
 
 // unhandledRuns returns the runs whose end is not counted yet.

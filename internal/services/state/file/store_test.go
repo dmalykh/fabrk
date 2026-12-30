@@ -59,6 +59,7 @@ func TestSaveLoad(t *testing.T) {
 		}}},
 		LastEnd: map[string]time.Time{"a": at},
 		Handled: map[string]bool{"r1": true},
+		Skipped: map[string]model.Skip{"b": {Name: "b#1", Since: at}}, Paused: at,
 	}
 	require.NoError(t, store.Save(t.Context(), want))
 	got, err := store.Load(t.Context())
