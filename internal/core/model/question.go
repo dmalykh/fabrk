@@ -21,6 +21,8 @@ type Question struct {
 	Forced   bool      `json:",omitempty"` // a person started the run, whatever its conditions said, so the next one starts the same way
 	Channel  string    `json:",omitempty"` // that delivered it, empty until then
 	Sent     string    `json:",omitempty"` // what the channel needs to find it again
+	SentAt   time.Time `json:",omitzero"`  // when the channel had delivered it
+	Reminded int       `json:",omitempty"` // how many of the times for a reminder are over
 	Answer   string    `json:",omitempty"`
 	Answered time.Time `json:",omitzero"` // zero while it is open
 }
@@ -50,6 +52,26 @@ type Channel struct {
 	Receive  string // empty: the answers come only from the screen or the terminal
 	Identity Identity
 	Every    time.Duration // between two looks for answers
+
+	RemindAfter []time.Duration // since the question was delivered, the shortest first; empty for never
+}
+
+// Reminder returns the number of the reminder that is due now, or 0. After a long sleep only the last one is.
+func (c Channel) Reminder(question Question, now time.Time) int {
+	since := question.SentAt
+	if since.IsZero() { // of an older version
+		since = question.Asked
+	}
+	due := 0
+	for _, after := range c.RemindAfter {
+		if !now.Before(since.Add(after)) {
+			due++
+		}
+	}
+	if due <= question.Reminded {
+		return 0
+	}
+	return due
 }
 
 // Open returns the question that waits for an answer. Only the last one can.

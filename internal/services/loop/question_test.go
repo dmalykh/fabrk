@@ -161,3 +161,15 @@ func TestFilter(t *testing.T) {
 	f.answers.set(nil, item("a", "key", "k1"))
 	eventually(t, func() bool { return len(f.events(model.EventGone)) == 1 })
 }
+
+func TestReminders(t *testing.T) {
+	f, run := asking(t, func(f *fixture) {
+		f.cfg.Channels[0].RemindAfter = []time.Duration{20 * time.Millisecond, 40 * time.Millisecond, time.Hour}
+	})
+	eventually(t, func() bool { return f.store.State().Asking()[0].Reminded == 2 })
+	time.Sleep(quiet)
+	told := f.channel.Reminders()
+	assert.LessOrEqual(t, len(told), 2)
+	assert.Equal(t, run.ID+" 2", told[len(told)-1])
+	assert.Len(t, f.channel.Sent(), 1)
+}

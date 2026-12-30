@@ -52,6 +52,7 @@ type asked struct {
 	URL      string          `json:"url"`
 	Item     json.RawMessage `json:"item"`
 	Sent     string          `json:"sent"`
+	Reminder int             `json:"reminder,omitempty"`
 }
 
 func newAsked(question model.Question) asked {
@@ -68,6 +69,16 @@ func (c *Channel) Send(ctx context.Context, channel model.Channel, question mode
 	}
 	c.logger.DebugContext(ctx, "question sent", "channel", channel.Name, "question", question.ID)
 	return strings.TrimSpace(string(output)), nil
+}
+
+// Remind runs the same command as Send. The number and what it printed the first time tell it that this is a reminder.
+func (c *Channel) Remind(ctx context.Context, channel model.Channel, question model.Question, number int) error {
+	input := newAsked(question)
+	input.Reminder = number
+	if _, err := c.run(ctx, channel, channel.Send, input); err != nil {
+		return fmt.Errorf("send a reminder: %w", err)
+	}
+	return nil
 }
 
 func (c *Channel) Receive(ctx context.Context, channel model.Channel, open []model.Question) ([]model.Answer, error) {

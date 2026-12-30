@@ -4,6 +4,7 @@ package mock
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"slices"
 	"sync"
@@ -304,6 +305,7 @@ type Channel struct {
 	mu      sync.Mutex
 	err     error
 	sent    []model.Question
+	told    []string
 	closed  []string
 	answers []model.Answer
 }
@@ -316,6 +318,23 @@ func (c *Channel) Send(_ context.Context, _ model.Channel, question model.Questi
 	}
 	c.sent = append(c.sent, question)
 	return "sent-" + question.ID, nil
+}
+
+func (c *Channel) Remind(_ context.Context, _ model.Channel, question model.Question, number int) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.err != nil {
+		return c.err
+	}
+	c.told = append(c.told, fmt.Sprintf("%s %d", question.ID, number))
+	return nil
+}
+
+// Reminders returns the ids and the numbers given to Remind.
+func (c *Channel) Reminders() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.told)
 }
 
 func (c *Channel) Receive(context.Context, model.Channel, []model.Question) ([]model.Answer, error) {

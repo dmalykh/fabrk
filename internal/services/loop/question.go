@@ -34,6 +34,7 @@ type errand struct {
 	closing []model.Question
 	sending []model.Question
 	waiting []model.Question // for an answer
+	remind  map[string]int   // ids of waiting ones, the number of the reminder
 }
 
 func (e errand) isEmpty() bool { return len(e.closing)+len(e.sending)+len(e.waiting) == 0 }
@@ -45,8 +46,10 @@ type errandResult struct {
 	refused []model.Question // could not be closed
 	sent    []model.Question // with Channel and Sent
 	unsent  map[string]string
-	answers []model.Answer
-	err     error
+
+	reminded map[string]int // ids, the number of the reminder
+	answers  []model.Answer
+	err      error
 }
 
 // askChannels starts what the channels have to do.
@@ -82,7 +85,12 @@ func (s *session) askChannels(ctx context.Context) {
 func (s *session) errandFor(channel model.Channel) errand {
 	work := errand{channel: channel}
 	delivered, rest := lo.FilterReject(s.asking(), func(question model.Question, _ int) bool { return question.Channel == channel.Name })
-	work.waiting = delivered
+	work.waiting, work.remind = delivered, map[string]int{}
+	for _, question := range delivered {
+		if number := channel.Reminder(question, now()); number > 0 {
+			work.remind[question.ID] = number
+		}
+	}
 	waits := lo.SliceToMap(delivered, func(question model.Question) (string, bool) { return question.ItemID, true })
 	sending := map[string]bool{}
 	for _, question := range rest {
@@ -117,7 +125,7 @@ func (s *session) asking() []model.Question {
 
 // do works in its own goroutine, so it touches nothing of the session that changes. One failure does not stop the rest.
 func (s *session) do(ctx context.Context, work errand, secrets []string) errandResult {
-	result := errandResult{channel: work.channel.Name, unsent: map[string]string{}}
+	result := errandResult{channel: work.channel.Name, unsent: map[string]string{}, reminded: map[string]int{}}
 	hidden := mask.NewWriter(io.Discard)
 	hidden.Add(secrets)
 	var problems []error
@@ -144,6 +152,19 @@ func (s *session) do(ctx context.Context, work errand, secrets []string) errandR
 		answers, err := s.channel.Receive(ctx, work.channel, work.waiting)
 		result.answers = answers
 		problems = append(problems, err)
+	}
+	for _, question := range work.waiting {
+		number, due := work.remind[question.ID]
+		answered := lo.ContainsBy(result.answers, func(answer model.Answer) bool { return answer.ID == question.ID })
+		if !due || answered {
+			continue
+		}
+		question.Text = hidden.Hide(question.Text)
+		if err := s.channel.Remind(ctx, work.channel, question, number); err != nil {
+			problems = append(problems, fmt.Errorf("remind of the question about %s: %w", nameOf(question), err))
+			continue
+		}
+		result.reminded[question.ID] = number
 	}
 	result.err = errors.Join(problems...)
 	return result
@@ -204,6 +225,12 @@ func (s *session) takeErrand(ctx context.Context, result errandResult) {
 	if len(state.Closing) == 0 {
 		state.Closing = nil
 	}
+	for _, question := range state.Asking() {
+		if number, reminded := result.reminded[question.ID]; reminded {
+			entry := state.Entries[question.Rule][question.ItemID]
+			entry.Questions[len(entry.Questions)-1].Reminded = number
+		}
+	}
 	s.keep(ctx, state)
 
 	for _, answer := range result.answers {
@@ -221,7 +248,7 @@ func deliver(state model.State, sent model.Question) bool {
 		return false
 	}
 	last := &entry.Questions[len(entry.Questions)-1]
-	last.Channel, last.Sent = sent.Channel, sent.Sent
+	last.Channel, last.Sent, last.SentAt = sent.Channel, sent.Sent, now()
 	state.Entries[sent.Rule][sent.ItemID] = entry
 	return true
 }

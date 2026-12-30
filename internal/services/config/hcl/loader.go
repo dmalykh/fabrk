@@ -39,6 +39,8 @@ const (
 var (
 	_ core.ConfigLoader = (*Loader)(nil)
 
+	defaultRetryPauses = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute}
+
 	namePattern    = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 	ghPattern      = regexp.MustCompile(`(^|[\s|;&(])gh\s`)
 	ghScopePattern = regexp.MustCompile(`\b(org|repo|user):|\s(--repo|--owner)[\s=]|\s-R|\b(repos|orgs)/`)
@@ -58,7 +60,7 @@ var (
 		{Name: "id"}, {Name: "name"}, {Name: "type"}, {Name: "parent"}, {Name: "filter"}, {Name: "identity", Required: true}, {Name: "every", Required: true}, {Name: "command"}, {Name: "driver"},
 	}}
 	channelSchema = &hcl.BodySchema{Attributes: []hcl.AttributeSchema{
-		{Name: "identity", Required: true}, {Name: "driver"}, {Name: "send"}, {Name: "receive"}, {Name: "every"},
+		{Name: "identity", Required: true}, {Name: "driver"}, {Name: "send"}, {Name: "receive"}, {Name: "every"}, {Name: "remind_after"},
 	}}
 	ruleSchema = &hcl.BodySchema{Attributes: []hcl.AttributeSchema{
 		{Name: "trigger"}, {Name: "identity"}, {Name: "workdir"}, {Name: "run"}, {Name: "question"},
@@ -206,7 +208,7 @@ func (p *project) decode(ctx context.Context, body hcl.Body, texts map[string][]
 	cfg := model.Config{
 		Dir:         p.dir,
 		MaxParallel: p.number(content.Attributes["max_parallel"], defaultMaxParallel, 1),
-		RetryPauses: p.pauses(content.Attributes["retry_pauses"]),
+		RetryPauses: p.durations(content.Attributes["retry_pauses"], defaultRetryPauses, 0),
 		CloseAfter:  p.duration(content.Attributes["close_after"], defaultCloseAfter, 0),
 		Secrets:     p.secrets(),
 	}
@@ -343,6 +345,8 @@ func (p *project) decodeChannel(block *hcl.Block) model.Channel {
 		Dir:      p.dir,
 		Identity: p.identity(attrs["identity"]),
 		Every:    p.duration(attrs["every"], defaultChannelEvery, time.Nanosecond),
+
+		RemindAfter: p.durations(attrs["remind_after"], nil, time.Nanosecond),
 	}
 	if attrs["driver"] != nil {
 		for _, name := range []string{"send", "receive"} {
@@ -507,9 +511,9 @@ func (p *project) parseDuration(attr *hcl.Attribute, text string, least time.Dur
 	return duration
 }
 
-func (p *project) pauses(attr *hcl.Attribute) []time.Duration {
+func (p *project) durations(attr *hcl.Attribute, fallback []time.Duration, least time.Duration) []time.Duration {
 	if attr == nil {
-		return []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute}
+		return fallback
 	}
 	value, ok := p.constant(attr)
 	if !ok {
@@ -517,15 +521,15 @@ func (p *project) pauses(attr *hcl.Attribute) []time.Duration {
 	}
 	texts, err := convert.Convert(value, cty.List(cty.String))
 	if err != nil || texts.LengthInt() == 0 {
-		p.fail(attr.Range, "retry_pauses must be a list with at least one time")
+		p.fail(attr.Range, "%s must be a list with at least one time", attr.Name)
 		return nil
 	}
 	return lo.Map(texts.AsValueSlice(), func(text cty.Value, _ int) time.Duration {
 		if text.IsNull() {
-			p.fail(attr.Range, "retry_pauses has an empty value")
+			p.fail(attr.Range, "%s has an empty value", attr.Name)
 			return 0
 		}
-		return p.parseDuration(attr, text.AsString(), 0)
+		return p.parseDuration(attr, text.AsString(), least)
 	})
 }
 

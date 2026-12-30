@@ -444,6 +444,7 @@ rule "build" {
 | `send` | this or `driver` | A command that delivers one question. It runs in the project directory |
 | `receive` | none | With `send`: a command that prints the answers. Without it, answers come only from the screen and `fabrk answer` |
 | `every` | `"1m"` | Time between two looks for an answer, and between two tries after a failure |
+| `remind_after` | none | When to [remind](channels.md#reminders) the person of a question without an answer: a list of times since it was sent, for example `["2h", "24h"]` |
 
 ## Expressions
 

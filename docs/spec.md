@@ -322,6 +322,7 @@ A trigger only says what work exists. How to reach a person is a matter of its o
 - **fabrk holds the item**, not a label. The rule that asked and all others wait, whatever `when` and `key` say. Otherwise the comment or the label of the channel could change them and start a paid run that asks the same again.
 - **It ends** with the first answer, with `r`, when `done_when` turns true, or when the item was away for a week. Two polls are not enough here, because a label can take an item out of a query.
 - **The next run** gets all questions and answers in the file in `FABRK_ANSWERS`. They are kept until the work is finished, also while `when` is false.
+- **Reminders** (`remind_after` of the channel) are counted from the delivery, and saved once sent. Several that became due together are one.
 - **A channel** is a driver or two commands, and only delivers. The question is in `state.json`, so it survives a restart, and it can always be answered on the screen or with `fabrk answer`.
 - **After a crash** at the wrong moment a question is sent again with the same id. The `github` driver finds its own comment by this id and writes no second one.
 
