@@ -56,6 +56,11 @@ func (f *fake) AddTask(_ context.Context, dir, source, title string) (string, er
 	return "task-1", f.err
 }
 
+func (f *fake) Answer(_ context.Context, dir, id, text string) error {
+	f.calls = append(f.calls, strings.Join([]string{"answer", dir, id, text}, " "))
+	return f.err
+}
+
 func (f *fake) Browse(_ context.Context, link string) error {
 	f.calls = append(f.calls, "browse "+link)
 	return f.err
@@ -378,7 +383,7 @@ func TestQGoesBack(t *testing.T) {
 		assert.Contains(t, p.sees(), "Output(")
 		assert.Contains(t, p.sees(), "<items> <b#7> <output>")
 		p.press("?")
-		assert.Contains(t, p.sees(), "NAVIGATION")
+		assert.Contains(t, p.sees(), "KEYS")
 		p.press(back)
 		assert.Contains(t, p.sees(), "Output(")
 		p.press(back)

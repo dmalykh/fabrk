@@ -1,0 +1,73 @@
+package model
+
+import (
+	"cmp"
+	"encoding/json"
+	"slices"
+	"time"
+)
+
+// Question is what a run asked a person instead of finishing its work, and later the answer.
+type Question struct {
+	ID       string // of the run that asked
+	Rule     string
+	ItemID   string
+	Name     string          `json:",omitempty"` // of the item, for people
+	Link     string          `json:",omitempty"` // the page of the item
+	Item     json.RawMessage `json:",omitempty"` // as the run got it, only while the question is open
+	Text     string
+	Asked    time.Time
+	Forced   bool      `json:",omitempty"` // a person started the run, whatever its conditions said, so the next one starts the same way
+	Channel  string    `json:",omitempty"` // that delivered it, empty until then
+	Sent     string    `json:",omitempty"` // what the channel needs to find it again
+	Answer   string    `json:",omitempty"`
+	Answered time.Time `json:",omitzero"` // zero while it is open
+}
+
+// Answer is what a person said to the question with the id.
+type Answer struct {
+	ID   string
+	Text string
+}
+
+// Channel is a way to a person: a command that sends questions, or a driver that knows how to do it.
+type Channel struct {
+	Name     string
+	Dir      string // where the commands run
+	Driver   string
+	Settings json.RawMessage // of the driver
+	Send     string
+	Receive  string // empty: the answers come only from the screen or the terminal
+	Identity Identity
+	Every    time.Duration // between two looks for answers
+}
+
+// Open returns the question that waits for an answer. Only the last one can.
+func (e Entry) Open() (Question, bool) {
+	if len(e.Questions) == 0 || !e.Questions[len(e.Questions)-1].Answered.IsZero() {
+		return Question{}, false
+	}
+	return e.Questions[len(e.Questions)-1], true
+}
+
+// Asking returns all open questions, the oldest first.
+func (s State) Asking() []Question {
+	var questions []Question
+	for _, entries := range s.Entries {
+		for _, entry := range entries {
+			if question, open := entry.Open(); open {
+				questions = append(questions, question)
+			}
+		}
+	}
+	slices.SortFunc(questions, func(a, b Question) int { return cmp.Or(a.Asked.Compare(b.Asked), cmp.Compare(a.ID, b.ID)) })
+	return questions
+}
+
+// Said is a question with its answer, as a command reads it.
+type Said struct {
+	Question string    `json:"question"`
+	Asked    time.Time `json:"asked"`
+	Answer   string    `json:"answer"`
+	Answered time.Time `json:"answered"`
+}

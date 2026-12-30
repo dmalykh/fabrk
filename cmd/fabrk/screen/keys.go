@@ -23,6 +23,7 @@ var (
 	keyBottom = bind("G", "Go to the bottom", "G", "end")
 	keyQuit   = bind("ctrl-c", "Quit", "ctrl+c")
 	keyTask   = bind("n", "New task", "n")
+	keyAnswer = bind("a", "Answer", "a")
 )
 
 func bind(shown, what string, keys ...string) key.Binding {
@@ -78,6 +79,7 @@ func newActions() []action {
 		{Binding: bind("i", "Identity", "i"), about: "Next identity", pages: narrowed, menu: true, do: plain(func(s *Screen) { s.filter.Identity = next(s.identities(), s.filter.Identity) })},
 		{Binding: bind("t", "Type", "t"), about: "Next type: pr, issue, …", pages: filtered, menu: true, do: plain(func(s *Screen) { s.filter.Type = next(s.types(), s.filter.Type) })},
 		{Binding: bind("R", "Rule", "R"), about: "Next rule", pages: filtered, menu: true, do: plain(func(s *Screen) { s.filter.Rule = next(s.ruleNames(), s.filter.Rule) })},
+		{Binding: keyAnswer, about: "Answer the question of an item that needs you", pages: []page{pageItems, pageItem, pageOutput}, menu: true, do: plain((*Screen).askAnswer)},
 		{Binding: keyTask, about: "Write a task for a source with the driver manual", pages: []page{pageItems, pageSources}, menu: true, do: plain((*Screen).askTask)},
 		{Binding: bind("T", "Tree", "T"), about: "Items under their parent, or one list", pages: []page{pageItems}, menu: true, do: plain(func(s *Screen) { s.flat = !s.flat })},
 		{Binding: bind("p", "Project", "p"), about: "Next project", pages: narrowed, do: plain(func(s *Screen) { s.filter.Project = next(s.projectDirs(), s.filter.Project) })},
@@ -88,10 +90,11 @@ func newActions() []action {
 	}
 }
 
-// menu returns the keys that are always visible on this page. The one for tasks needs a source that takes them.
+// menu returns the keys that are always visible on this page. The one for tasks needs a source that takes them, and the one for answers a question.
 func (s *Screen) menu() []key.Binding {
+	asking := lo.ContainsBy(s.view.Projects, func(project app.ProjectView) bool { return len(project.Report.Questions) > 0 })
 	return lo.FilterMap(s.actions, func(action action, _ int) (key.Binding, bool) {
-		return action.Binding, action.menu && action.on(s.page) && (action.Help() != keyTask.Help() || len(s.taskSources()) > 0)
+		return action.Binding, action.menu && action.on(s.page) && (action.Help() != keyTask.Help() || len(s.taskSources()) > 0) && (action.Help() != keyAnswer.Help() || asking)
 	})
 }
 

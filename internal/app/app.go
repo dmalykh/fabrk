@@ -10,12 +10,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/samber/lo"
 
 	"github.com/dmalykh/fabrk/internal/core"
 	"github.com/dmalykh/fabrk/internal/core/model"
+	channelcommand "github.com/dmalykh/fabrk/internal/services/channel/command"
 	"github.com/dmalykh/fabrk/internal/services/config/hcl"
 	"github.com/dmalykh/fabrk/internal/services/config/watch"
 	"github.com/dmalykh/fabrk/internal/services/engine"
@@ -76,17 +78,18 @@ func New(cfg Config) (*App, error) {
 		Environ:  cfg.Environ,
 	})
 	state := statefile.New(logger, statefile.Config{Dir: filepath.Join(cfg.Dir, dataDir)})
-	drivers := Drivers(logger, cfg.Environ)
+	drivers, talking := Drivers(logger, cfg.Environ), ChannelDrivers(logger, cfg.Environ)
 	return &App{
 		cfg:     cfg,
 		out:     out,
 		logger:  logger,
-		loader:  hcl.New(logger, drivers, hcl.Config{Environ: cfg.Environ}),
+		loader:  hcl.New(logger, drivers, talking, hcl.Config{Environ: cfg.Environ}),
 		watcher: watch.New(logger, watch.Config{}),
 		runner:  runner,
 		state:   state,
 		tasks:   newManual(logger),
 		loop: loop.New(logger, sources{command: command.New(logger, command.Config{Environ: cfg.Environ}), drivers: drivers}, runner, state, engine.New(),
+			channels{command: channelcommand.New(logger, channelcommand.Config{Environ: cfg.Environ}), drivers: talking},
 			loop.Config{Environ: cfg.Environ}),
 	}, nil
 }
@@ -253,6 +256,21 @@ func (a *App) Restart(ctx context.Context, rule, itemID string) error {
 // RunNow asks the loop to run a rule now.
 func (a *App) RunNow(ctx context.Context, rule string) error {
 	return a.state.AddRequest(ctx, model.Request{Rule: rule})
+}
+
+// Answer gives the loop an answer to an open question. Without a running loop it counts at the next start.
+func (a *App) Answer(ctx context.Context, id, text string) error {
+	if text = strings.TrimSpace(text); text == "" {
+		return core.ErrEmptyAnswer
+	}
+	report, err := a.state.LoadReport(ctx)
+	if err != nil {
+		return err
+	}
+	if !lo.ContainsBy(report.Questions, func(question model.QuestionReport) bool { return question.ID == id }) {
+		return core.ErrNoQuestion
+	}
+	return a.state.AddRequest(ctx, model.Request{Question: id, Answer: text})
 }
 
 // AddTask adds a task to a source with the driver manual, and asks the loop to look at once.

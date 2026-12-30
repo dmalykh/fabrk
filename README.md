@@ -14,6 +14,7 @@ source (a driver, or a command that prints JSON) -> when (condition) -> run (a c
 | [The `github` driver](docs/github.md) | Its settings, and the fields of issues and PRs |
 | [The `linear` driver](docs/linear.md) | Its settings, and the fields of issues and projects |
 | [The `manual` driver](docs/manual.md) | Tasks that you add by hand |
+| [Questions to a person](docs/channels.md) | How a rule asks, and how the answer comes back: on the screen, on GitHub, or with your own commands |
 | [Examples](examples) | [simple](examples/simple), and [github-flow](examples/github-flow): from an issue over reviews and red CI to a closed issue, and [consensus](examples/consensus): three models answer the same question and a fourth run compares them |
 | [Spec](docs/spec.md) | How it works inside, and why |
 
@@ -75,6 +76,7 @@ fabrk validate   # is the configuration correct?
 fabrk plan       # what would start now? Starts nothing
 fabrk task "..." # add a task by hand, for a source with the driver manual
 fabrk start      # work in the background, until fabrk stop
+fabrk answer     # the open questions, and with an id and a text: answer one
 fabrk            # the screen: every item, what happens with it, and why
 ```
 
@@ -96,6 +98,26 @@ After an upgrade run `fabrk stop` and `fabrk start`, because the service goes on
 - **`driver = "manual"`** gives the tasks that you add with `fabrk task "Fix the login"`, or with `n` on the screen: work that is in no other source. [How](docs/manual.md).
 - **`command = "..."`** runs anything that prints JSON: one array, or one object per line. Its fields are the fields of `item`, and `id` says which of them identifies an item. See [simple](examples/simple).
 
+## Questions to a person
+
+A command that cannot decide something writes a question to the file `$FABRK_QUESTION` and ends. fabrk holds the item, shows the question, and runs the rule again with the answer. A `channel` also brings it to where the person is:
+
+```hcl
+channel "owner" {
+  driver   = "github"
+  identity = identity.me
+  owner    = "ann"
+  label    = "needs-owner"
+}
+
+rule "implement" {
+  # …
+  ask = channel.owner
+}
+```
+
+Instead of the driver, `send` and `receive` can be your own commands. [How](docs/channels.md).
+
 ## The screen
 
 ```
@@ -115,7 +137,7 @@ Problems: no problems                                  <l>     Output   <:> Comm
 
 - **Queued** items start by themselves as soon as they can: when a slot is free, or at the time of a retry. **Settling** items start by themselves too, when the `settle` time of their rule is over. **Waiting** items have a condition that is still false: `w` shows them, with the first false condition and how many more there are. Those closest to starting come first.
 - **Tasks are under what they belong to**: a sub-issue under its issue, and a PR under the issue it closes. The most urgent item decides where its family is. A grey parent is only there to show the way. `T` switches to one plain list. For a source with a `command`, [`parent`](docs/configuration.md#source) says what belongs to what.
-- **Items that need you** have their own color and show at once. You say which ones with [`attention`](docs/configuration.md#source) in a source, for example `attention = contains(item.labels, "needs-owner")`, and with `attention_text` what to do, which `WHY` then shows.
+- **Items that need you** have their own color and show at once. An item with an open [question](docs/channels.md) is one by itself. For other waits, [`attention`](docs/configuration.md#source) in a source says which ones, for example `attention = item.status == "Blocked"`, and `attention_text` what to do, which `WHY` then shows.
 
 The keys are those of [k9s](https://k9scli.io) wherever both have the same thing.
 
@@ -124,6 +146,7 @@ The keys are those of [k9s](https://k9scli.io) wherever both have the same thing
 - **`0`** to **`9`**, **`t`**, **`R`**, **`i`** and **`/`** filter by project, type (PR, issue, …), rule, identity and text.
 - **`:rules`** lists the rules with their conditions and how many items each one has. `enter` shows the items of a rule as this rule sees them, `d` all its settings and how many items each condition holds back. **`:sources`** lists the sources: what they ask for, how many items they found, and if the last poll worked; `enter` and `d` do the same there. **`:dirs`** and **`:events`** are two more lists; `-` goes to the last one. `:` shows all commands, and `tab` completes one.
 - **`o`** opens the page of an item in the browser. Its link is also in the title of the item page, and a click on any link opens it. A link under the mouse is underlined, and the pointer becomes a hand if your terminal can do that.
+- **`a`** answers the question of an item.
 - **`n`** writes a new task, when a source has [`driver = "manual"`](docs/manual.md).
 - **`r`** starts the selected item now, with the rule in its line. A stuck, settling or retrying item starts at once. One that waits, needs you, is done or has a mistake starts after a `y`, although its conditions say no. Only the limits still count, and a command that runs is not stopped. In the list of rules, `r` runs a rule now: it asks the source at once and starts what is ready, without `settle` or the pause before a retry. **`s`** starts or stops the service; in an output it switches autoscroll. `?` shows all keys.
 - **`g`** goes to the top, **`G`** to the bottom, `ctrl-f` and `ctrl-b` move by a page, and the mouse wheel scrolls. To select text with the mouse, hold `option` (iTerm2) or `shift` (most others).

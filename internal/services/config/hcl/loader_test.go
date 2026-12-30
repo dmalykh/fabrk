@@ -55,6 +55,16 @@ func (shop) Check(settings json.RawMessage) error {
 	return nil
 }
 
+// post is a driver of a channel that wants the setting "to".
+type post struct{ core.ChannelDriver }
+
+func (post) Check(settings json.RawMessage) error {
+	if !strings.Contains(string(settings), `"to"`) {
+		return errors.New("to is missing")
+	}
+	return nil
+}
+
 func writeProject(t *testing.T, files map[string]string) string {
 	t.Helper()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
@@ -67,7 +77,7 @@ func writeProject(t *testing.T, files map[string]string) string {
 
 func load(t *testing.T, dir string, environ ...string) (model.Config, error) {
 	t.Helper()
-	loader := New(slog.New(slog.DiscardHandler), map[string]core.Driver{"shop": shop{}, "github": shop{}}, Config{Environ: append(environ, "HOME="+home)})
+	loader := New(slog.New(slog.DiscardHandler), map[string]core.Driver{"shop": shop{}, "github": shop{}}, map[string]core.ChannelDriver{"post": post{}}, Config{Environ: append(environ, "HOME="+home)})
 	return loader.Load(t.Context(), dir)
 }
 

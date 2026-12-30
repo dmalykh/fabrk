@@ -35,14 +35,16 @@ import (
 )
 
 const (
-	runFile    = "run.json"
-	pidFile    = "pid"
-	exitFile   = "exit"
-	stdoutFile = "stdout"
-	stderrFile = "stderr"
-	outputFile = "output"
-	runsFile   = "runs.json"
-	stopFile   = "stop" // until when the wrapper waits for the rest of the command
+	runFile      = "run.json"
+	pidFile      = "pid"
+	exitFile     = "exit"
+	stdoutFile   = "stdout"
+	stderrFile   = "stderr"
+	outputFile   = "output"
+	runsFile     = "runs.json"
+	questionFile = "question"
+	answersFile  = "answers.json"
+	stopFile     = "stop" // until when the wrapper waits for the rest of the command
 
 	itemVariable       = "FABRK_ITEM"
 	maxVariable        = 128 * 1024 // Linux: name, value and the final zero byte
@@ -51,7 +53,8 @@ const (
 	pidDelay           = 2 * time.Second // the wrapper writes the pid file right after its start
 	pollPause          = 20 * time.Millisecond
 	maxErrorOutput     = 500
-	maxResult          = 1 << 20 // bytes
+	maxResult          = 1 << 20  // bytes
+	maxQuestion        = 16 << 10 // bytes
 )
 
 var (
@@ -164,6 +167,9 @@ func (r *Runner) startWrapper(run model.Run, identity model.Identity, locks []*o
 			return err
 		}
 	}
+	if err := jsonfile.Write(filepath.Join(r.runDir(run.ID), answersFile), append([]model.Said{}, run.Said...)); err != nil { // an empty list is no null
+		return err
+	}
 	wrapper := exec.Command(r.cfg.Exe, "wrap", r.runDir(run.ID))
 	wrapper.Env = r.environ(run, identity)
 	wrapper.ExtraFiles = locks
@@ -181,6 +187,8 @@ func (r *Runner) environ(run model.Run, identity model.Identity) []string {
 		"FABRK_RUN_ID="+run.ID,
 		"FABRK_RULE="+run.Rule,
 		"FABRK_OUTPUT="+filepath.Join(r.runDir(run.ID), outputFile),
+		"FABRK_QUESTION="+filepath.Join(r.runDir(run.ID), questionFile),
+		"FABRK_ANSWERS="+filepath.Join(r.runDir(run.ID), answersFile),
 	)
 	runs := filepath.Join(r.runDir(run.ID), runsFile)
 	if _, err := os.Stat(runs); err == nil {
@@ -206,7 +214,27 @@ func (r *Runner) Status(ctx context.Context, run model.Run) (model.RunStatus, er
 	if err != nil {
 		return model.RunStatus{}, fmt.Errorf("status of run %s: %w", run.ID, err)
 	}
-	return model.RunStatus{State: model.RunExited, Code: code, Ended: ended}, nil
+	question, err := r.question(run.ID)
+	if err != nil {
+		return model.RunStatus{}, fmt.Errorf("question of run %s: %w", run.ID, err)
+	}
+	return model.RunStatus{State: model.RunExited, Code: code, Ended: ended, Question: question}, nil
+}
+
+// question is what the run asked, or empty. A person has to read it, so a very long one is cut.
+func (r *Runner) question(runID string) (string, error) {
+	text, err := os.ReadFile(filepath.Join(r.runDir(runID), questionFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	question := strings.TrimSpace(strings.ToValidUTF8(string(text[:min(len(text), maxQuestion)]), ""))
+	if len(text) > maxQuestion {
+		question += " …"
+	}
+	return question, nil
 }
 
 func (r *Runner) exitCode(runID string) (int, time.Time, error) {

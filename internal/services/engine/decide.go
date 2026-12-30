@@ -124,6 +124,9 @@ func (d *decision) decideItem(rule model.Rule, poll model.Poll, item model.Item,
 		result.Key = ""
 		return result
 	}
+	if waits, held := d.awaitAnswer(rule, poll, item, verdict); held {
+		return waits
+	}
 	if !poll.OK || !poll.Started.After(d.state.LastEnd[item.ID]) {
 		return verdict(model.VerdictPoll, "waiting for a poll")
 	}
@@ -253,23 +256,25 @@ func (d *decision) decideStart(rule model.Rule, item model.Item, busy *load, alr
 	if forced { // what is known about this version is about the run before
 		entry.Done, entry.Stuck, entry.StuckOnMax = lo.Without(entry.Done, entry.Key), "", false
 	}
+	entry = d.withdraw(entry) // a person starts it without an answer
 	entry.DoneAt, entry.TimedOut, entry.Unclear, entry.Forced, entry.DoneBefore = time.Time{}, false, false, false, alreadyDone
 	d.setEntry(rule.Name, item.ID, entry)
 	busy.add(rule.Name, item.ID, rule.Interactive)
-	d.actions = append(d.actions, model.Action{Kind: model.ActionStart, Rule: rule, Item: item, Key: entry.Key, Forced: forced})
+	d.actions = append(d.actions, model.Action{Kind: model.ActionStart, Rule: rule, Item: item, Key: entry.Key, Forced: forced, Said: said(entry)})
 	return verdict(model.VerdictStart, "")
 }
 
 func clock(at time.Time) string { return at.Local().Format(time.TimeOnly) }
 
 // forgetUnwanted removes what is known about an item whose when is false. The count for max_runs stays, or a review loop would never be stopped.
+// Answers stay too: a channel can change the item, for example with a label, and then they would be lost before their run starts.
 func (d *decision) forgetUnwanted(rule model.Rule, itemID string) {
 	entry := d.entry(rule.Name, itemID)
-	kept := model.Entry{Finished: entry.Finished}
+	kept := model.Entry{Finished: entry.Finished, Questions: entry.Questions}
 	if entry.StuckOnMax {
 		kept.Stuck, kept.StuckOnMax = entry.Stuck, true
 	}
-	if entry.Finished == 0 {
+	if entry.Finished == 0 && len(entry.Questions) == 0 {
 		delete(d.state.Entries[rule.Name], itemID)
 		return
 	}
@@ -292,7 +297,8 @@ func (d *decision) forgetGone(rule model.Rule, poll model.Poll, busy *load) {
 			continue
 		case entry.GoneSince.IsZero():
 			entry.GoneSince = poll.Started
-		case poll.Started.After(entry.GoneSince):
+		case poll.Started.After(entry.GoneSince) && (len(entry.Questions) == 0 || poll.Started.After(entry.GoneSince.Add(keepQuestions))):
+			d.withdraw(entry)
 			delete(d.state.Entries[rule.Name], itemID)
 			continue
 		}

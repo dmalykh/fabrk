@@ -41,7 +41,7 @@ func specExample(t *testing.T) model.Config {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "fabrk.hcl"), []byte(example), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "secret.vars"), []byte("writer_token = \"w\"\nreviewer_token = \"r\"\n"), 0o600))
 	logger := slog.New(slog.DiscardHandler)
-	cfg, err := hcl.New(logger, app.Drivers(logger, nil), hcl.Config{Environ: []string{"HOME=/home/me"}}).Load(t.Context(), dir)
+	cfg, err := hcl.New(logger, app.Drivers(logger, nil), app.ChannelDrivers(logger, nil), hcl.Config{Environ: []string{"HOME=/home/me"}}).Load(t.Context(), dir)
 	require.NoError(t, err)
 	return cfg
 }

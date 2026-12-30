@@ -37,6 +37,7 @@ type Config struct {
 	CloseAfter  time.Duration
 	OnStuck     Template // nil when not set
 	Sources     []Source
+	Channels    []Channel
 	Rules       []Rule // file name order, then order in the file
 	Secrets     []string
 }
@@ -100,7 +101,8 @@ type Rule struct {
 	MaxRuns      int // 0 = no limit
 	MaxParallel  int
 	Interactive  bool
-	Results      bool // a rule of the same source uses the results of the others, so they are kept
+	Ask          string // name of the channel for its questions, empty: they are only on the screen
+	Results      bool   // a rule of the same source uses the results of the others, so they are kept
 	Text         RuleText
 }
 

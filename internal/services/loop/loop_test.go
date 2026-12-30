@@ -62,6 +62,7 @@ type fixture struct {
 	source  *mock.Source
 	runner  *mock.Runner
 	store   *mock.StateStore
+	channel *mock.Channel
 	calls   *mock.Calls
 	reloads chan model.Reload
 	cfg     model.Config
@@ -73,7 +74,7 @@ func newFixture(t *testing.T, items ...model.Item) *fixture {
 	calls := &mock.Calls{}
 	f := &fixture{
 		answers: &answers{items: items}, calls: calls,
-		runner: &mock.Runner{Calls: calls}, store: &mock.StateStore{Calls: calls},
+		runner: &mock.Runner{Calls: calls}, store: &mock.StateStore{Calls: calls}, channel: &mock.Channel{},
 		reloads: make(chan model.Reload), log: slog.DiscardHandler,
 	}
 	f.source = &mock.Source{PollFunc: f.answers.poll}
@@ -116,7 +117,7 @@ func field(item model.Item, name string) string {
 }
 
 func (f *fixture) loop() *Loop {
-	return New(slog.New(f.log), f.source, f.runner, f.store, engine.New(),
+	return New(slog.New(f.log), f.source, f.runner, f.store, engine.New(), f.channel,
 		Config{Environ: []string{"PATH=/usr/bin:/bin"}, Tick: 5 * time.Millisecond})
 }
 

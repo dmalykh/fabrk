@@ -62,6 +62,9 @@ func conditions(rule model.Rule) string {
 	if rule.DoneWhenText != "" {
 		parts = append(parts, "done when "+rule.DoneWhenText)
 	}
+	if rule.Ask != "" {
+		parts = append(parts, "asks "+rule.Ask)
+	}
 	return strings.Join(parts, "   ")
 }
 

@@ -37,6 +37,9 @@ type session struct {
 	next     time.Time       // when the time alone changes it, zero = never
 	verdicts []model.Verdict // of it
 
+	channels map[string]*channelState
+	errands  chan errandResult
+
 	sources     map[string]*sourceState
 	generation  int
 	pollContext context.Context
@@ -71,6 +74,7 @@ func (l *Loop) newSession(ctx context.Context, cfg model.Config) (*session, erro
 	s := &session{
 		Loop: l, state: state, active: active, cancelPolls: func() {},
 		identities: map[string]model.Identity{}, stops: map[string]time.Time{}, locks: map[string]string{}, hurried: map[string]time.Time{},
+		channels: map[string]*channelState{}, errands: make(chan errandResult),
 		results: make(chan pollResult), history: newHistory(l, last),
 	}
 	s.use(ctx, cfg)
@@ -89,7 +93,7 @@ func (s *session) recover(ctx context.Context) {
 	}
 	for _, entries := range s.state.Entries {
 		for id, entry := range entries {
-			entries[id] = model.Entry{Done: entry.Done, Finished: entry.Finished}
+			entries[id] = model.Entry{Done: entry.Done, Finished: entry.Finished, Questions: entry.Questions}
 		}
 	}
 }
@@ -106,6 +110,7 @@ func (s *session) use(ctx context.Context, cfg model.Config) {
 	}
 	s.history.configLoaded = now()
 	s.history.mistakes = map[string]bool{}
+	s.forgetChannels(ctx)
 }
 
 func (s *session) reload(ctx context.Context, reload model.Reload) {
@@ -123,20 +128,28 @@ func (s *session) reload(ctx context.Context, reload model.Reload) {
 // tick looks at everything once.
 func (s *session) tick(ctx context.Context) {
 	s.takeResults(ctx)
+	s.takeErrands(ctx)
+	s.askChannels(ctx)
 	ended := s.endedRuns(ctx)
 	s.startPolls()
 
 	in := s.snapshot()
 	var actions []model.Action
-	var events []model.Event
+	var events, asks []model.Event
 	for _, end := range ended {
-		events = append(events, endEvent(in.State.Entries[end.run.Rule][end.run.ItemID], end))
+		event := endEvent(in.State.Entries[end.run.Rule][end.run.ItemID], end)
 		in.Active = lo.Reject(in.Active, func(run model.Run, _ int) bool { return run.ID == end.run.ID })
 		decision := s.engine.Finish(in, end.run, end.status)
 		in.State = decision.State
+		if ask, asked := askEvent(in.State, end.run); asked {
+			event.Reason = reasonAsked
+			asks = append(asks, ask)
+		}
+		events = append(events, event)
 		actions = append(actions, decision.Actions...)
 		s.pollSoon(end.run.Rule)
 	}
+	events = append(events, asks...)
 	in, retries := s.takeRequests(ctx, in)
 	events = append(events, retries...)
 	if len(s.hurried) > 0 {
@@ -145,7 +158,7 @@ func (s *session) tick(ctx context.Context) {
 	in.Hurry = s.hurry()
 	if len(ended)+len(s.requests)+len(in.Hurry) == 0 && !s.isDue(in.Now) {
 		s.prune(ctx)
-		s.history.report(ctx, s.cfg, s.sources, s.active, s.explainLocks(s.verdicts))
+		s.history.report(ctx, s.cfg, s.sources, s.active, s.explainLocks(s.verdicts), s.questionReports())
 		return
 	}
 	decision := s.engine.Decide(in)
@@ -168,7 +181,7 @@ func (s *session) tick(ctx context.Context) {
 			s.history.tellEnd(ctx, event, ended[index])
 			continue
 		}
-		s.history.tell(ctx, "retry", cmp.Or(event.Name, event.Item), event.Rule, event.Reason)
+		s.history.tell(ctx, wishes[event.Type], cmp.Or(event.Name, event.Item), event.Rule, firstWords(event.Reason))
 	}
 	s.history.tellFirst(ctx, s.cfg, s.sources, decision.Verdicts)
 	for _, end := range ended {
@@ -182,7 +195,7 @@ func (s *session) tick(ctx context.Context) {
 	}
 	s.tellHurried(ctx, in.Hurry, before, decision.Verdicts)
 	s.prune(ctx)
-	s.history.report(ctx, s.cfg, s.sources, s.active, s.explainLocks(decision.Verdicts))
+	s.history.report(ctx, s.cfg, s.sources, s.active, s.explainLocks(decision.Verdicts), s.questionReports())
 }
 
 // isDue says if a new decision can differ from the last one. Without it, every item would be read again for every rule at each tick.
@@ -191,7 +204,7 @@ func (s *session) isDue(at time.Time) bool {
 	return s.changed || clockWentBack || !s.next.IsZero() && !at.Before(s.next)
 }
 
-// takeRequests frees the items that a person wants to start again, and notes the rules that shall run now.
+// takeRequests frees the items that a person wants to start again, takes the answers, and notes the rules that shall run now.
 func (s *session) takeRequests(ctx context.Context, in model.Snapshot) (model.Snapshot, []model.Event) {
 	requests, err := s.Loop.state.TakeRequests(ctx)
 	if err != nil {
@@ -200,6 +213,11 @@ func (s *session) takeRequests(ctx context.Context, in model.Snapshot) (model.Sn
 	s.requests = append(s.requests, requests...)
 	var events []model.Event
 	for _, request := range s.requests {
+		if request.Question != "" {
+			state, answered := s.answer(in, model.Answer{ID: request.Question, Text: request.Answer})
+			in.State, events = state, append(events, answered...)
+			continue
+		}
 		if request.Source != "" {
 			if source := s.sources[request.Source]; source != nil {
 				source.next = time.Time{}
@@ -348,7 +366,13 @@ func (s *session) withResult(ctx context.Context, run model.Run, status model.Ru
 	return status
 }
 
-const reasonDone = "done_when is true"
+const (
+	reasonDone  = "done_when is true"
+	reasonAsked = "asked a question"
+)
+
+// wishes are the words of the log for what is not the end of a run.
+var wishes = map[model.EventType]string{model.EventAsk: "asks", model.EventAnswer: "answered", model.EventRetry: "retry"}
 
 func endEvent(entry model.Entry, end ending) model.Event {
 	reason := fmt.Sprintf("exit %d", end.status.Code)
@@ -422,7 +446,7 @@ func newRun(action model.Action) (model.Run, error) {
 	rule := action.Rule
 	run := model.Run{
 		ID: model.NewRunID(), Rule: rule.Name, Identity: rule.Identity.Name, ItemID: action.Item.ID, ItemName: action.Item.Name, ItemType: action.Item.Type, Key: action.Key,
-		Interactive: rule.Interactive, Timeout: rule.Timeout, Started: now(), Item: action.Item.Raw, Runs: action.Item.Runs,
+		Interactive: rule.Interactive, Timeout: rule.Timeout, Started: now(), Item: action.Item.Raw, Runs: action.Item.Runs, Said: action.Said, Forced: action.Forced,
 	}
 	for _, text := range []struct {
 		name     string

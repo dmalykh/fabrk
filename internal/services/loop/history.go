@@ -138,16 +138,17 @@ func (h *history) reasonsChanged(ctx context.Context, verdicts []model.Verdict) 
 }
 
 // report saves the current picture when it changed, and from time to time to show that the loop is alive.
-func (h *history) report(ctx context.Context, cfg model.Config, sources map[string]*sourceState, active []model.Run, verdicts []model.Verdict) {
+func (h *history) report(ctx context.Context, cfg model.Config, sources map[string]*sourceState, active []model.Run, verdicts []model.Verdict, questions []model.QuestionReport) {
 	h.reasonsChanged(ctx, verdicts)
 	h.tellQueued(ctx, cfg, sources, verdicts)
 	current := model.Report{
 		Started: h.started, ConfigLoaded: h.configLoaded, ConfigError: h.configError, MaxParallel: cfg.MaxParallel, Active: slices.Clone(active),
 		Titles: maps.Clone(h.titles), Types: maps.Clone(h.types), Links: maps.Clone(h.links), Parents: maps.Clone(h.parents), Attention: maps.Clone(h.attention), Todos: maps.Clone(h.todos),
+		Questions: questions,
 		Rules: lo.Map(cfg.Rules, func(rule model.Rule, _ int) model.RuleReport {
 			return model.RuleReport{
 				Name: rule.Name, Source: rule.Source, Identity: rule.Identity.Name, DoneWhen: rule.DoneWhen != nil, Text: rule.Text, Settle: rule.Settle,
-				Timeout: rule.Timeout, Retries: rule.Retries, MaxRuns: rule.MaxRuns, MaxParallel: rule.MaxParallel, Interactive: rule.Interactive,
+				Timeout: rule.Timeout, Retries: rule.Retries, MaxRuns: rule.MaxRuns, MaxParallel: rule.MaxParallel, Interactive: rule.Interactive, Ask: rule.Ask,
 			}
 		}),
 	}
