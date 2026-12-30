@@ -228,6 +228,7 @@ func (w *watched) cleanReport(report *model.Report) {
 		}
 		text.Each = w.line(text.Each)
 		text.Key, text.Workdir, text.Run, text.Stop = w.line(text.Key), w.line(text.Workdir), w.lines(text.Run), w.lines(text.Stop)
+		text.MaxRunsKey = w.line(text.MaxRunsKey)
 		text.Question = w.lines(text.Question)
 	}
 	for index := range report.Verdicts {

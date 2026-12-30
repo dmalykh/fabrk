@@ -54,6 +54,7 @@ rule "review" {
   identity = identity.reviewer
   workdir  = "."
   run      = "./review.sh ${item.url}"
+  result   = ["verdict"]
   key      = item.ts
   timeout  = "30m"
   retries  = 1

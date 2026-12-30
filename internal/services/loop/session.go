@@ -3,6 +3,7 @@ package loop
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -148,6 +149,8 @@ func (s *session) tick(ctx context.Context) {
 			asks = append(asks, ask)
 		} else if reason := in.State.Entries[end.run.Rule][end.run.ItemID].NotReady.Reason; reason != "" {
 			event.Reason = reasonNotReady + reason
+		} else if end.status.Problem != "" && end.status.Code == 0 && event.Reason != reasonDone {
+			event.Reason += ", " + end.status.Problem
 		}
 		events = append(events, event)
 		actions = append(actions, decision.Actions...)
@@ -407,17 +410,39 @@ func (s *session) forgetNote(ctx context.Context, end ending) {
 	delete(s.notes, end.run.ID)
 }
 
-// withResult reads what a run printed when a rule uses it.
+// withResult reads what a run printed when a rule uses it, or when its own rule says what must be in it.
 func (s *session) withResult(ctx context.Context, run model.Run, status model.RunStatus) model.RunStatus {
 	rule, _ := lo.Find(s.cfg.Rules, func(rule model.Rule) bool { return rule.Name == run.Rule })
-	if !rule.Results || status.State != model.RunExited {
+	if !rule.Results && len(rule.Fields) == 0 || status.State != model.RunExited {
 		return status
 	}
 	var err error
 	if status.Result, err = s.runner.Result(ctx, run.ID); err != nil {
 		status.Problem = "its result cannot be used: " + err.Error()
 	}
+	if err == nil {
+		status.Problem = missingFields(rule.Fields, status.Result)
+	}
+	if status.Problem != "" || !rule.Results {
+		status.Result = nil
+	}
 	return status
+}
+
+// missingFields says what is wrong with a result, or nothing.
+func missingFields(fields []string, result json.RawMessage) string {
+	if len(fields) == 0 {
+		return ""
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(result, &object); err != nil || object == nil {
+		return "its result is not a JSON object with " + strings.Join(fields, ", ")
+	}
+	missing := lo.Reject(fields, func(field string, _ int) bool { _, there := object[field]; return there })
+	if len(missing) == 0 {
+		return ""
+	}
+	return "its result has no " + strings.Join(missing, ", ")
 }
 
 const (

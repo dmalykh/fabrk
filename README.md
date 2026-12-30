@@ -77,6 +77,7 @@ fabrk validate   # is the configuration correct?
 fabrk plan       # what would start now? Starts nothing
 fabrk task "..." # add a task by hand, for a trigger with the driver manual
 fabrk start      # work in the background, until fabrk stop
+fabrk report     # what waits for you, what runs, what ended; --json for scripts
 fabrk answer     # the open questions, and with an id and a text: answer one
 fabrk            # the screen: every item, what happens with it, and why
 ```

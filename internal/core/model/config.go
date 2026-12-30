@@ -105,8 +105,9 @@ type Rule struct {
 	MaxUsage     float64 // in 24 hours, 0 = no limit
 	Interactive  bool
 	Uncertain    OnUncertain
-	Ask          string // name of the channel for its questions, empty: they are only on the screen
-	Results      bool   // a rule of the same trigger uses the results of the others, so they are kept
+	Ask          string   // name of the channel for its questions, empty: they are only on the screen
+	Fields       []string // that its result must have, a JSON object; empty: it can be anything
+	Results      bool     // a rule of the same trigger uses the results of the others, so they are kept
 	Text         RuleText
 }
 

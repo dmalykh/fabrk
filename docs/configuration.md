@@ -241,6 +241,7 @@ What to do with an item. When several rules want the same item, the first one in
 | `stop` | none | A command that ends the session, when stopping the process is not enough |
 | `for_each` | none | A map, or a list of texts: the rule runs once for each entry, all at the same time |
 | `ask` | none | Who gets the questions of this rule, as `channel.<name>`, and hears when it gives up. Without it they are only on the screen and in `fabrk answer` ([channels.md](channels.md)) |
+| `result` | none | The [fields](#result) that the result of the command must have |
 | `on_uncertain` | `"retry"` | What happens after a run that was [stopped or killed](#on_uncertain) in the middle of its work: `"retry"` or `"stuck"` |
 | `max_usage_per_day` | no limit | How much the runs of this rule may [use](#max_usage_per_day) in 24 hours |
 
@@ -468,6 +469,22 @@ For a rule with `for_each` there is one more name, `runs.test.linux.ok`, or all 
 - **In a command, read results from the file `$FABRK_RUNS`.** It has the same names as JSON, without the own rule. A result in `${...}` has the same limits as a value of an item.
 - A result larger than 1 MB makes the run fail. fabrk keeps results only when a rule of the trigger uses `runs` or `FABRK_RUNS`; it does not look into scripts.
 
+### `result`
+
+A rule that others build on can say which fields its result has:
+
+```hcl
+rule "triage" {
+  # …
+  result = ["route", "question"]
+}
+```
+
+- The result must be a JSON object with all of them. A value may be `null`. Otherwise the run failed, although its exit code is 0, and starts again. So one more line in the output, such as a warning, is found at once and not two rules later.
+- `fabrk validate` finds a wrong name in the other rules, such as `runs.triage.result.rout`. A field that is only there sometimes needs `try(runs.triage.result.note, "")`.
+- With `done_when`, the end of the command does not finish the work, so a wrong result is no failure there. The other rules then find no result.
+- To keep the output clean, write the result to the file `$FABRK_OUTPUT`.
+
 ## `channel`
 
 How a question of a rule reaches a person, and how the answer comes back. Without a channel, the question is only on the screen and in `fabrk answer`. [channels.md](channels.md) explains questions, the driver and the commands.
@@ -674,6 +691,16 @@ rule "do-task" {
 ```hcl
 when = item.needs_review && !contains(item.labels, "in-review-by-hand")
 ```
+
+**Send a report every morning.** `fabrk report` says what waits for a person, what is stuck, what runs and what ended in the last 24 hours. It reads only the files of fabrk, so cron can call it:
+
+```bash
+fabrk report --json --since 24h | jq -r '
+  .projects[] | "\(.name): \(.questions | length) questions, \(.stuck | length) stuck, \(.ended | length) ended",
+  (.questions[] | "- \(.name) \(.url) \(.text)")'
+```
+
+A project has `questions`, `stuck`, `running`, `skipped` and `ended`, always as lists. Every entry has `item` (the id), `name`, `url`, `rule`, `time` and `text`; a question also has the `id` for `fabrk answer`, and `ended` has the number of `runs`. To see what is ready for you, such as a merge, write a rule with a [`question`](#question): it is then in the report too.
 
 **Run commands in a sandbox.** Put it into a variable in front of the command. [The sandbox example](../examples/sandbox) does it with Docker:
 

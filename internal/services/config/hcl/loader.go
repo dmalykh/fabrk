@@ -66,7 +66,7 @@ var (
 		{Name: "trigger"}, {Name: "identity"}, {Name: "workdir"}, {Name: "run"}, {Name: "question"},
 		{Name: "when"}, {Name: "key"}, {Name: "settle"}, {Name: "timeout"}, {Name: "retries"}, {Name: "max_runs"}, {Name: "max_parallel"},
 		{Name: "done_when"}, {Name: "stop"}, {Name: "interactive"}, {Name: "for_each"}, {Name: "ask"}, {Name: "on_uncertain"}, {Name: "max_usage_per_day"},
-		{Name: "once"}, {Name: "max_runs_key"},
+		{Name: "once"}, {Name: "max_runs_key"}, {Name: "result"},
 	}}
 )
 
@@ -410,6 +410,7 @@ func (p *project) decodeRule(block *hcl.Block, names map[string]bool) model.Rule
 		MaxUsage:     p.usage(attrs["max_usage_per_day"]),
 		Interactive:  p.flag(attrs["interactive"]),
 		Ask:          p.reference(attrs["ask"], "channel"),
+		Fields:       p.rules[block.Labels[0]].fields,
 		Uncertain:    p.uncertain(attrs["on_uncertain"]),
 		Text: model.RuleText{
 			When: p.partTexts(attrs["when"]), DoneWhen: p.partTexts(attrs["done_when"]), Key: p.writtenText(attrs["key"]), MaxRunsKey: p.writtenText(attrs["max_runs_key"]), Workdir: p.writtenText(attrs["workdir"]),

@@ -207,6 +207,7 @@ A project is a directory. All `*.hcl` files directly in it are read together as 
 | `stop` | | none | Command that ends the session, when stopping the `run` process is not enough |
 | `interactive` | | `false` | Not counted in the total `max_parallel`, and no default timeout |
 | `for_each` | | none | A map or a list of texts: one run per entry, at the same time (4.6) |
+| `result` | | none | Names of the fields that its result must have; without them a run with exit code 0 failed (4.6) |
 | `ask` | | none | Which `channel` brings its questions to a person (4.7), also when it gave up (4.4) |
 
 `when`, `key`, `done_when`, `run`, `stop`, `workdir` and `question` can use `item`, `run.id` (where a run exists), `each`, `runs` (not in `key`), `var` and the common HCL functions such as `contains`, `lookup` and `length`. `run.id` is 12 characters, lowercase letters and digits, so it fits in terminal names **[detail]**.
@@ -374,6 +375,7 @@ Another rule of the same trigger can use the result (4.6).
 | `fabrk plan [dir...]` | Polls once and prints what would start and why. Starts nothing |
 | `fabrk task "<text>"` | Adds a task to a trigger with the driver `manual`, and asks a running service to look at once. `--dir` and `--trigger` are needed when several triggers take tasks |
 | `fabrk task remove <id>` | Takes a task out. Its command goes on when it runs |
+| `fabrk report [dir...]` | Prints what waits for a person, what is stuck, runs, is skipped, and what ended since `--since` (24 hours). `--json` for scripts. It only reads files, so it needs no running service |
 | `fabrk answer` | Prints the open questions of the added directories (4.7) |
 | `fabrk answer <id> "<text>"` | Answers one. Without a running service the answer counts when it starts |
 | `fabrk retry <item>` | Starts an item again (4.4). `--note` for its command, `--rule` for another rule than the one on the screen |

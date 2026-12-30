@@ -797,6 +797,25 @@ func TestRuleSeesAtOnceThatALaterOneGaveUp(t *testing.T) {
 	assert.Equal(t, "vote", f.waitRuns(t, 2)[1].Rule)
 }
 
+func TestResultWithoutAFieldIsAFailure(t *testing.T) {
+	f := newFixture(t, item("a", "key", "1"))
+	f.cfg.Rules[0].Fields = []string{"route", "note"}
+	f.cfg.RetryPauses = []time.Duration{time.Millisecond}
+	f.run(t)
+	for index, printed := range []string{`"a text"`, `null`, `{"route": 1}`, `{"route": null, "note": 2}`} {
+		run := f.waitRuns(t, index+1)[index]
+		f.runner.Print(run.ID, printed)
+		f.runner.End(run.ID, 0)
+	}
+	eventually(t, func() bool { return len(f.events(model.EventEnd)) == 4 })
+	assert.Equal(t, []string{
+		"end a exit 0, its result is not a JSON object with route, note", "end a exit 0, its result is not a JSON object with route, note", "end a exit 0, its result has no note", "end a exit 0",
+	}, f.events(model.EventEnd))
+	time.Sleep(quiet)
+	assert.Len(t, f.runner.Runs(), 4)
+	assert.Empty(t, f.store.State().Entries["review"]["a"].Result, "no rule uses it")
+}
+
 func TestForceStartsAnItemThatWaits(t *testing.T) {
 	log := &lines{}
 	f := newFixture(t, item("a", "key", "k1"))

@@ -30,6 +30,7 @@ const usage = `fabrk polls triggers, checks conditions and runs commands, all co
   fabrk plan [dir...]         poll once and show what would start now; starts nothing
   fabrk task "<text>"         add a task to a trigger with the driver manual; --dir and --trigger say which one
   fabrk task remove <id>      take it out again
+  fabrk report [dir...]       what waits for you, what runs, what ended; --since 8h, and --json for scripts
   fabrk answer                the questions that wait for you
   fabrk answer <id> "<text>"  answer one; its rule then goes on
   fabrk retry <item>          start an item again; --note "<text>" tells its command something, --rule says which rule
@@ -106,7 +107,7 @@ func main() {
 
 func (p *program) run(ctx context.Context, args []string) int {
 	commands := map[string]func(context.Context, []string) error{
-		"add": p.add, "remove": p.remove, "validate": p.validate, "plan": p.plan, "task": p.task, "answer": p.answer, "retry": p.retry, "done": p.done, "skip": p.skip, "unskip": p.unskip, "pause": p.pause, "resume": p.resume, "poll": p.poll, "start": p.start, "stop": p.stop, "version": p.showVersion, "help": p.help,
+		"add": p.add, "remove": p.remove, "validate": p.validate, "plan": p.plan, "task": p.task, "report": p.report, "answer": p.answer, "retry": p.retry, "done": p.done, "skip": p.skip, "unskip": p.unskip, "pause": p.pause, "resume": p.resume, "poll": p.poll, "start": p.start, "stop": p.stop, "version": p.showVersion, "help": p.help,
 		"": func(ctx context.Context, _ []string) error { return p.show(ctx) },
 	}
 	name := ""
