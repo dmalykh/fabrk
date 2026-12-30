@@ -85,4 +85,5 @@ type Decision struct {
 	State    State
 	Actions  []Action
 	Verdicts []Verdict
+	Next     time.Time // when the time alone changes the decision, zero = never
 }

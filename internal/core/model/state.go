@@ -28,6 +28,7 @@ type Entry struct {
 	DoneAt      time.Time // done_when was first true for the active run
 	TimedOut    bool      // the active run was stopped by its timeout
 	Unclear     bool      // the command exited before done_when was seen; the next poll decides
+	GoneSince   time.Time // start of the first good poll without the item; zero = it is there
 
 	ResultKey string          `json:",omitempty"` // the key that Result is about
 	Result    json.RawMessage `json:",omitempty"` // of the last run, only when a rule uses it

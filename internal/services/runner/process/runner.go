@@ -42,6 +42,7 @@ const (
 	stderrFile = "stderr"
 	outputFile = "output"
 	runsFile   = "runs.json"
+	stopFile   = "stop" // until when the wrapper waits for the rest of the command
 
 	itemVariable       = "FABRK_ITEM"
 	maxVariable        = 128 * 1024 // Linux: name, value and the final zero byte
@@ -231,9 +232,7 @@ func (r *Runner) stopLeftover(ctx context.Context, run model.Run) {
 	r.logger.WarnContext(ctx, "the wrapper of a run was killed, stopping its command", "run", run.ID)
 	_ = syscall.Kill(-group, syscall.SIGTERM)
 	time.AfterFunc(r.cfg.StopGrace, func() {
-		if _, ok := r.processGroup(run.ID); ok {
-			_ = syscall.Kill(-group, syscall.SIGKILL)
-		}
+		_ = syscall.Kill(-group, syscall.SIGKILL) // also when only the first process of the command ended
 	})
 }
 
@@ -252,6 +251,9 @@ func (r *Runner) Stop(ctx context.Context, run model.Run, identity model.Identit
 	if !found {
 		return errors.Join(stopErr, fmt.Errorf("stop run %s: its process was not found", run.ID))
 	}
+	// The first process can end before the others, so the wrapper keeps the lock until all of them did.
+	until := time.Now().Add(r.cfg.StopGrace).Format(time.RFC3339Nano)
+	stopErr = errors.Join(stopErr, writeFile(r.runDir(run.ID), stopFile, until))
 	for _, signal := range []syscall.Signal{syscall.SIGTERM, syscall.SIGKILL} {
 		_ = syscall.Kill(-group, signal)
 		if ended, err := r.waitEnd(ctx, run); ended || err != nil {

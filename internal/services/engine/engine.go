@@ -4,6 +4,7 @@ package engine
 import (
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/samber/lo"
 
@@ -24,12 +25,20 @@ type decision struct {
 	state    model.State
 	actions  []model.Action
 	verdicts []model.Verdict
+	next     time.Time
 }
 
 func newDecision(in model.Snapshot) *decision { return &decision{in: in, state: in.State.Clone()} }
 
 func (d *decision) result() model.Decision {
-	return model.Decision{State: d.state, Actions: d.actions, Verdicts: d.verdicts}
+	return model.Decision{State: d.state, Actions: d.actions, Verdicts: d.verdicts, Next: d.next}
+}
+
+// wakeAt notes when the time alone changes the decision.
+func (d *decision) wakeAt(at time.Time) {
+	if at.After(d.in.Now) && (d.next.IsZero() || at.Before(d.next)) {
+		d.next = at
+	}
 }
 
 func (d *decision) rule(name string) (model.Rule, bool) {

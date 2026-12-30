@@ -199,8 +199,43 @@ func TestItemGoneForgets(t *testing.T) {
 	w := newWorld(limited).poll(wanted("a", "1"))
 	w.decide()
 	w.exit(0)
+	w.poll().decide()
 	assert.Empty(t, w.poll().decide().State.Entries["first"])
 	assert.Len(t, starts(w.poll(wanted("a", "1")).decide()), 1)
+}
+
+func TestItemMissingOnceIsNotForgotten(t *testing.T) {
+	w := newWorld(rule("first")).poll(wanted("a", "1"))
+	w.decide()
+	w.exit(0)
+	for range 2 { // two polls without it that do not follow each other
+		w.poll().decide()
+		w.decide() // the same poll again
+		assert.Empty(t, starts(w.poll(wanted("a", "1")).decide()))
+	}
+}
+
+func TestNextIsWhenTimeChangesTheDecision(t *testing.T) {
+	slow := rule("first")
+	slow.Settle = 2 * time.Minute
+	w := newWorld(slow).poll(wanted("a", "1"))
+	since := w.Now
+	assert.Equal(t, since.Add(slow.Settle), w.decide().Next, "settle")
+
+	started := w.pass(slow.Settle).Now
+	w.decide()
+	assert.Equal(t, started.Add(slow.Timeout), w.decide().Next, "timeout")
+
+	w.exit(1)
+	failed := w.Now
+	assert.Equal(t, failed.Add(time.Minute), w.poll(wanted("a", "1")).decide().Next, "retry")
+
+	assert.Zero(t, newWorld(rule("first")).poll().decide().Next, "nothing waits")
+
+	closing := newWorld(interactive()).poll(wanted("a", "1"))
+	closing.decide()
+	closing.poll(finished("a", "1"))
+	assert.Equal(t, closing.Now.Add(closing.Config.CloseAfter), closing.decide().Next, "close_after")
 }
 
 func TestMaxRuns(t *testing.T) {
@@ -223,6 +258,7 @@ func TestMaxRuns(t *testing.T) {
 	w.Config.Rules[0].MaxRuns = 2
 	assert.Len(t, starts(w.decide()), 1, "a higher limit after a reload frees it")
 	w.exit(0)
+	w.poll().decide()
 	w.poll().decide()
 	assert.Len(t, starts(w.poll(wanted("a", "3")).decide()), 1, "the item left the source")
 }

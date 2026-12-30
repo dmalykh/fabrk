@@ -87,9 +87,13 @@ func (d *decision) checkActive(run model.Run) {
 		if !d.in.Now.Before(entry.DoneAt.Add(d.in.Config.CloseAfter)) {
 			reason = "done"
 		}
-	case run.Timeout > 0 && !d.in.Now.Before(run.Started.Add(run.Timeout)):
-		entry.TimedOut = true
-		reason = "timeout"
+		d.wakeAt(entry.DoneAt.Add(d.in.Config.CloseAfter))
+	case run.Timeout > 0:
+		if !d.in.Now.Before(run.Started.Add(run.Timeout)) {
+			entry.TimedOut = true
+			reason = "timeout"
+		}
+		d.wakeAt(run.Started.Add(run.Timeout))
 	}
 	if known {
 		d.setEntry(run.Rule, run.ItemID, entry)
@@ -217,8 +221,10 @@ func (d *decision) decideStart(rule model.Rule, item model.Item, busy *load, ver
 		d.actions = append(d.actions, model.Action{Kind: model.ActionStuck, Rule: rule, Item: item, Key: entry.Key, Reason: entry.Stuck})
 		return verdict(model.VerdictStuck, "%s", entry.Stuck)
 	case d.in.Now.Before(settled):
+		d.wakeAt(settled)
 		return verdict(model.VerdictSettling, "until %s", clock(settled))
 	case d.in.Now.Before(entry.RetryAt):
+		d.wakeAt(entry.RetryAt)
 		return verdict(model.VerdictRetry, "at %s, after: %s", clock(entry.RetryAt), entry.LastFailure)
 	case busy.rules[rule.Name] >= rule.MaxParallel:
 		return verdict(model.VerdictLimit, "limit: %d of this rule", rule.MaxParallel)
@@ -248,17 +254,27 @@ func (d *decision) forgetUnwanted(rule model.Rule, itemID string) {
 	d.setEntry(rule.Name, itemID, kept)
 }
 
-// forgetGone removes what is known about items that left the source.
+// forgetGone removes what is known about items that left the source. One poll without an item is not enough:
+// an answer in pages can miss one that moves while it is read, and finished work would run again.
 func (d *decision) forgetGone(rule model.Rule, poll model.Poll, busy *load) {
 	if !poll.OK {
 		return
 	}
 	present := lo.SliceToMap(poll.Items, func(item model.Item) (string, bool) { return item.ID, true })
-	for itemID := range d.state.Entries[rule.Name] {
+	for itemID, entry := range d.state.Entries[rule.Name] {
 		_, running := busy.owners[itemID]
-		if !present[itemID] && !running && poll.Started.After(d.state.LastEnd[itemID]) {
+		switch {
+		case present[itemID]:
+			entry.GoneSince = time.Time{}
+		case running || !poll.Started.After(d.state.LastEnd[itemID]):
+			continue
+		case entry.GoneSince.IsZero():
+			entry.GoneSince = poll.Started
+		case poll.Started.After(entry.GoneSince):
 			delete(d.state.Entries[rule.Name], itemID)
+			continue
 		}
+		d.setEntry(rule.Name, itemID, entry)
 	}
 }
 

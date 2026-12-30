@@ -168,12 +168,38 @@ func TestReviewState(t *testing.T) {
 	}
 }
 
-func TestWithoutReviewerEverybodyCounts(t *testing.T) {
-	const settings = `{"query":"repo:o/r is:pr"}`
-	got := pollOne(t, settings, aPR(object{"reviews": nodes(aReview(1, "anyone", "APPROVED", "a", 2, ""))}))
-	assert.Equal(t, true, got["approved"])
-	got = pollOne(t, settings, aPR(object{"reviews": nodes(aReview(1, "dev", "COMMENTED", "a", 2, ""))}))
-	assert.Equal(t, true, got["needs_review"])
+// mayPush is a review of somebody who can push to the repo.
+func mayPush(review object) object {
+	review["authorCanPushToRepository"] = true
+	return review
+}
+
+func TestWithoutReviewerOnlyThoseWhoMayPushCount(t *testing.T) {
+	member, stranger := mayPush(aReview(1, "member", "APPROVED", "a", 2, "")), aReview(2, "stranger", "APPROVED", "a", 3, "")
+	for name, test := range map[string]struct {
+		reviews                      []any
+		needsReview, approved, block bool
+	}{
+		"a member approves":                          {[]any{member}, false, true, false},
+		"a stranger approves":                        {[]any{stranger}, true, false, false},
+		"a stranger refuses":                         {[]any{aReview(2, "stranger", "CHANGES_REQUESTED", "a", 3, "no")}, true, false, true},
+		"a member refuses, then a stranger approves": {[]any{mayPush(aReview(1, "member", "CHANGES_REQUESTED", "a", 2, "no")), stranger}, false, false, true},
+		"the author only comments":                   {[]any{mayPush(aReview(1, "dev", "COMMENTED", "a", 2, ""))}, true, false, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := pollOne(t, `{"query":"repo:o/r is:pr"}`, aPR(object{"reviews": nodes(test.reviews...)}))
+			assert.Equal(t, test.needsReview, got["needs_review"], "needs_review")
+			assert.Equal(t, test.approved, got["approved"], "approved")
+			assert.Equal(t, test.block, got["changes_requested"], "changes_requested")
+		})
+	}
+}
+
+func TestAsksWhoMayPush(t *testing.T) {
+	src, _, bodies := serve(t, http.StatusOK, page("", aPR(nil)))
+	_, err := src.Poll(t.Context(), source(prSettings))
+	require.NoError(t, err)
+	assert.Contains(t, (*bodies)[0], "authorCanPushToRepository")
 }
 
 func TestUnanswered(t *testing.T) {

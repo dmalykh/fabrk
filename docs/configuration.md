@@ -223,7 +223,7 @@ source "tickets" {
 }
 ```
 
-- It must print **all** items each time, and an item until its work is done. fabrk forgets an item that is missing.
+- It must print **all** items each time, and an item until its work is done. fabrk forgets an item that is missing in two polls in a row.
 - It must fail with an exit code when something went wrong. fabrk then waits for the next poll and starts nothing. An error in any part of a pipe counts.
 - A command with `gh` must name an `org:`, `repo:` or `user:`, or it would search all of GitHub.
 
@@ -302,7 +302,7 @@ settle = "2m"
 
 `retries` is for runs that **fail**. They start again after the `retry_pauses`, and the count starts again with a new `key`.
 
-`max_runs` is for runs that **succeed**, and stops loops where a reviewer and a writer never agree. Its count starts again only when the item leaves the source and comes back.
+`max_runs` is for runs that **succeed**, and stops loops where a reviewer and a writer never agree. Its count starts again only when the item leaves the source for at least two polls and comes back.
 
 ```hcl
 retries  = 1

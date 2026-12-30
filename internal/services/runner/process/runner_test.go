@@ -104,7 +104,16 @@ func pid(t *testing.T, runner *Runner, run model.Run) int {
 	return number
 }
 
-func alive(group int) bool { return syscall.Kill(-group, 0) == nil }
+// alive ignores processes that ended but that nobody waited for, as in a container without an init.
+func alive(group int) bool {
+	output, _ := exec.Command("ps", "-A", "-o", "pgid=,stat=").Output()
+	for line := range strings.Lines(string(output)) {
+		if fields := strings.Fields(line); len(fields) == 2 && fields[0] == strconv.Itoa(group) && !strings.HasPrefix(fields[1], "Z") {
+			return true
+		}
+	}
+	return false
+}
 
 func TestStartAndExit(t *testing.T) {
 	t.Parallel()
@@ -251,6 +260,43 @@ func TestStop(t *testing.T) {
 	require.NoError(t, runner.Stop(t.Context(), run, model.Identity{}))
 	assert.False(t, alive(group))
 	assert.Equal(t, model.RunExited, waitEnd(t, runner, run).State)
+}
+
+// The first process of the command ends at once, another one ignores the signal.
+const stubborn = `(trap '' TERM; echo ready; while true; do sleep 0.05; done) | cat`
+
+func TestStopEndsTheWholeCommand(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	runner := newRunner(dir)
+	run := newRun(dir, "a", stubborn)
+	start(t, runner, run)
+	group := pid(t, runner, run)
+	require.Eventually(t, func() bool { return read(t, runner, run, stdoutFile) != "" }, 10*time.Second, 10*time.Millisecond)
+
+	stopped := make(chan error, 1)
+	go func() { stopped <- runner.Stop(context.Background(), run, model.Identity{}) }()
+	waitEnd(t, runner, run)
+	assert.False(t, alive(group), "the lock is free only when nothing of the command is left")
+	require.NoError(t, <-stopped)
+}
+
+func TestWrapperKilledEndsTheWholeCommand(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	runner := newRunner(dir)
+	run := newRun(dir, "a", stubborn)
+	start(t, runner, run)
+	group := pid(t, runner, run)
+	require.Eventually(t, func() bool { return read(t, runner, run, stdoutFile) != "" }, 10*time.Second, 10*time.Millisecond)
+	wrapper, err := exec.Command("pgrep", "-f", "wrap .*"+run.ID).Output()
+	require.NoError(t, err)
+	number, err := strconv.Atoi(strings.TrimSpace(string(wrapper)))
+	require.NoError(t, err)
+	require.NoError(t, syscall.Kill(number, syscall.SIGKILL))
+
+	assert.Equal(t, model.RunLost, waitEnd(t, runner, run).State)
+	assert.Eventually(t, func() bool { return !alive(group) }, 5*time.Second, 10*time.Millisecond)
 }
 
 func TestStopRightAfterStart(t *testing.T) {

@@ -241,7 +241,7 @@ fabrk watches the project directory. When a `*.hcl` file or `secret.vars` is sav
 
 Before a command starts, fabrk takes a lock file named after the item's `id` (hashed) in `~/.fabrk/locks`. Any rule that wants the same `id` skips the item while it is taken. This holds for all rules, and for all configs on the same computer. When several rules match one item, the first rule in file order wins **[detail]**.
 
-A small wrapper process holds the lock while the command runs. When the command exits, the wrapper writes the exit code and releases the lock. If the wrapper is killed, the operating system releases it. fabrk then finds no exit code, stops what is left of the run, runs its `stop` command, and treats it as not ended normally.
+A small wrapper process holds the lock while the command runs. When the command exits, the wrapper writes the exit code and releases the lock. When fabrk stops a run, the wrapper keeps the lock until every process of the command ended, and kills what is left after 10 seconds. If the wrapper is killed, the operating system releases it. fabrk then finds no exit code, stops what is left of the run, runs its `stop` command, and treats it as not ended normally.
 
 The entries of one `for_each` are the only runs that may share an item (4.6).
 
@@ -253,7 +253,7 @@ The lock cannot protect two people on two computers. Their queries should differ
 
 - After a run ends normally, its `key` is done for this rule and item.
 - fabrk decides about an item again only from a poll that started after its last run ended.
-- fabrk forgets what is done when `when` is false or the item is no longer in the source. So removing a label and adding it back after the next poll runs the work again.
+- fabrk forgets what is done when `when` is false, or when two good polls in a row do not have the item. One is not enough, because an answer in pages can miss an item that moves while it is read. So removing a label that `when` checks and adding it back after the next poll runs the work again; a label in the query must be away for two polls.
 
 | What happens | Result |
 |---|---|
@@ -280,7 +280,7 @@ The command must live as long as the work. `claude -p` does. A command that open
 
 A run that did not end normally (non-zero exit, killed, timeout, or `done_when` still false) is started again after the `retry_pauses`: 1, 5 and 15 minutes. After `retries` new starts the item is stuck for this rule: the screen shows it, `on_stuck` runs once, and nothing starts. It is free again when the `key` changes or `when` turns false.
 
-Reaching `max_runs` also makes the item stuck. That count starts again only when the item leaves the source and comes back, for example a PR that is made a draft and then ready again **[detail]**. A normal `when` change must not reset it, or a review loop would never be stopped.
+Reaching `max_runs` also makes the item stuck. That count starts again only when the item leaves the source for at least two polls and comes back, for example a PR that is made a draft and then ready again **[detail]**. A normal `when` change must not reset it, or a review loop would never be stopped.
 
 ### 4.5 Restart, sleep, lost connection
 
@@ -353,7 +353,7 @@ A running service notices `add` and `remove` within a second or two. With nothin
     tasks/<source>/    # one file per task that a person added
     runs/<run-id>/
       run.json         # rule, item, id, key, command, start time
-      stdout  stderr  output  exit
+      stdout  stderr  output  exit  stop
       runs.json        # what the other rules did, for the command
 ~/.fabrk/
   dirs.json            # the added directories
