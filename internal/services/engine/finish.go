@@ -5,6 +5,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/samber/lo"
+
 	"github.com/dmalykh/fabrk/internal/core/model"
 )
 
@@ -20,7 +22,7 @@ func (e *Engine) Finish(in model.Snapshot, run model.Run, status model.RunStatus
 	}
 	entry := d.entry(run.Rule, run.ItemID)
 	done, timedOut := !entry.DoneAt.IsZero(), entry.TimedOut
-	entry.DoneAt, entry.TimedOut = time.Time{}, false
+	entry.DoneAt, entry.TimedOut, entry.DoneBefore = time.Time{}, false, false
 
 	item := model.Item{ID: run.ItemID, Raw: run.Item}
 	exitedWell := rule.DoneWhen == nil && status.State == model.RunExited && status.Code == 0
@@ -56,20 +58,33 @@ func (e *Engine) StartFailed(in model.Snapshot, start model.Action, reason strin
 	return d.result()
 }
 
-// Retry frees a stuck item. What is done stays done.
+// Retry frees a stuck item, and what is done stays done. With Force any item starts as soon as the limits allow it.
 func (e *Engine) Retry(in model.Snapshot, request model.Request) model.Decision {
 	d := newDecision(in)
 	entry := d.entry(request.Rule, request.ItemID)
-	if _, known := d.rule(request.Rule); !known || entry.Stuck == "" {
+	rule, known := d.rule(request.Rule)
+	if !known || !request.Force && entry.Stuck == "" || request.Force && !d.canStart(rule, request.ItemID) {
 		return d.result()
 	}
-	if entry.StuckOnMax {
+	entry.Forced = request.Force
+	if entry.StuckOnMax || request.Force && reachedMax(rule, entry) {
 		entry.Finished = 0
 	}
 	entry.Stuck, entry.StuckOnMax = "", false
 	entry.Failures, entry.LastFailure, entry.RetryAt = 0, "", time.Time{}
 	d.setEntry(request.Rule, request.ItemID, entry)
 	return d.result()
+}
+
+// canStart is false for an item that runs, or that its source does not have. A wish for one would come true at a moment that nobody expects.
+func (d *decision) canStart(rule model.Rule, itemID string) bool {
+	if lo.ContainsBy(d.in.Active, func(run model.Run) bool {
+		return run.ItemID == itemID && (run.Rule == rule.Name || !model.SameGroup(run.Rule, rule.Name))
+	}) {
+		return false
+	}
+	poll, polled := d.in.Polls[rule.Source]
+	return !polled || lo.ContainsBy(poll.Items, func(item model.Item) bool { return item.ID == itemID })
 }
 
 // resolveUnclear looks at done_when for a command that ended before done_when was seen.

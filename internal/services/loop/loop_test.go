@@ -848,3 +848,29 @@ func TestRuleSeesAtOnceThatALaterOneGaveUp(t *testing.T) {
 	require.NoError(t, f.store.AddRequest(t.Context(), model.Request{Source: "prs"}))
 	assert.Equal(t, "vote", f.waitRuns(t, 2)[1].Rule)
 }
+
+func TestForceStartsAnItemThatWaits(t *testing.T) {
+	log := &lines{}
+	f := newFixture(t, item("a", "key", "k1"))
+	f.log = log
+	f.cfg.Rules[0].When = mock.Condition(func(model.Item) (bool, error) { return false, nil })
+	var locked atomic.Bool
+	locked.Store(true)
+	f.runner.StartErr = func(model.Run) error {
+		if locked.Load() {
+			return fmt.Errorf("%w: run x in /other", core.ErrLocked)
+		}
+		return nil
+	}
+	f.run(t)
+	eventually(t, func() bool { return len(f.report(t).Verdicts) == 1 })
+	require.NoError(t, f.store.AddRequest(t.Context(), model.Request{Rule: "review", ItemID: "a", Force: true}))
+	eventually(t, func() bool { return len(f.events(model.EventRetry)) == 1 })
+	time.Sleep(quiet)
+	require.Empty(t, f.runner.Runs())
+	locked.Store(false)
+	f.runner.End(f.waitRuns(t, 1)[0].ID, 0)
+	time.Sleep(quiet)
+	assert.Len(t, f.runner.Runs(), 1, "only once")
+	assert.Contains(t, log.all(), "retry | a | review | a person starts it in any state")
+}

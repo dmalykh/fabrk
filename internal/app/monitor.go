@@ -297,6 +297,17 @@ func (m *Monitor) Retry(ctx context.Context, dir, rule, itemID string) error {
 	return project.app.Retry(ctx, rule, itemID)
 }
 
+// Restart asks for an item to start now, whatever its conditions say.
+func (m *Monitor) Restart(ctx context.Context, dir, rule, itemID string) error {
+	m.mu.Lock()
+	project, err := m.project(dir)
+	m.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return project.app.Restart(ctx, rule, itemID)
+}
+
 // AddTask adds a task to a source with the driver manual.
 func (m *Monitor) AddTask(ctx context.Context, dir, source, title string) (id string, err error) {
 	m.mu.Lock()

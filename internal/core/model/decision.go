@@ -32,6 +32,7 @@ type Action struct {
 	Key    string
 	RunID  string
 	Reason string
+	Forced bool // only for a start: a person wanted it, whatever the conditions say
 }
 
 // VerdictState says what happens with an item in a rule.

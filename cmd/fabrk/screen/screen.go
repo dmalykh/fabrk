@@ -26,6 +26,7 @@ type Source interface {
 	Look(ctx context.Context) app.Overview
 	Tail(ctx context.Context, dir, runID string) (string, error)
 	Retry(ctx context.Context, dir, rule, itemID string) error
+	Restart(ctx context.Context, dir, rule, itemID string) error
 	RunNow(ctx context.Context, dir, rule string) error
 	AddTask(ctx context.Context, dir, source, title string) (id string, err error)
 	Browse(ctx context.Context, link string) error
@@ -89,11 +90,17 @@ type Screen struct {
 
 	prompt   textinput.Model // it is open when it has the focus
 	targets  []SourceRow     // where the task in the prompt can go, the first one is chosen; empty when it asks for something else
-	question bool            // stop the service?
+	question *question       // y does it, any other key does not
 	busy     bool            // it starts or stops
 	notice   string
 	problem  bool // the notice is one
 	asked    *asked
+}
+
+// question is one that has to be answered before something happens.
+type question struct {
+	text string
+	yes  func() tea.Cmd
 }
 
 type itemRef struct{ dir, id string }
@@ -194,10 +201,11 @@ func (s *Screen) press(pressed tea.KeyPressMsg) tea.Cmd {
 	}
 	s.notice, s.problem = "", false
 	switch {
-	case s.question:
-		s.question = false
+	case s.question != nil:
+		asked := s.question
+		s.question = nil
 		if pressed.String() == "y" {
-			return s.serve("stopping…", "fabrk stopped; running commands go on", s.source.Stop)
+			return asked.yes()
 		}
 		return nil
 	case s.prompt.Focused():
@@ -260,7 +268,7 @@ func (s *Screen) move(pressed tea.KeyPressMsg) {
 
 // wheel is the same as the arrow keys. It never answers a question.
 func (s *Screen) wheel(button tea.MouseButton) {
-	if s.question || s.prompt.Focused() {
+	if s.question != nil || s.prompt.Focused() {
 		return
 	}
 	switch button {
@@ -430,7 +438,9 @@ func (s *Screen) pressService() tea.Cmd {
 	case s.busy || s.at.IsZero():
 		return nil
 	case s.view.Running:
-		s.question = true
+		s.question = &question{text: "Stop the service? Running commands go on. y/n", yes: func() tea.Cmd {
+			return s.serve("stopping…", "fabrk stopped; running commands go on", s.source.Stop)
+		}}
 		return nil
 	default:
 		return s.serve("starting…", "fabrk started", s.source.Start)
@@ -442,25 +452,38 @@ func (s *Screen) serve(during, after string, change func(context.Context) error)
 	return func() tea.Msg { return doneMsg{notice: after, err: change(s.ctx), served: true} }
 }
 
-func (s *Screen) pressRetry() tea.Cmd {
+func (s *Screen) pressRestart() tea.Cmd {
 	row, found := s.current()
-	stuck := lo.FilterMap(s.project(row.Dir).Report.Verdicts, func(verdict model.Verdict, _ int) (string, bool) {
-		return verdict.Rule, verdict.ItemID == row.ItemID && verdict.State == model.VerdictStuck
-	})
 	if !found {
 		return nil
 	}
-	if len(stuck) == 0 {
-		s.notice, s.problem = noRetry(row, s.project(row.Dir).Report.Verdicts), true
+	wish := restartOf(row, s.project(row.Dir).Report.Verdicts)
+	switch {
+	case wish.refusal != "":
+		s.notice, s.problem = wish.refusal, true
 		return nil
+	case wish.force && !s.view.Running: // it would start at a moment that nobody expects
+		s.notice, s.problem = "fabrk does not run, start it with s", true
+		return nil
+	case wish.question != "":
+		s.question = &question{text: wish.question, yes: func() tea.Cmd { return s.restart(row, wish) }}
+		return nil
+	default:
+		return s.restart(row, wish)
 	}
-	notice := row.Name + " will be tried again: " + strings.Join(stuck, ", ")
+}
+
+func (s *Screen) restart(row Row, wish restart) tea.Cmd {
+	change, notice := s.source.Retry, row.Name+" will be tried again: "+strings.Join(wish.rules, ", ")
+	if wish.force {
+		change, notice = s.source.Restart, row.Name+" starts now: "+strings.Join(wish.rules, ", ")
+	}
 	if !s.view.Running {
 		notice += ", when fabrk runs"
 	}
 	return func() tea.Msg {
-		return doneMsg{notice: notice, err: errors.Join(lo.Map(stuck, func(rule string, _ int) error {
-			return s.source.Retry(s.ctx, row.Dir, rule, row.ItemID)
+		return doneMsg{notice: notice, err: errors.Join(lo.Map(wish.rules, func(rule string, _ int) error {
+			return change(s.ctx, row.Dir, rule, row.ItemID)
 		})...)}
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/creack/pty"
 	"github.com/stretchr/testify/assert"
@@ -115,4 +116,26 @@ func TestScreenInTerminal(t *testing.T) {
 	again.waitFor("running since")
 	require.NoError(t, again.stop(syscall.SIGTERM))
 	again.leavesTheTerminalClean()
+}
+
+func TestRestartInTerminal(t *testing.T) {
+	w := newWorld(t)
+	w.project("p", rule("work", "writer", claude("work")+"\nwhen = item.ready"), `[{"id":"thing","ready":false}]`)
+	w.fabrk("add", "p")
+	s := w.openScreen()
+	t.Cleanup(func() { _ = w.command(fabrk, "stop").Run(); w.endRuns() })
+	s.waitFor("not running")
+	s.press("s")
+	s.waitFor("1 waiting")
+	s.press("w")
+	s.waitFor("needs item.ready")
+	s.press("r")
+	s.waitFor("Start work for thing anyway? y/n")
+	assert.Empty(t, w.log("start"))
+	s.press("y")
+	w.waitLog("end", 1)
+	time.Sleep(quiet)
+	assert.Len(t, w.log("start"), 1, "only once")
+	s.press(":q\r")
+	s.leavesTheTerminalClean()
 }

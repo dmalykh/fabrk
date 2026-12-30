@@ -28,16 +28,19 @@ type Entry struct {
 	DoneAt      time.Time // done_when was first true for the active run
 	TimedOut    bool      // the active run was stopped by its timeout
 	Unclear     bool      // the command exited before done_when was seen; the next poll decides
+	Forced      bool      `json:",omitempty"` // a person wants it to start, whatever its conditions say; until it does
+	DoneBefore  bool      `json:",omitempty"` // done_when was already true when the active run started, so it says nothing about this run
 	GoneSince   time.Time // start of the first good poll without the item; zero = it is there
 
 	ResultKey string          `json:",omitempty"` // the key that Result is about
 	Result    json.RawMessage `json:",omitempty"` // of the last run, only when a rule uses it
 }
 
-// Request is a wish of a person: try a stuck item again, run a rule now when there is no item, or ask a source now.
+// Request is a wish of a person: try a stuck item again, start any item now, run a rule now when there is no item, or ask a source now.
 type Request struct {
 	Rule   string
 	ItemID string
+	Force  bool   `json:",omitempty"` // start the item in any state
 	Source string `json:",omitempty"` // then the others are empty
 }
 
