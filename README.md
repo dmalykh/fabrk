@@ -1,6 +1,6 @@
 # fabrk
 
-fabrk polls a source of items, checks a condition for each item, and runs a command. Everything is configured in HCL. It works with any tool: what it runs is in your configuration, not in fabrk. For GitHub there is a built-in driver, for everything else a command that prints JSON.
+fabrk polls a source of items, checks a condition for each item, and runs a command. Everything is configured in HCL. It works with any tool: what it runs is in your configuration, not in fabrk. For GitHub and Linear there are built-in drivers, for everything else a command that prints JSON.
 
 ```
 source (a driver, or a command that prints JSON) -> when (condition) -> run (a command)
@@ -12,6 +12,7 @@ source (a driver, or a command that prints JSON) -> when (condition) -> run (a c
 |---|---|
 | [Configuration](docs/configuration.md) | Every field, with examples and recipes |
 | [The `github` driver](docs/github.md) | Its settings, and the fields of issues and PRs |
+| [The `linear` driver](docs/linear.md) | Its settings, and the fields of issues and projects |
 | [The `manual` driver](docs/manual.md) | Tasks that you add by hand |
 | [Examples](examples) | [simple](examples/simple), and [github-flow](examples/github-flow): from an issue over reviews and red CI to a closed issue, and [consensus](examples/consensus): three models answer the same question and a fourth run compares them |
 | [Spec](docs/spec.md) | How it works inside, and why |
@@ -91,6 +92,7 @@ After an upgrade run `fabrk stop` and `fabrk start`, because the service goes on
 ## Sources
 
 - **`driver = "github"`** gives issues or PRs with the fields a flow needs: `blocked_by`, `pr`, `ci`, `needs_review`, `approved`, `unanswered` and more. [All fields](docs/github.md).
+- **`driver = "linear"`** gives issues or projects of Linear, with `status_type`, `blocked_by`, `open_sub_issues`, `open_issues` and more. [All fields](docs/linear.md).
 - **`driver = "manual"`** gives the tasks that you add with `fabrk task "Fix the login"`, or with `n` on the screen: work that is in no other source. [How](docs/manual.md).
 - **`command = "..."`** runs anything that prints JSON: one array, or one object per line. Its fields are the fields of `item`, and `id` says which of them identifies an item. See [simple](examples/simple).
 

@@ -8,9 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
-	"net/http"
 	"regexp"
 	"strings"
 	"time"
@@ -19,13 +17,12 @@ import (
 
 	"github.com/dmalykh/fabrk/internal/core"
 	"github.com/dmalykh/fabrk/internal/core/model"
+	"github.com/dmalykh/fabrk/pkg/graphql"
 )
 
 const (
 	defaultURL     = "https://api.github.com/graphql"
 	defaultTimeout = 2 * time.Minute
-	maxAnswer      = 64 << 20
-	maxErrorText   = 500
 	maxResults     = 1000 // GitHub never returns more for one search
 )
 
@@ -48,12 +45,13 @@ type Config struct {
 type Source struct {
 	logger *slog.Logger
 	cfg    Config
+	api    graphql.Client
 }
 
 func New(logger *slog.Logger, cfg Config) *Source {
 	cfg.URL = cmp.Or(cfg.URL, defaultURL)
 	cfg.Timeout = cmp.Or(cfg.Timeout, defaultTimeout)
-	return &Source{logger: logger.With("service", "github"), cfg: cfg}
+	return &Source{logger: logger.With("service", "github"), cfg: cfg, api: graphql.Client{Service: "GitHub", URL: cfg.URL}}
 }
 
 // settings are the attributes of the source block.
@@ -186,64 +184,15 @@ func (n *itemNode) UnmarshalJSON(raw []byte) error {
 	return json.Unmarshal(raw, (*plain)(n))
 }
 
-type answer struct {
-	Data    json.RawMessage
-	Message string // of an HTTP error
-	Errors  []struct{ Message string }
-}
-
 func (s *Source) search(ctx context.Context, token string, set settings, after string) (search, error) {
 	variables := map[string]any{"query": set.Query}
 	if after != "" {
 		variables["after"] = after
 	}
 	var got struct{ Search search }
-	err := s.ask(ctx, token, lo.Ternary(set.isPR(), prQuery, askForIssues(set.Project)), variables, &got)
+	err := s.api.Ask(ctx, "Bearer "+token, lo.Ternary(set.isPR(), prQuery, askForIssues(set.Project)), variables, &got)
 	return got.Search, err
 }
-
-// ask writes the data of the answer to into.
-func (s *Source) ask(ctx context.Context, token, query string, variables map[string]any, into any) error {
-	body, err := json.Marshal(map[string]any{"query": query, "variables": variables})
-	if err != nil {
-		return fmt.Errorf("write the question: %w", err)
-	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, s.cfg.URL, bytes.NewReader(body))
-	if err != nil {
-		return fmt.Errorf("ask GitHub: %w", err)
-	}
-	request.Header.Set("Authorization", "Bearer "+token)
-	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("User-Agent", "fabrk")
-	response, err := http.DefaultClient.Do(request)
-	if err != nil {
-		return fmt.Errorf("ask GitHub: %w", err)
-	}
-	defer func() { _ = response.Body.Close() }()
-
-	text, err := io.ReadAll(io.LimitReader(response.Body, maxAnswer))
-	if err != nil {
-		return fmt.Errorf("read the answer of GitHub: %w", err)
-	}
-	var got answer
-	err = json.Unmarshal(text, &got)
-	switch {
-	case response.StatusCode != http.StatusOK:
-		return fmt.Errorf("GitHub answered %s: %s", response.Status, short(got.Message))
-	case err != nil:
-		return fmt.Errorf("read the answer of GitHub: %w", err)
-	case len(got.Errors) > 0:
-		return fmt.Errorf("GitHub answered: %s", short(got.Errors[0].Message))
-	case len(got.Data) == 0 || string(got.Data) == "null":
-		return errors.New("GitHub answered with no data")
-	}
-	if err := json.Unmarshal(got.Data, into); err != nil {
-		return fmt.Errorf("read the answer of GitHub: %w", err)
-	}
-	return nil
-}
-
-func short(text string) string { return strings.ToValidUTF8(text[:min(len(text), maxErrorText)], "") }
 
 func nameOf(repo string, number int) string { return fmt.Sprintf("%s#%d", repo, number) }
 

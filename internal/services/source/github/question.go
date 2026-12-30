@@ -76,7 +76,7 @@ func (s *Source) askQuestions(ctx context.Context, token string, set settings, f
 		return nil, nil
 	}
 	var got struct{ Nodes []talkNode }
-	if err := s.ask(ctx, token, questionQuery, map[string]any{"ids": ids}, &got); err != nil {
+	if err := s.api.Ask(ctx, "Bearer "+token, questionQuery, map[string]any{"ids": ids}, &got); err != nil {
 		return nil, err
 	}
 	return lo.SliceToMap(got.Nodes, func(node talkNode) (string, question) { return node.ID, node.question(set) }), nil
