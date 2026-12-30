@@ -3,6 +3,7 @@ package hcl
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -32,6 +33,7 @@ const (
 	defaultRetries         = 3
 	defaultTimeout         = time.Hour
 	defaultCloseAfter      = 3 * time.Minute
+	defaultChannelEvery    = time.Minute
 )
 
 var (
@@ -47,6 +49,7 @@ var (
 			{Type: "variable", LabelNames: []string{"name"}},
 			{Type: "identity", LabelNames: []string{"name"}},
 			{Type: "source", LabelNames: []string{"name"}},
+			{Type: "channel", LabelNames: []string{"name"}},
 			{Type: "rule", LabelNames: []string{"name"}},
 		},
 	}
@@ -54,10 +57,13 @@ var (
 	sourceSchema   = &hcl.BodySchema{Attributes: []hcl.AttributeSchema{
 		{Name: "id"}, {Name: "name"}, {Name: "type"}, {Name: "parent"}, {Name: "attention"}, {Name: "attention_text"}, {Name: "identity", Required: true}, {Name: "every", Required: true}, {Name: "command"}, {Name: "driver"},
 	}}
+	channelSchema = &hcl.BodySchema{Attributes: []hcl.AttributeSchema{
+		{Name: "identity", Required: true}, {Name: "driver"}, {Name: "send"}, {Name: "receive"}, {Name: "every"},
+	}}
 	ruleSchema = &hcl.BodySchema{Attributes: []hcl.AttributeSchema{
 		{Name: "source", Required: true}, {Name: "identity", Required: true}, {Name: "workdir", Required: true}, {Name: "run", Required: true},
 		{Name: "when"}, {Name: "key"}, {Name: "settle"}, {Name: "timeout"}, {Name: "retries"}, {Name: "max_runs"}, {Name: "max_parallel"},
-		{Name: "done_when"}, {Name: "stop"}, {Name: "interactive"}, {Name: "for_each"},
+		{Name: "done_when"}, {Name: "stop"}, {Name: "interactive"}, {Name: "for_each"}, {Name: "ask"},
 	}}
 )
 
@@ -68,13 +74,14 @@ type Config struct {
 
 // Loader reads all *.hcl files and secret.vars of a directory.
 type Loader struct {
-	logger  *slog.Logger
-	drivers map[string]core.Driver
-	cfg     Config
+	logger   *slog.Logger
+	drivers  map[string]core.Driver
+	channels map[string]core.ChannelDriver
+	cfg      Config
 }
 
-func New(logger *slog.Logger, drivers map[string]core.Driver, cfg Config) *Loader {
-	return &Loader{logger: logger.With("service", "config"), drivers: drivers, cfg: cfg}
+func New(logger *slog.Logger, drivers map[string]core.Driver, channels map[string]core.ChannelDriver, cfg Config) *Loader {
+	return &Loader{logger: logger.With("service", "config"), drivers: drivers, channels: channels, cfg: cfg}
 }
 
 // Load reports all mistakes at once, each with file and line. With a mistake the result has only the secrets that could be read.
@@ -88,7 +95,7 @@ func (l *Loader) Load(ctx context.Context, dir string) (model.Config, error) {
 	}
 	slices.Sort(paths)
 
-	project := &project{dir: dir, environ: l.cfg.Environ, drivers: l.drivers, sources: map[string][]byte{}}
+	project := &project{dir: dir, environ: l.cfg.Environ, drivers: l.drivers, channels: l.channels, sources: map[string][]byte{}}
 	files := make([]*hcl.File, 0, len(paths))
 	parser := hclparse.NewParser()
 	for _, path := range paths {
@@ -122,6 +129,7 @@ type project struct {
 	dir        string
 	environ    []string
 	drivers    map[string]core.Driver
+	channels   map[string]core.ChannelDriver
 	sources    map[string][]byte // file name, text
 	diags      hcl.Diagnostics
 	variables  map[string]variable
@@ -201,6 +209,9 @@ func (p *project) decode(ctx context.Context, body hcl.Body, sources map[string]
 	for _, block := range blocks["source"] {
 		cfg.Sources = append(cfg.Sources, p.decodeSource(block))
 	}
+	for _, block := range blocks["channel"] {
+		cfg.Channels = append(cfg.Channels, p.decodeChannel(block))
+	}
 	p.rules = p.outlines(blocks["rule"])
 	for _, block := range blocks["rule"] {
 		cfg.Rules = append(cfg.Rules, p.decodeEntries(block, names)...)
@@ -270,10 +281,7 @@ func (p *project) decodeSource(block *hcl.Block) model.Source {
 		}
 	}
 	if attr := attrs["command"]; attr != nil {
-		p.refuseSecrets(attr)
-		if value, ok := p.constant(attr); ok {
-			source.Command = p.text(attr, value)
-		}
+		source.Command = p.command(attr)
 		if ghPattern.MatchString(source.Command) && !ghScopePattern.MatchString(source.Command) {
 			p.fail(attr.Range, "command calls gh without org:, repo: or user:, so it would search all of GitHub")
 		}
@@ -286,34 +294,85 @@ func (p *project) decodeDriver(block *hcl.Block, source *model.Source, attrs, ot
 	if attrs["command"] != nil {
 		p.fail(attrs["command"].NameRange, "a source has a command or a driver, not both")
 	}
-	value, ok := p.constant(attrs["driver"])
+	source.Driver, source.Settings = readDriver(p, block, attrs["driver"], others, p.drivers)
+}
+
+// readDriver returns the name of the driver, and all attributes that fabrk does not know as its settings.
+func readDriver[T interface {
+	Check(settings json.RawMessage) error
+}](p *project, block *hcl.Block, attr *hcl.Attribute, others hcl.Attributes, drivers map[string]T) (name string, text json.RawMessage) {
+	value, ok := p.constant(attr)
 	if !ok {
-		return
+		return "", nil
 	}
-	source.Driver = p.text(attrs["driver"], value)
-	driver, known := p.drivers[source.Driver]
+	name = p.text(attr, value)
+	driver, known := drivers[name]
 	if !known {
-		p.fail(attrs["driver"].Range, "the driver %q does not exist, there is: %s", source.Driver, strings.Join(slices.Sorted(maps.Keys(p.drivers)), ", "))
-		return
+		p.fail(attr.Range, "the driver %q does not exist, there is: %s", name, strings.Join(slices.Sorted(maps.Keys(drivers)), ", "))
+		return name, nil
 	}
 	settings := map[string]cty.Value{}
-	for name, attr := range others {
+	for key, attr := range others {
 		p.refuseSecrets(attr)
 		setting, ok := p.constant(attr)
 		if !ok {
-			return
+			return name, nil
 		}
-		settings[name] = setting
+		settings[key] = setting
 	}
 	object := cty.ObjectVal(settings)
 	text, err := ctyjson.Marshal(object, object.Type())
 	if err == nil {
-		source.Settings = text
 		err = driver.Check(text)
 	}
 	if err != nil {
-		p.fail(block.DefRange, "source %s: %s", source.Name, err)
+		p.fail(block.DefRange, "%s %s: %s", block.Type, block.Labels[0], err)
 	}
+	return name, text
+}
+
+func (p *project) decodeChannel(block *hcl.Block) model.Channel {
+	content, rest, diags := block.Body.PartialContent(channelSchema)
+	p.report(diags)
+	attrs := content.Attributes
+	others, diags := rest.JustAttributes()
+	p.report(diags)
+	channel := model.Channel{
+		Name:     block.Labels[0],
+		Dir:      p.dir,
+		Identity: p.identity(attrs["identity"]),
+		Every:    p.duration(attrs["every"], defaultChannelEvery, time.Nanosecond),
+	}
+	if attrs["driver"] != nil {
+		for _, name := range []string{"send", "receive"} {
+			if attrs[name] != nil {
+				p.fail(attrs[name].NameRange, "a channel has commands or a driver, not both")
+			}
+		}
+		channel.Driver, channel.Settings = readDriver(p, block, attrs["driver"], others, p.channels)
+		return channel
+	}
+	for _, name := range slices.Sorted(maps.Keys(others)) {
+		p.fail(others[name].NameRange, "a channel with commands has no attribute %q", name)
+	}
+	if attrs["send"] == nil {
+		p.fail(block.DefRange, "a channel needs send or driver")
+	}
+	channel.Send, channel.Receive = p.command(attrs["send"]), p.command(attrs["receive"])
+	return channel
+}
+
+// command is a text that depends on no item.
+func (p *project) command(attr *hcl.Attribute) string {
+	if attr == nil {
+		return ""
+	}
+	p.refuseSecrets(attr)
+	value, ok := p.constant(attr)
+	if !ok {
+		return ""
+	}
+	return p.text(attr, value)
 }
 
 func (p *project) decodeRule(block *hcl.Block, names map[string]bool) model.Rule {
@@ -341,6 +400,7 @@ func (p *project) decodeRule(block *hcl.Block, names map[string]bool) model.Rule
 		MaxRuns:      p.number(attrs["max_runs"], 0, 1),
 		MaxParallel:  p.number(attrs["max_parallel"], defaultRuleMaxParallel, 1),
 		Interactive:  p.flag(attrs["interactive"]),
+		Ask:          p.reference(attrs["ask"], "channel"),
 		Text: model.RuleText{
 			When: p.partTexts(attrs["when"]), DoneWhen: p.partTexts(attrs["done_when"]), Key: p.sourceText(attrs["key"]), Workdir: p.sourceText(attrs["workdir"]),
 			Run: p.longText(attrs["run"]), Stop: p.longText(attrs["stop"]),
@@ -349,6 +409,9 @@ func (p *project) decodeRule(block *hcl.Block, names map[string]bool) model.Rule
 	rule.Timeout = p.duration(attrs["timeout"], lo.Ternary(rule.Interactive, 0, defaultTimeout), time.Nanosecond)
 	if rule.Source != "" && !names["source."+rule.Source] {
 		p.fail(attrs["source"].Expr.Range(), "source.%s is not defined", rule.Source)
+	}
+	if rule.Ask != "" && !names["channel."+rule.Ask] {
+		p.fail(attrs["ask"].Expr.Range(), "channel.%s is not defined", rule.Ask)
 	}
 	return rule
 }

@@ -136,6 +136,7 @@ func (s *Screen) showRule(text *sheet) (title string) {
 		text.fact("Max runs", lo.Ternary(rule.MaxRuns == 0, "no limit", strconv.Itoa(rule.MaxRuns)))
 		text.fact("Max parallel", strconv.Itoa(rule.MaxParallel))
 		text.fact("Interactive", lo.Ternary(rule.Interactive, "yes", "no"))
+		text.fact("Asks", lo.CoalesceOrEmpty(rule.Ask, "only here"))
 		text.section("WHEN, all of", rule.whenLines()...)
 		text.section("DONE WHEN, all of", rule.Text.DoneWhen...)
 		text.section("RUN", rule.Text.Run)

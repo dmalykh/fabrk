@@ -20,7 +20,7 @@ func (e *Engine) Finish(in model.Snapshot, run model.Run, status model.RunStatus
 	if !known {
 		return d.result()
 	}
-	entry := d.entry(run.Rule, run.ItemID)
+	entry := d.withdraw(d.entry(run.Rule, run.ItemID)) // only open when the state is made again from old runs
 	done, timedOut := !entry.DoneAt.IsZero(), entry.TimedOut
 	entry.DoneAt, entry.TimedOut, entry.DoneBefore = time.Time{}, false, false
 
@@ -30,6 +30,8 @@ func (e *Engine) Finish(in model.Snapshot, run model.Run, status model.RunStatus
 		entry.ResultKey, entry.Result = run.Key, status.Result // it counts only when the work is finished
 	}
 	switch {
+	case status.Question != "" && status.State == model.RunExited && !done && !timedOut:
+		entry = d.ask(entry, run, status.Question)
 	case exitedWell && !timedOut && status.Problem != "":
 		entry = d.fail(rule, item, run.Key, entry, fmt.Sprintf("run %s: %s", run.ID, status.Problem))
 	case done, exitedWell && !timedOut:
@@ -116,6 +118,7 @@ func finish(entry model.Entry, key string) model.Entry {
 		entry.Done = append(entry.Done, key)
 	}
 	entry.Finished++
+	entry.Questions = nil
 	entry.Failures, entry.LastFailure, entry.RetryAt = 0, "", time.Time{}
 	return entry
 }

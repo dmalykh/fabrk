@@ -14,7 +14,7 @@ const prQuery = `query($query: String!, $after: String) {
     issueCount
     pageInfo { hasNextPage endCursor }
     nodes { ... on PullRequest {
-      id url number title
+      url number title
       repository { name }
       author { __typename login }
       headRefOid baseRefName mergeable
@@ -115,11 +115,9 @@ type pr struct {
 	LastCommentID    int      `json:"last_comment_id"`
 	LastReplyAt      string   `json:"last_reply_at"`
 	Truncated        bool     `json:"truncated"`
-	question
-	OwnerApprovedAt string `json:"owner_approved_at"`
 }
 
-func newPR(from prNode, reviewer string, asked question, now time.Time) pr {
+func newPR(from prNode, reviewer string, now time.Time) pr {
 	waiting := from.unanswered(reviewer)
 	replied := from.lastReply()
 	verdict := from.verdict(reviewer)
@@ -144,14 +142,20 @@ func newPR(from prNode, reviewer string, asked question, now time.Time) pr {
 		ChangesRequested: changesRequested,
 		Unanswered:       len(waiting),
 		Truncated:        truncated,
-		question:         asked,
-		OwnerApprovedAt:  asked.approvedAt,
 	}
 	if len(waiting) > 0 {
 		item.LastCommentID = lo.MaxBy(waiting, func(a, b note) bool { return a.CreatedAt.After(b.CreatedAt) }).ID
 	}
 	item.LastReplyAt = stamp(replied)
 	return item
+}
+
+// stamp writes the time as GitHub does, or nothing for no time.
+func stamp(at time.Time) string {
+	if at.IsZero() {
+		return ""
+	}
+	return at.UTC().Format(time.RFC3339)
 }
 
 // parent is the first open issue that the PR closes, or empty.

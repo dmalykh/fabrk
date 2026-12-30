@@ -18,6 +18,8 @@ const (
 	EventReload EventType = "reload"
 	EventRetry  EventType = "retry" // a person asked for it
 	EventNow    EventType = "now"   // a person asked for a rule, and this is what happened
+	EventAsk    EventType = "ask"   // a run ended with a question
+	EventAnswer EventType = "answer"
 )
 
 // Event is one line of the history.
@@ -52,7 +54,20 @@ type Report struct {
 	Parents      map[string]string `json:",omitempty"` // item id, id of its parent; only items that have one
 	Attention    map[string]bool   `json:",omitempty"` // item id; only items that wait for a person
 	Todos        map[string]string `json:",omitempty"` // item id, what the person should do; only for items in Attention
+	Questions    []QuestionReport  `json:",omitempty"` // the open ones, the oldest first
 	Rules        []RuleReport      `json:",omitempty"`
+}
+
+// QuestionReport is a question that waits for an answer.
+type QuestionReport struct {
+	ID      string
+	Rule    string
+	ItemID  string
+	Name    string `json:",omitempty"` // of the item, for people
+	Text    string // can have many lines
+	Asked   time.Time
+	Channel string `json:",omitempty"` // that delivered it
+	Problem string `json:",omitempty"` // why its channel could not deliver it yet
 }
 
 // RuleReport is a rule as the loop uses it now.
@@ -66,9 +81,10 @@ type RuleReport struct {
 	Settle      time.Duration `json:",omitempty"`
 	Timeout     time.Duration `json:",omitempty"` // 0 = none
 	Retries     int
-	MaxRuns     int  `json:",omitempty"` // 0 = no limit
-	MaxParallel int  // 0 in a report of an older version
-	Interactive bool `json:",omitempty"`
+	MaxRuns     int    `json:",omitempty"` // 0 = no limit
+	MaxParallel int    // 0 in a report of an older version
+	Interactive bool   `json:",omitempty"`
+	Ask         string `json:",omitempty"` // name of its channel
 }
 
 // SourceReport is the current picture of a source.

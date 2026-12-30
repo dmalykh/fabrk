@@ -9,21 +9,14 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"os/exec"
-	"strings"
-	"syscall"
 	"time"
 
 	"github.com/dmalykh/fabrk/internal/core"
 	"github.com/dmalykh/fabrk/internal/core/model"
+	"github.com/dmalykh/fabrk/pkg/shell"
 )
 
-const (
-	defaultTimeout = 2 * time.Minute
-	maxErrorOutput = 500
-	minSecret      = 8 // shorter values of an identity are settings, not tokens
-	pipeDelay      = time.Second
-)
+const defaultTimeout = 2 * time.Minute
 
 var _ core.Source = (*Source)(nil)
 
@@ -48,43 +41,18 @@ func New(logger *slog.Logger, cfg Config) *Source {
 
 // Poll returns an error when any part of the command fails, so a lost connection never looks like "no items".
 func (s *Source) Poll(ctx context.Context, src model.Source) ([]model.Item, error) {
-	ctx, cancel := context.WithTimeoutCause(ctx, s.cfg.Timeout, fmt.Errorf("the command took longer than %s", s.cfg.Timeout))
-	defer cancel()
-
-	var stdout, stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, "bash", "-o", "pipefail", "-c", src.Command)
-	cmd.Dir = src.Dir
-	cmd.Env = src.Identity.Environ(s.cfg.Environ)
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	cmd.WaitDelay = pipeDelay
-
-	if err := cmd.Run(); err != nil {
-		if ctx.Err() != nil {
-			err = context.Cause(ctx)
-		}
-		return nil, fmt.Errorf("source %s: %w%s", src.Name, err, errorOutput(stderr.String(), src.Identity))
+	output, err := shell.Command{
+		Text: src.Command, Dir: src.Dir, Environ: src.Identity.Environ(s.cfg.Environ), Private: src.Identity.Env, Timeout: s.cfg.Timeout,
+	}.Run(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("source %s: %w", src.Name, err)
 	}
-	items, err := decode(&stdout, src.ID)
+	items, err := decode(bytes.NewReader(output), src.ID)
 	if err != nil {
 		return nil, fmt.Errorf("source %s: %w", src.Name, err)
 	}
 	s.logger.DebugContext(ctx, "polled", "source", src.Name, "items", len(items))
 	return items, nil
-}
-
-func errorOutput(text string, identity model.Identity) string {
-	for _, value := range identity.Env {
-		if len(value) >= minSecret {
-			text = strings.ReplaceAll(text, value, "***")
-		}
-	}
-	text = strings.TrimSpace(text)
-	if text == "" {
-		return ""
-	}
-	return ": " + strings.ToValidUTF8(text[max(0, len(text)-maxErrorOutput):], "")
 }
 
 // decode reads arrays of objects, or objects one after another.

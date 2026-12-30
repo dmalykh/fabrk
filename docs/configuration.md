@@ -1,6 +1,6 @@
 # Configuration
 
-All fields of fabrk, with examples. The fields that the drivers give are in [github.md](github.md), [linear.md](linear.md) and [manual.md](manual.md). Why things work as they do is in the [spec](spec.md).
+All fields of fabrk, with examples. The fields that the drivers give are in [github.md](github.md), [linear.md](linear.md) and [manual.md](manual.md), and how a rule asks a person is in [channels.md](channels.md). Why things work as they do is in the [spec](spec.md).
 
 - [A complete example](#a-complete-example)
 - [Files](#files)
@@ -9,6 +9,7 @@ All fields of fabrk, with examples. The fields that the drivers give are in [git
 - [`identity`](#identity)
 - [`source`](#source)
 - [`rule`](#rule)
+- [`channel`](#channel)
 - [Expressions](#expressions)
 - [What a command gets](#what-a-command-gets)
 - [Recipes](#recipes)
@@ -176,7 +177,7 @@ Where items come from. Several rules can use one source, and it is polled once f
 | `id` | with `command` | What identifies an item. Only one run per `id` works at a time, except for the entries of one `for_each`. A driver knows it |
 | `type` | no | What kind of thing an item is, for the screen: a column and a filter. For example `"ticket"` or `item.kind`. Without it: the type that the driver gives |
 | `parent` | no | The `id` of the item that this one belongs to, for example `item.parent_id`. The screen then shows it under that item. It may come from another source of the same configuration. Without it: the parent that the driver gives |
-| `attention` | no | A condition: the item waits for a person. Then the screen shows it as "needs you", in its own color and near the top. For example `contains(item.labels, "needs-owner")`. It never starts or stops anything |
+| `attention` | no | A condition: the item waits for a person. Then the screen shows it as "needs you", in its own color and near the top. For example `item.status == "Blocked"`. It never starts or stops anything. For a question of a rule use [`ask`](#channel), which needs no `attention` |
 | `attention_text` | no | Needs `attention`. What the person should do, for example `"ask ${item.assignee}"`. The screen shows it in the column `WHY` and on the page of the item. With `condition ? "one text" : "another"` it can differ from item to item. Without it, `WHY` has the first false condition, as for other items |
 | `name` | no | A short name for people, for example `"${item.repo}#${item.number}"`. It is only shown, never used to decide. Without it: the name that the driver gives, or else the `id` |
 
@@ -187,13 +188,13 @@ To see such items, the source must give them. So do not take them out in the que
 ```hcl
 source "prs" {
   # …
-  attention      = contains(item.labels, "needs-owner")
-  attention_text = "answer the question on GitHub"
+  attention      = contains(item.labels, "needs-design")
+  attention_text = "add a design, then take the label away"
 }
 
 rule "review" {
   # …
-  when = item.needs_review && !contains(item.labels, "needs-owner")
+  when = item.needs_review && !contains(item.labels, "needs-design")
 }
 ```
 
@@ -248,6 +249,7 @@ What to do with an item. When several rules want the same item, the first one in
 | `interactive` | `false` | A session with a person: no timeout by default, and not counted in the top-level `max_parallel` |
 | `stop` | none | A command that ends the session, when stopping the process is not enough |
 | `for_each` | none | A map, or a list of texts: the rule runs once for each entry, all at the same time |
+| `ask` | none | Who gets the questions of this rule, as `channel.<name>`. Without it they are only on the screen and in `fabrk answer` ([channels.md](channels.md)) |
 
 ### `when`
 
@@ -393,6 +395,32 @@ For a rule with `for_each` there is one more name, `runs.test.linux.ok`, or all 
 - **In a command, read results from the file `$FABRK_RUNS`.** It has the same names as JSON, without the own rule. A result in `${...}` has the same limits as a value of an item.
 - A result larger than 1 MB makes the run fail. fabrk keeps results only when a rule of the source uses `runs` or `FABRK_RUNS`; it does not look into scripts.
 
+## `channel`
+
+How a question of a rule reaches a person, and how the answer comes back. Without a channel, the question is only on the screen and in `fabrk answer`. [channels.md](channels.md) explains questions, the driver and the commands.
+
+```hcl
+channel "owner" {
+  driver   = "github"
+  identity = identity.writer
+  owner    = "ann"
+  label    = "needs-owner"
+}
+
+rule "build" {
+  # …
+  ask = channel.owner
+}
+```
+
+| Field | Default | Meaning |
+|---|---|---|
+| `identity` | required | Whose account asks |
+| `driver` | this or `send` | A built-in channel: [`github`](channels.md#the-github-driver). All other fields of the block are its settings |
+| `send` | this or `driver` | A command that delivers one question. It runs in the project directory |
+| `receive` | none | With `send`: a command that prints the answers. Without it, answers come only from the screen and `fabrk answer` |
+| `every` | `"1m"` | Time between two looks for an answer, and between two tries after a failure |
+
 ## Expressions
 
 | Name | Where | What |
@@ -435,6 +463,8 @@ A field that an item does not have is an error, and the screen shows it. Use `tr
 | `FABRK_RUN_ID` | The same as `run.id` |
 | `FABRK_RULE` | Name of the rule, with `for_each` like `test[linux]` |
 | `FABRK_RUNS` | A file with what the other rules did, as JSON. Only when a rule of the source uses [`runs`](#runs) |
+| `FABRK_QUESTION` | A file for a [question to a person](channels.md). When the command writes one, the rule waits for the answer and then runs again |
+| `FABRK_ANSWERS` | A file with the answers that the item got so far, as JSON. `[]` when there are none |
 | `FABRK_OUTPUT` | A file for the result. The screen shows it after the run, or stdout and stderr when the command did not write it |
 
 ```hcl

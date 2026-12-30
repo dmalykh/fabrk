@@ -25,7 +25,7 @@ const (
 	Running State = iota
 	Stuck
 	Mistake
-	NeedsYou // attention of its source is true, and nothing goes on by itself
+	NeedsYou // a run asked something, or attention of its source is true and nothing goes on by itself
 	Queued
 	Settling
 	Waiting
@@ -185,6 +185,8 @@ func stateOf(verdict model.Verdict) State {
 		return Stuck
 	case model.VerdictError:
 		return Mistake
+	case model.VerdictAsks:
+		return NeedsYou
 	case model.VerdictStart, model.VerdictRetry, model.VerdictLimit:
 		return Queued
 	case model.VerdictDone:
@@ -209,6 +211,8 @@ func why(verdict model.Verdict) string {
 	switch {
 	case verdict.State == model.VerdictStart:
 		return "starts now"
+	case verdict.State == model.VerdictAsks:
+		return "asks: " + verdict.Why
 	case len(verdict.Missing) > 1:
 		return fmt.Sprintf("%s  +%d more", needs(verdict.Missing[0]), len(verdict.Missing)-1)
 	case len(verdict.Missing) == 1:

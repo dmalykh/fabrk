@@ -18,6 +18,7 @@ var (
 	_ core.Runner     = (*Runner)(nil)
 	_ core.StateStore = (*StateStore)(nil)
 	_ core.Releases   = (*Releases)(nil)
+	_ core.Channel    = (*Channel)(nil)
 	_ model.Condition = (Condition)(nil)
 	_ model.Condition = (Parts)(nil)
 	_ model.Template  = (Template)(nil)
@@ -287,4 +288,74 @@ func (s *StateStore) Events() []model.Event {
 // Handled returns the ids of the runs whose end is counted.
 func (s *StateStore) Handled() []string {
 	return slices.Sorted(maps.Keys(s.State().Handled))
+}
+
+// Channel remembers what it was told, and answers what Say was given.
+type Channel struct {
+	mu      sync.Mutex
+	err     error
+	sent    []model.Question
+	closed  []string
+	answers []model.Answer
+}
+
+func (c *Channel) Send(_ context.Context, _ model.Channel, question model.Question) (string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.err != nil {
+		return "", c.err
+	}
+	c.sent = append(c.sent, question)
+	return "sent-" + question.ID, nil
+}
+
+func (c *Channel) Receive(context.Context, model.Channel, []model.Question) ([]model.Answer, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.answers), c.err
+}
+
+func (c *Channel) Close(_ context.Context, _ model.Channel, question model.Question) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.err != nil {
+		return c.err
+	}
+	c.closed = append(c.closed, question.ID)
+	return nil
+}
+
+// Fail lets everything fail, or with nil work again.
+func (c *Channel) Fail(err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.err = err
+}
+
+// Say answers a question.
+func (c *Channel) Say(id, text string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.answers = append(c.answers, model.Answer{ID: id, Text: text})
+}
+
+// Sent returns the questions given to Send.
+func (c *Channel) Sent() []model.Question {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.sent)
+}
+
+// Closed returns the ids given to Close.
+func (c *Channel) Closed() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.closed)
+}
+
+// Ask ends a run with a question.
+func (r *Runner) Ask(runID, question string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.statuses[runID] = model.RunStatus{State: model.RunExited, Ended: time.Now(), Question: question}
 }

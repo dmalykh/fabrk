@@ -11,5 +11,7 @@ var (
 	ErrAlreadyRunning = errors.New("fabrk is already running here")
 	ErrTaskNotFound   = errors.New("task not found")
 	ErrEmptyTask      = errors.New("the task has no text")
+	ErrNoQuestion     = errors.New("no open question has this id")
+	ErrEmptyAnswer    = errors.New("the answer has no text")
 	ErrNoProject      = errors.New("no .hcl files in the directory")
 )

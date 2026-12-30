@@ -32,7 +32,8 @@ type Action struct {
 	Key    string
 	RunID  string
 	Reason string
-	Forced bool // only for a start: a person wanted it, whatever the conditions say
+	Forced bool   // only for a start: a person wanted it, whatever the conditions say
+	Said   []Said // only for a start: earlier questions of the rule about the item, with their answers
 }
 
 // VerdictState says what happens with an item in a rule.
@@ -45,6 +46,7 @@ const (
 	VerdictNoMatch  VerdictState = "no match" // no part of when is true
 	VerdictDone     VerdictState = "done"
 	VerdictStuck    VerdictState = "stuck"
+	VerdictAsks     VerdictState = "asks" // its last run has a question that nobody answered yet
 	VerdictSettling VerdictState = "settling"
 	VerdictRetry    VerdictState = "retry"
 	VerdictLimit    VerdictState = "limit"

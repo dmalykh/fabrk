@@ -11,4 +11,6 @@ type Engine interface {
 	StartFailed(in model.Snapshot, start model.Action, reason string, final bool) model.Decision
 	// Retry frees a stuck item, or with Force lets any item start. Another item, or an unknown rule, changes nothing.
 	Retry(in model.Snapshot, request model.Request) model.Decision
+	// Answer closes a question, so that its rule can go on. One that is not open changes nothing.
+	Answer(in model.Snapshot, answer model.Answer) model.Decision
 }

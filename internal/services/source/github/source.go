@@ -59,14 +59,14 @@ type settings struct {
 	Query    string `json:"query"`
 	Reviewer string `json:"reviewer"` // whose review counts; empty: of everybody who can push, but not the author's
 	Project  int    `json:"project"`  // the number of the board that gives the status
-
-	QuestionLabel string   `json:"question_label"` // an item with it waits for the owner
-	Questions     []string `json:"questions"`      // hidden markers that begin a question
-	Owner         string   `json:"owner"`          // whose answer counts
 }
 
 func parse(raw json.RawMessage) (settings, error) {
 	var set settings
+	var before map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &before); err == nil && lo.SomeBy([]string{"question_label", "questions", "owner"}, func(name string) bool { return lo.HasKey(before, name) }) {
+		return set, errors.New("question_label, questions and owner are not settings of a source any more: a rule asks with a channel, see docs/channels.md")
+	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&set); err != nil {
@@ -86,8 +86,6 @@ func parse(raw json.RawMessage) (settings, error) {
 		return set, errors.New("project is only for issues")
 	case !set.isPR() && set.Reviewer != "":
 		return set, errors.New("reviewer is only for PRs")
-	case (set.QuestionLabel != "") != (set.Owner != "") || (set.Owner != "") != (len(set.Questions) > 0):
-		return set, errors.New("question_label, questions and owner belong together: set all three or none")
 	}
 	return set, nil
 }
@@ -133,12 +131,8 @@ func (s *Source) poll(ctx context.Context, src model.Source) ([]model.Item, erro
 		if found.IssueCount > maxResults {
 			return nil, fmt.Errorf("the query finds %d items, but GitHub returns only %d: make it narrower", found.IssueCount, maxResults)
 		}
-		questions, err := s.askQuestions(ctx, token, set, found.Nodes)
-		if err != nil {
-			return nil, err
-		}
 		for _, node := range found.Nodes {
-			item, err := newItem(node, set, questions[node.ID], src.ID)
+			item, err := newItem(node, set, src.ID)
 			if err != nil {
 				return nil, err
 			}
@@ -168,20 +162,7 @@ type search struct {
 		HasNextPage bool
 		EndCursor   string
 	}
-	Nodes []itemNode
-}
-
-// itemNode is an issue or a PR. The rest of raw is read when it is known which of them it is.
-type itemNode struct {
-	ID     string
-	Labels list[named]
-	raw    json.RawMessage
-}
-
-func (n *itemNode) UnmarshalJSON(raw []byte) error {
-	type plain itemNode // without this method
-	n.raw = bytes.Clone(raw)
-	return json.Unmarshal(raw, (*plain)(n))
+	Nodes []json.RawMessage // issues or PRs
 }
 
 func (s *Source) search(ctx context.Context, token string, set settings, after string) (search, error) {
@@ -196,7 +177,7 @@ func (s *Source) search(ctx context.Context, token string, set settings, after s
 
 func nameOf(repo string, number int) string { return fmt.Sprintf("%s#%d", repo, number) }
 
-func newItem(node itemNode, set settings, asked question, id model.Template) (model.Item, error) {
+func newItem(node json.RawMessage, set settings, id model.Template) (model.Item, error) {
 	var (
 		fields any
 		url    string
@@ -207,14 +188,14 @@ func newItem(node itemNode, set settings, asked question, id model.Template) (mo
 	)
 	if set.isPR() {
 		var from prNode
-		err = json.Unmarshal(node.raw, &from)
-		fields, url = newPR(from, set.Reviewer, asked, time.Now()), from.URL
+		err = json.Unmarshal(node, &from)
+		fields, url = newPR(from, set.Reviewer, time.Now()), from.URL
 		name, kind = nameOf(from.Repository.Name, from.Number), "pr"
 		parent = from.parent()
 	} else {
 		var from issueNode
-		err = json.Unmarshal(node.raw, &from)
-		fields, url = newIssue(from, set.Project, asked), from.URL
+		err = json.Unmarshal(node, &from)
+		fields, url = newIssue(from, set.Project), from.URL
 		name, kind = nameOf(from.Repository.Name, from.Number), "issue"
 		parent = from.Parent.URL
 	}

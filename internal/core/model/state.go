@@ -12,6 +12,7 @@ type State struct {
 	Entries map[string]map[string]Entry // rule name, item id
 	LastEnd map[string]time.Time        // item id
 	Handled map[string]bool             // run ids whose end is counted
+	Closing []Question                  `json:",omitempty"` // delivered, but no answer is needed any more; their channels do not know it yet
 }
 
 // Entry is the state of one rule for one item.
@@ -34,14 +35,19 @@ type Entry struct {
 
 	ResultKey string          `json:",omitempty"` // the key that Result is about
 	Result    json.RawMessage `json:",omitempty"` // of the last run, only when a rule uses it
+
+	Questions []Question `json:",omitempty"` // since the work was finished last; only the last one can be open
 }
 
-// Request is a wish of a person: try a stuck item again, start any item now, run a rule now when there is no item, or ask a source now.
+// Request is a wish of a person: try a stuck item again, start any item now, run a rule now when there is no item, ask a source now, or an answer.
 type Request struct {
 	Rule   string
 	ItemID string
 	Force  bool   `json:",omitempty"` // start the item in any state
 	Source string `json:",omitempty"` // then the others are empty
+
+	Question string `json:",omitempty"` // the id of one that Answer is for; then the others are empty
+	Answer   string `json:",omitempty"`
 }
 
 // Clone returns a copy that shares nothing with s. Its maps are never nil.
@@ -50,11 +56,13 @@ func (s State) Clone() State {
 		Entries: make(map[string]map[string]Entry, len(s.Entries)),
 		LastEnd: make(map[string]time.Time, len(s.LastEnd)),
 		Handled: make(map[string]bool, len(s.Handled)),
+		Closing: slices.Clone(s.Closing),
 	}
 	for rule, entries := range s.Entries {
 		clone.Entries[rule] = make(map[string]Entry, len(entries))
 		for id, entry := range entries {
 			entry.Done, entry.Result = slices.Clone(entry.Done), slices.Clone(entry.Result)
+			entry.Questions = slices.Clone(entry.Questions)
 			clone.Entries[rule][id] = entry
 		}
 	}

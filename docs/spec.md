@@ -205,6 +205,7 @@ A project is a directory. All `*.hcl` files directly in it are read together as 
 | `stop` | | none | Command that ends the session, when stopping the `run` process is not enough |
 | `interactive` | | `false` | Not counted in the total `max_parallel`, and no default timeout |
 | `for_each` | | none | A map or a list of texts: one run per entry, at the same time (4.6) |
+| `ask` | | none | Which `channel` brings its questions to a person (4.7) |
 
 `when`, `key`, `done_when`, `run`, `stop` and `workdir` can use `item`, `run.id` (where a run exists), `each`, `runs` (not in `key`), `var` and the common HCL functions such as `contains`, `lookup` and `length`. `run.id` is 12 characters, lowercase letters and digits, so it fits in terminal names **[detail]**.
 
@@ -300,6 +301,17 @@ Reaching `max_runs` also makes the item stuck. That count starts again only when
 - **Results are in `state.json`**, because run folders are deleted after 30 days, and only when a rule of the source uses them. A command gets them in a file, because free text must not get into a command line, and an environment variable has a limit.
 - A rule sees only rules of the same source: an item of another source is another item.
 
+### 4.7 A question to a person
+
+A source only says what work exists. How to reach a person is a matter of its own, because a source can be a webhook or a file, where nobody reads comments. So a run can end with a question, and a `channel` brings it to a person. [channels.md](channels.md) explains both.
+
+- **A run asks** by writing to the file in `FABRK_QUESTION` and ending by itself. It did not fail and did not finish, so it counts neither for `retries` nor for `max_runs`.
+- **fabrk holds the item**, not a label. The rule that asked and all others wait, whatever `when` and `key` say. Otherwise the comment or the label of the channel could change them and start a paid run that asks the same again.
+- **It ends** with the first answer, with `r`, when `done_when` turns true, or when the item was away for a week. Two polls are not enough here, because a label can take an item out of a query.
+- **The next run** gets all questions and answers in the file in `FABRK_ANSWERS`. They are kept until the work is finished, also while `when` is false.
+- **A channel** is a driver or two commands, and only delivers. The question is in `state.json`, so it survives a restart, and it can always be answered on the screen or with `fabrk answer`.
+- **After a crash** at the wrong moment a question is sent again with the same id. The `github` driver finds its own comment by this id and writes no second one.
+
 ## 5. Output of a run
 
 Every run keeps its output, so that a person, a dashboard or a later step can read it.
@@ -318,6 +330,8 @@ Another rule of the same source can use the result (4.6).
 | `FABRK_RUN_ID` | `run.id` |
 | `FABRK_RULE` | Name of the rule |
 | `FABRK_OUTPUT` | File for the result (section 5) |
+| `FABRK_QUESTION` | File for a question to a person (4.7) |
+| `FABRK_ANSWERS` | File with the questions and answers so far (4.7) |
 | `FABRK_RUNS` | File with the outcomes of the other rules (4.6), only when a rule of the source uses them |
 
 ## 7. Commands and files
@@ -331,6 +345,8 @@ Another rule of the same source can use the result (4.6).
 | `fabrk plan [dir...]` | Polls once and prints what would start and why. Starts nothing |
 | `fabrk task "<text>"` | Adds a task to a source with the driver `manual`, and asks a running service to look at once. `--dir` and `--source` are needed when several sources take tasks |
 | `fabrk task remove <id>` | Takes a task out. Its command goes on when it runs |
+| `fabrk answer` | Prints the open questions of the added directories (4.7) |
+| `fabrk answer <id> "<text>"` | Answers one. Without a running service the answer counts when it starts |
 | `fabrk start` | Starts the service in the background, for all added directories. Only one works at a time. Its log is `~/.fabrk/service.log`, started anew above 10 MB. When the service does not start, the error is printed |
 | `fabrk start --foreground` | The service in this terminal until Ctrl+C, with its log there. For launchd, systemd and Docker |
 | `fabrk stop` | Stops the service, also one in another terminal. Running commands go on. Only a process that holds the lock is ever stopped |
@@ -350,12 +366,14 @@ A running service notices `add` and `remove` within a second or two. With nothin
     state.json         # done keys, retries, counts
     events.jsonl       # history: seen, gone, reason changed, start, end, stuck, reload
     report.json        # the last picture of the loop, for the screen
-    requests/          # `r` in the screen and new tasks, until the loop takes them
+    requests/          # `r` in the screen, new tasks and answers, until the loop takes them
     tasks/<source>/    # one file per task that a person added
     runs/<run-id>/
       run.json         # rule, item, id, key, command, start time
       stdout  stderr  output  exit  stop
       runs.json        # what the other rules did, for the command
+      question         # what the command asks a person
+      answers.json     # what a person answered before, for the command
 ~/.fabrk/
   dirs.json            # the added directories
   service.log          # of `fabrk start`
@@ -417,10 +435,11 @@ Problems: no problems                                  <l>     Output   <:> Comm
 
 - **Items** of all added directories are in one list. An item has one line, for the rule whose state comes first: running, stuck, mistake, needs you, queued, settling, waiting, done. Waiting and done items are hidden until `w`. Of the waiting ones, those with the fewest false conditions come first. `WHY` shows the first false condition as `needs …, now …` and how many more there are.
 - **The tree:** an item is under its `parent` when fabrk knows that one in the same directory, from any source. A family is where its first member would be, and so are the branches in it, so a stuck task brings its epic to the top. A parent that does not fit the filter, or waits while those are hidden, is still shown, in grey and not counted. An item whose parent is unknown, or that is above itself, is on the first level. `T` shows one list without the tree. The tree never changes which rule runs.
-- **Needs you** is an item that waits or is done while `attention` of its source is true. fabrk cannot know by itself what a person has to do, so the configuration says it: `attention_text` then replaces the condition in `WHY` and is on the item page. A mistake in it is in the log, and the condition is shown as before.
+- **Needs you** is an item with an open question (4.7), which is then in `WHY`. It is also an item that waits or is done while `attention` of its source is true, for waits that fabrk cannot know by itself: `attention_text` then replaces the condition in `WHY` and is on the item page. A mistake in it is in the log, and the condition is shown as before.
 - **The version** is at the bottom right, or at the top of a small screen. The screen asks GitHub for the newest release of fabrk when it opens and then once an hour, without a token, and shows a newer one with the command to upgrade. A failed question is not shown. A build that is no release is called `dev` with its commit and asks nobody.
 - **Directories** are a second list (`:dirs`), with state, runs, queued, settling and stuck items, and configuration errors. `enter` shows the items of one. **Events** of all directories are a third one (`:events`).
 - **Keys** are those of k9s wherever both have the same thing. `q` and `esc` go back and never leave the screen; `:q`, `:quit` and `ctrl-c` leave it. `:` opens the prompt, which shows the commands that fit what is written; `tab` completes one, `-` is the last list, `[` and `]` go through the lists. `d` or `enter` opens an item, `l` the output of its newest run.
+- **Answer:** `a` answers the question of an item. With several questions, `tab` picks another. The item page shows them in full, how they were sent, or why not.
 - **New task:** `n` in the items and the sources asks for a text and adds it to a source with the driver `manual`. When several take tasks, `tab` picks another. The key is only in the head when there is such a source.
 - **Moving:** arrows, `j`, `k`, `g`, `G`, `ctrl-f`, `ctrl-b` and the mouse wheel.
 - **Links:** `o` opens the page of an item in the browser: its field `url`, or else its `id` when that is a link. The item page shows the link, and a click on any link on the screen opens it. The link under the mouse is underlined, and OSC 22 asks the terminal for a hand. Only `http` and `https` are opened. A link that is cut or wrapped is not opened, because its address would be wrong.
@@ -486,14 +505,14 @@ internal/app/                  # wiring: creates the services and connects them
 internal/core/                 # all interfaces and errors
 internal/core/model/           # the data
 internal/services/             # the implementations, one package each
-  config/hcl/  config/watch/  source/command/  source/github/  runner/process/  state/file/
+  config/hcl/  config/watch/  source/command/  source/github/  channel/command/  channel/github/  runner/process/  state/file/
   engine/  loop/
 pkg/                           # reusable parts: file lock, hiding secrets
 testing/                       # fakes, and tests of the whole program
 examples/
 ```
 
-Dependencies point inward only: `cmd`, `app`, `services`, `core`. A service knows `core`, never another service. Something new, such as a webhook source or a daemon, is a new package behind an existing interface. A new driver is a package under `services/source/` and one line in `internal/app/source.go`.
+Dependencies point inward only: `cmd`, `app`, `services`, `core`. A service knows `core`, never another service. Something new, such as a webhook source or a daemon, is a new package behind an existing interface. A new driver is a package under `services/source/` and one line in `internal/app/source.go`, or for a channel under `services/channel/` and in `internal/app/channel.go`.
 
 The engine has no side effects: config, items, state and time in, actions out. The loop around it does the work, so a daemon can reuse it. The loop knows nothing about the terminal: it saves a report, and everything that shows something reads it.
 

@@ -19,7 +19,7 @@ func TestExamplesLoad(t *testing.T) {
 	require.Len(t, files, 3)
 	for _, file := range files {
 		logger := slog.New(slog.DiscardHandler)
-		loader := hcl.New(logger, app.Drivers(logger, nil), hcl.Config{Environ: []string{"HOME=/home/me", "FABRK_VAR_writer_token=w", "FABRK_VAR_reviewer_token=r", "FABRK_VAR_deepinfra_key=d"}})
+		loader := hcl.New(logger, app.Drivers(logger, nil), app.ChannelDrivers(logger, nil), hcl.Config{Environ: []string{"HOME=/home/me", "FABRK_VAR_writer_token=w", "FABRK_VAR_reviewer_token=r", "FABRK_VAR_deepinfra_key=d"}})
 		cfg, err := loader.Load(t.Context(), filepath.Dir(file))
 		require.NoError(t, err)
 		assert.NotEmpty(t, cfg.Rules)

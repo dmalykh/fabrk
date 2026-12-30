@@ -142,6 +142,12 @@ func (s *Screen) itemRows() *rows {
 			add("", "  "+line)
 		}
 	}
+	if lines := s.questionLines(project); len(lines) > 0 {
+		section("QUESTIONS")
+		for _, line := range lines {
+			add("", line)
+		}
+	}
 	section("RULES")
 	s.addRules(project, func(line string) { add("", line) })
 	section("RUNS")

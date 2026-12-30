@@ -32,6 +32,7 @@ type Source interface {
 	Restart(ctx context.Context, dir, rule, itemID string) error
 	RunNow(ctx context.Context, dir, rule string) error
 	AddTask(ctx context.Context, dir, source, title string) (id string, err error)
+	Answer(ctx context.Context, dir, id, text string) error
 	Browse(ctx context.Context, link string) error
 	Start(ctx context.Context) error
 	Stop(ctx context.Context) error
@@ -95,14 +96,16 @@ type Screen struct {
 	mouse tea.Position // the last one
 	hand  bool         // the pointer is one
 
-	prompt   textinput.Model // it is open when it has the focus
-	targets  []SourceRow     // where the task in the prompt can go, the first one is chosen; empty when it asks for something else
-	question *question       // y does it, any other key does not
-	busy     bool            // it starts or stops
-	notice   string
-	problem  bool // the notice is one
-	asked    *asked
-	newer    string // a version that a person can upgrade to
+	prompt    textinput.Model        // it is open when it has the focus
+	targets   []SourceRow            // where the task in the prompt can go, the first one is chosen; empty when it asks for something else
+	questions []model.QuestionReport // that the prompt can answer, the first one is chosen; empty too
+	answering string                 // the directory of these
+	question  *question              // y does it, any other key does not
+	busy      bool                   // it starts or stops
+	notice    string
+	problem   bool // the notice is one
+	asked     *asked
+	newer     string // a version that a person can upgrade to
 }
 
 // question is one that has to be answered before something happens.
@@ -337,9 +340,9 @@ func newPrompt() textinput.Model {
 	return prompt
 }
 
-// ask opens the prompt, with : for commands, / for a filter, or the question for a task.
+// ask opens the prompt, with : for commands, / for a filter, or for a task or an answer.
 func (s *Screen) ask(prefix, text string) {
-	s.prompt.Prompt, s.targets = prefix, nil
+	s.prompt.Prompt, s.targets, s.questions = prefix, nil, nil
 	s.prompt.ShowSuggestions = prefix == ":"
 	s.prompt.SetValue(text)
 	s.prompt.CursorEnd()
@@ -349,6 +352,9 @@ func (s *Screen) ask(prefix, text string) {
 func (s *Screen) pressPrompt(pressed tea.KeyPressMsg) tea.Cmd {
 	if len(s.targets) > 0 {
 		return s.pressTask(pressed)
+	}
+	if len(s.questions) > 0 {
+		return s.pressAnswer(pressed)
 	}
 	command := s.prompt.Prompt == ":"
 	switch name := pressed.String(); {

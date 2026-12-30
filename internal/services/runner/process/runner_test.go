@@ -550,3 +550,20 @@ func TestCommandReadsOutcomes(t *testing.T) {
 	assert.JSONEq(t, `{"triage":{"ok":true,"ended":true,"result":{"q":"$(x)"}},"ask":{"a":{"ok":false,"ended":true,"result":null},"b":{"ok":false,"ended":false,"result":null}}}`,
 		read(t, runner, run, stdoutFile))
 }
+
+func TestQuestionAndAnswers(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	runner := newRunner(dir)
+	run := newRun(dir, "a", `cp "$FABRK_ANSWERS" answers; printf ' A or B?\n ' > "$FABRK_QUESTION"`)
+	start(t, runner, run)
+	assert.Equal(t, "A or B?", waitEnd(t, runner, run).Question)
+	assert.Equal(t, "[]\n", read(t, runner, run, answersFile))
+
+	run = newRun(dir, "b", `jq -r '.[0].answer' "$FABRK_ANSWERS"; head -c 20000 /dev/zero | tr '\0' x > "$FABRK_QUESTION"`)
+	run.Said = []model.Said{{Question: "A or B?", Answer: "it's B"}}
+	start(t, runner, run)
+	question := waitEnd(t, runner, run).Question
+	assert.Len(t, question, maxQuestion+len(" …"))
+	assert.Equal(t, "it's B\n", read(t, runner, run, stdoutFile))
+}

@@ -34,24 +34,25 @@ type Config struct {
 	KeepRuns time.Duration // how long folders of finished runs stay, default 30 days
 }
 
-// Loop works in one goroutine. Polls and stops take time, so they have their own.
+// Loop works in one goroutine. Polls, stops and channels take time, so they have their own.
 type Loop struct {
-	logger *slog.Logger
-	source core.Source
-	runner core.Runner
-	state  core.StateStore
-	engine core.Engine
-	cfg    Config
+	logger  *slog.Logger
+	source  core.Source
+	runner  core.Runner
+	state   core.StateStore
+	engine  core.Engine
+	channel core.Channel
+	cfg     Config
 }
 
-func New(logger *slog.Logger, source core.Source, runner core.Runner, state core.StateStore, engine core.Engine, cfg Config) *Loop {
+func New(logger *slog.Logger, source core.Source, runner core.Runner, state core.StateStore, engine core.Engine, channel core.Channel, cfg Config) *Loop {
 	if cfg.Tick == 0 {
 		cfg.Tick = defaultTick
 	}
 	if cfg.KeepRuns == 0 {
 		cfg.KeepRuns = defaultKeepRuns
 	}
-	return &Loop{logger: logger.With("service", "loop"), source: source, runner: runner, state: state, engine: engine, cfg: cfg}
+	return &Loop{logger: logger.With("service", "loop"), source: source, runner: runner, state: state, engine: engine, channel: channel, cfg: cfg}
 }
 
 func (l *Loop) Run(ctx context.Context, cfg model.Config, reloads <-chan model.Reload) error {

@@ -26,7 +26,9 @@ type Run struct {
 	Timeout     time.Duration
 	Started     time.Time
 	Item        json.RawMessage
-	Runs        Outcomes `json:"-"` // of the other rules, for the command; they are in a file of their own
+	Forced      bool     `json:",omitempty"` // a person started it, whatever its conditions said
+	Runs        Outcomes `json:"-"`          // of the other rules, for the command; they are in a file of their own
+	Said        []Said   `json:"-"`          // earlier questions and answers, in a file too
 }
 
 // Label is the item as people see it.
@@ -61,4 +63,6 @@ type RunStatus struct {
 
 	Result  json.RawMessage // what it printed, only when a rule uses it
 	Problem string          // why there is no result, although a rule uses it
+
+	Question string // what it asks a person; then its work is not finished
 }

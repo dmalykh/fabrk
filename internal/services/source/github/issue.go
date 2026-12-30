@@ -11,7 +11,7 @@ const issueQuery = `query($query: String!, $after: String) {
     issueCount
     pageInfo { hasNextPage endCursor }
     nodes { ... on Issue {
-      id url number title
+      url number title
       repository { name }
       author { __typename login }
       labels(first: 100) { nodes { name } }
@@ -111,10 +111,9 @@ type issue struct {
 	OpenSubIssues int      `json:"open_sub_issues"`
 	BlockedBy     []string `json:"blocked_by"`
 	PR            string   `json:"pr"`
-	question
 }
 
-func newIssue(from issueNode, project int, asked question) issue {
+func newIssue(from issueNode, project int) issue {
 	blockers := []string{}
 	for _, blocker := range from.BlockedBy.Nodes {
 		if blocker.State == "OPEN" {
@@ -136,7 +135,6 @@ func newIssue(from issueNode, project int, asked question) issue {
 		OpenSubIssues: from.SubIssuesSummary.Total - from.SubIssuesSummary.Completed,
 		BlockedBy:     blockers,
 		PR:            stateOf(from.PRs.Nodes),
-		question:      asked,
 	}
 }
 

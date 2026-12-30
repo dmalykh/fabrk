@@ -32,10 +32,22 @@ func (h *history) tellMistake(ctx context.Context, source, mistake string) {
 	}
 }
 
+// firstWords keeps a long question or answer out of the log. The whole text is in the history.
+func firstWords(text string) string {
+	const most = 200
+	if chars := []rune(text); len(chars) > most {
+		return string(chars[:most]) + "…"
+	}
+	return text
+}
+
 func (h *history) tellEnd(ctx context.Context, event model.Event, end ending) {
 	ended := end.status.Ended
 	if ended.IsZero() {
 		ended = now()
+	}
+	if event.Reason == reasonAsked {
+		return // the question has its own line
 	}
 	took := ended.Sub(end.run.Started).Round(time.Second).String()
 	if event.Reason == reasonDone || end.status.State == model.RunExited && end.status.Code == 0 {
@@ -54,6 +66,7 @@ var left = []struct {
 	{model.VerdictLimit, "waits for a free slot", "wait for a free slot"},
 	{model.VerdictRunning, "is running", "are running"},
 	{model.VerdictStuck, "is stuck", "are stuck"},
+	{model.VerdictAsks, "waits for an answer", "wait for an answer"},
 	{model.VerdictError, "has a mistake", "have a mistake"},
 	{model.VerdictDone, "is done", "are done"},
 }
@@ -93,6 +106,7 @@ var groups = []struct {
 	{"running", is(model.VerdictRunning)},
 	{"stuck", is(model.VerdictStuck)},
 	{"with a mistake", is(model.VerdictError)},
+	{"with a question", is(model.VerdictAsks)},
 	{"settling", is(model.VerdictSettling)},
 	{"queued", func(verdict model.Verdict) bool { _, queued := verdict.Queued(); return queued }},
 	{"waiting", func(model.Verdict) bool { return true }},

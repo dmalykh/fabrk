@@ -234,6 +234,11 @@ func (w *watched) cleanReport(report *model.Report) {
 			verdict.Missing[part] = w.line(text)
 		}
 	}
+	for index := range report.Questions {
+		question := &report.Questions[index]
+		question.Name = w.line((model.Item{ID: question.ItemID, Name: question.Name}).Label())
+		question.Text, question.Problem = w.lines(question.Text), w.line(question.Problem)
+	}
 	for index := range report.Sources {
 		source := &report.Sources[index]
 		source.Error = w.line(source.Error)
@@ -306,6 +311,17 @@ func (m *Monitor) Restart(ctx context.Context, dir, rule, itemID string) error {
 		return err
 	}
 	return project.app.Restart(ctx, rule, itemID)
+}
+
+// Answer answers an open question.
+func (m *Monitor) Answer(ctx context.Context, dir, id, text string) error {
+	m.mu.Lock()
+	project, err := m.project(dir)
+	m.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return project.app.Answer(ctx, id, text)
 }
 
 // AddTask adds a task to a source with the driver manual.

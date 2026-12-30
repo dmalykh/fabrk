@@ -34,7 +34,7 @@ const (
   running    its command runs
   stuck      fabrk gave up, r tries again
   mistake    a condition cannot be read
-  needs you  attention of its source is true
+  needs you  a rule asks you, or attention of its source is true
   queued     it starts by itself, as soon as it can
   settling   it starts by itself when settle is over
   waiting    a condition is false
