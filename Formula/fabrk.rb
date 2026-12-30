@@ -11,7 +11,9 @@ class Fabrk < Formula
   depends_on "go" => :build
 
   def install
-    system "go", "build", *std_go_args(ldflags: "-s -w"), "./cmd/fabrk"
+    ldflags = "-s -w"
+    ldflags += " -X main.version=v#{version}" unless build.head?
+    system "go", "build", *std_go_args(ldflags:), "./cmd/fabrk"
   end
 
   test do

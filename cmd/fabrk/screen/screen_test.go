@@ -26,6 +26,7 @@ type fake struct {
 	text  string
 	err   error
 	calls []string
+	newer string
 }
 
 func (f *fake) Look(context.Context) app.Overview { return f.view }
@@ -62,6 +63,10 @@ func (f *fake) Browse(_ context.Context, link string) error {
 
 func (f *fake) Start(context.Context) error { f.calls = append(f.calls, "start"); return f.err }
 func (f *fake) Stop(context.Context) error  { f.calls = append(f.calls, "stop"); return f.err }
+
+func (f *fake) Version() string                       { return "v0.10.0" }
+func (f *fake) Newer(context.Context) (string, error) { return f.newer, f.err }
+func (f *fake) UpgradeCommand() string                { return "brew update && brew upgrade fabrk" }
 
 // person looks at a screen and presses keys.
 type person struct {
@@ -655,4 +660,19 @@ func TestEventsAreNewAfterALook(t *testing.T) {
 	assert.Contains(t, p.sees(), "exit 5")
 	p.press("/").write("exit 5")
 	assert.NotContains(t, p.sees(), "exit 0")
+}
+
+func TestVersion(t *testing.T) {
+	p := open(t, app.Overview{})
+	assert.Regexp(t, `^<items> +v0\.10\.0$`, p.lines()[28])
+	p.source.newer = "v0.11.0"
+	p.send(askMsg{})
+	assert.Regexp(t, `^<items> +v0\.10\.0  v0\.11\.0 is available: brew update && brew upgrade fabrk$`, p.lines()[28])
+	p.source.err = errors.New("offline")
+	p.send(askMsg{})
+	assert.Contains(t, p.sees(), "v0.11.0 is available", "a failed question changes nothing")
+	p.send(tea.WindowSizeMsg{Width: 60, Height: 30})
+	assert.Regexp(t, `^<items> +v0\.10\.0  v0\.11\.0 is available$`, p.lines()[28])
+	p.send(tea.WindowSizeMsg{Width: 60, Height: 10})
+	assert.Contains(t, p.lines()[0], "fabrk v0.10.0  v0.11.0 is available")
 }

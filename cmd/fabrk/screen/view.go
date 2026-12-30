@@ -98,7 +98,7 @@ func (s *Screen) text() string {
 	room := max(0, s.height-size.foot)
 	lines = append(lines[:min(len(lines), room)], make([]string, max(0, room-len(lines)))...)
 	if size.tall {
-		lines = append(lines, s.crumbs())
+		lines = append(lines, s.footer())
 	}
 	lines = append(lines, s.lastLine(size))
 	return strings.Join(lo.Map(lines, func(line string, _ int) string { return ansi.Truncate(line, s.width, ellipsis) }), "\n")
@@ -191,7 +191,7 @@ func hintBlock(hints [][2]string) string {
 }
 
 func (s *Screen) shortHead() []string {
-	return []string{bold.Render("fabrk") + "  " + s.serviceText() + "   " + s.countText(), s.problemText()}
+	return []string{bold.Render("fabrk") + " " + s.versionText() + "  " + s.serviceText() + "   " + s.countText(), s.problemText()}
 }
 
 func (s *Screen) serviceText() string {
@@ -219,6 +219,29 @@ func (s *Screen) crumbs() string {
 	return strings.Join(lo.Map(way, func(page page, index int) string {
 		return lo.Ternary(index == len(way)-1, header, accent).Render("<" + names[page] + ">")
 	}), " ")
+}
+
+// footer is the way to this page, and the version at the right.
+func (s *Screen) footer() string {
+	left, right := s.crumbs(), s.versionText()
+	if s.newer != "" {
+		if full := right + soon.Render(": "+s.source.UpgradeCommand()); lipgloss.Width(left)+blockGap+lipgloss.Width(full) <= s.width {
+			right = full
+		}
+	}
+	free := s.width - lipgloss.Width(left) - lipgloss.Width(right)
+	if free < blockGap {
+		return left
+	}
+	return left + strings.Repeat(" ", free) + right
+}
+
+func (s *Screen) versionText() string {
+	text := faint.Render(s.source.Version())
+	if s.newer != "" {
+		text += soon.Render("  " + s.newer + " is available")
+	}
+	return text
 }
 
 func (s *Screen) since() string {

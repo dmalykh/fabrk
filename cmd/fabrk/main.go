@@ -17,6 +17,7 @@ import (
 	"github.com/samber/lo"
 
 	"github.com/dmalykh/fabrk/internal/app"
+	"github.com/dmalykh/fabrk/internal/core"
 	"github.com/dmalykh/fabrk/pkg/realpath"
 )
 
@@ -32,6 +33,7 @@ const usage = `fabrk polls sources, checks conditions and runs commands, all con
   fabrk start                 start the service in the background, for all added directories
   fabrk start --foreground    the same in this terminal until Ctrl+C, for launchd, systemd or Docker
   fabrk stop                  stop the service; running commands go on
+  fabrk version               the version, and if there is a newer one
 
 All commands work from anywhere. Without [dir...] they work on all added directories.
 The service notices add, remove and changed configurations while it works.
@@ -72,6 +74,8 @@ type program struct {
 	environ []string
 	// terminal says if a person sees the output and can press keys.
 	terminal bool
+	version  string
+	releases core.Releases
 }
 
 func main() {
@@ -84,7 +88,8 @@ func main() {
 		os.Exit(codeError)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	p := &program{out: os.Stdout, errOut: os.Stderr, exe: exe, environ: os.Environ(), terminal: term.IsTerminal(os.Stdin.Fd()) && term.IsTerminal(os.Stdout.Fd())}
+	p := &program{out: os.Stdout, errOut: os.Stderr, exe: exe, environ: os.Environ(), terminal: term.IsTerminal(os.Stdin.Fd()) && term.IsTerminal(os.Stdout.Fd()), version: builtVersion()}
+	p.releases = app.NewReleases(p.logger())
 	code := p.run(ctx, os.Args[1:])
 	stop()
 	os.Exit(code)
@@ -92,7 +97,7 @@ func main() {
 
 func (p *program) run(ctx context.Context, args []string) int {
 	commands := map[string]func(context.Context, []string) error{
-		"add": p.add, "remove": p.remove, "validate": p.validate, "plan": p.plan, "task": p.task, "start": p.start, "stop": p.stop, "help": p.help,
+		"add": p.add, "remove": p.remove, "validate": p.validate, "plan": p.plan, "task": p.task, "start": p.start, "stop": p.stop, "version": p.showVersion, "help": p.help,
 		"": func(ctx context.Context, _ []string) error { return p.show(ctx) },
 	}
 	name := ""

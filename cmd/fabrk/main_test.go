@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dmalykh/fabrk/internal/core/model"
+	"github.com/dmalykh/fabrk/testing/mock"
 )
 
 const rules = `
@@ -52,9 +53,11 @@ const items = `[
 ]`
 
 type terminal struct {
-	t    *testing.T
-	root string
-	home string
+	t        *testing.T
+	root     string
+	home     string
+	version  string
+	releases mock.Releases
 }
 
 func newTerminal(t *testing.T) *terminal {
@@ -83,7 +86,7 @@ func (c *terminal) call(args ...string) (code int, stdout, stderr string) {
 
 func (c *terminal) callFor(ctx context.Context, args ...string) (code int, stdout, stderr string) {
 	var out, errOut bytes.Buffer
-	program := &program{out: &out, errOut: &errOut, exe: os.Args[0], environ: []string{"PATH=/usr/bin:/bin", "HOME=" + c.home}}
+	program := &program{out: &out, errOut: &errOut, exe: os.Args[0], environ: []string{"PATH=/usr/bin:/bin", "HOME=" + c.home}, version: c.version, releases: &c.releases}
 	code = program.run(ctx, args)
 	return code, out.String(), errOut.String()
 }

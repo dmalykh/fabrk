@@ -19,7 +19,10 @@ import (
 	"github.com/dmalykh/fabrk/internal/core/model"
 )
 
-const lookPause = time.Second
+const (
+	lookPause  = time.Second
+	newerPause = time.Hour // between two questions for a newer version
+)
 
 // Source is what the screen shows and what it can change.
 type Source interface {
@@ -32,6 +35,10 @@ type Source interface {
 	Browse(ctx context.Context, link string) error
 	Start(ctx context.Context) error
 	Stop(ctx context.Context) error
+	Version() string
+	// Newer returns the newest version, or nothing when this is the one.
+	Newer(ctx context.Context) (string, error)
+	UpgradeCommand() string
 }
 
 type page int
@@ -95,6 +102,7 @@ type Screen struct {
 	notice   string
 	problem  bool // the notice is one
 	asked    *asked
+	newer    string // a version that a person can upgrade to
 }
 
 // question is one that has to be answered before something happens.
@@ -131,7 +139,12 @@ type (
 		view app.Overview
 		at   time.Time
 	}
-	tickMsg   struct{}
+	tickMsg  struct{}
+	newerMsg struct {
+		version string
+		err     error
+	}
+	askMsg    struct{} // it is time to ask for a newer version again
 	outputMsg struct {
 		runID string
 		text  string
@@ -146,7 +159,12 @@ type (
 	}
 )
 
-func (s *Screen) Init() tea.Cmd { return s.look }
+func (s *Screen) Init() tea.Cmd { return tea.Batch(s.look, s.askNewer) }
+
+func (s *Screen) askNewer() tea.Msg {
+	version, err := s.source.Newer(s.ctx)
+	return newerMsg{version: version, err: err}
+}
 
 func (s *Screen) look() tea.Msg { return lookMsg{view: s.source.Look(s.ctx), at: time.Now()} }
 
@@ -166,6 +184,13 @@ func (s *Screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return s, tea.Batch(tea.Tick(lookPause, func(time.Time) tea.Msg { return tickMsg{} }), s.readOutput())
 	case tickMsg:
 		return s, s.look
+	case newerMsg:
+		if msg.err == nil { // without a connection everything else still works
+			s.newer = msg.version
+		}
+		return s, tea.Tick(newerPause, func(time.Time) tea.Msg { return askMsg{} })
+	case askMsg:
+		return s, s.askNewer
 	case outputMsg:
 		s.takeOutput(msg)
 	case doneMsg:

@@ -36,7 +36,7 @@ func TestMain(m *testing.M) {
 		}
 		defer os.RemoveAll(dir)
 		fabrk = filepath.Join(dir, "fabrk")
-		if output, err := exec.Command("go", "build", "-race", "-o", fabrk, "../../cmd/fabrk").CombinedOutput(); err != nil {
+		if output, err := exec.Command("go", "build", "-buildvcs=false", "-race", "-o", fabrk, "../../cmd/fabrk").CombinedOutput(); err != nil {
 			panic(string(output))
 		}
 		if fakes, err = filepath.Abs("testdata/bin"); err != nil {

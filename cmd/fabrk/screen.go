@@ -19,6 +19,14 @@ func (m monitor) Start(ctx context.Context) error {
 
 func (m monitor) Stop(ctx context.Context) error { return app.StopService(ctx, m.program.home()) }
 
+func (m monitor) Version() string { return app.VersionName(m.program.version) }
+
+func (m monitor) Newer(ctx context.Context) (string, error) {
+	return app.Newer(ctx, m.program.releases, m.program.version)
+}
+
+func (m monitor) UpgradeCommand() string { return app.UpgradeCommand(m.program.exe) }
+
 // show opens the screen. Without a terminal nobody could see it, so the help is printed.
 func (p *program) show(ctx context.Context) error {
 	if !p.terminal {
