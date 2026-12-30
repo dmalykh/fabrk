@@ -39,12 +39,14 @@ const (
 var (
 	_ core.ConfigLoader = (*Loader)(nil)
 
+	defaultRetryPauses = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute}
+
 	namePattern    = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 	ghPattern      = regexp.MustCompile(`(^|[\s|;&(])gh\s`)
 	ghScopePattern = regexp.MustCompile(`\b(org|repo|user):|\s(--repo|--owner)[\s=]|\s-R|\b(repos|orgs)/`)
 
 	rootSchema = &hcl.BodySchema{
-		Attributes: []hcl.AttributeSchema{{Name: "max_parallel"}, {Name: "retry_pauses"}, {Name: "close_after"}},
+		Attributes: []hcl.AttributeSchema{{Name: "max_parallel"}, {Name: "retry_pauses"}, {Name: "close_after"}, {Name: "max_usage_per_day"}},
 		Blocks: []hcl.BlockHeaderSchema{
 			{Type: "variable", LabelNames: []string{"name"}},
 			{Type: "identity", LabelNames: []string{"name"}},
@@ -58,12 +60,13 @@ var (
 		{Name: "id"}, {Name: "name"}, {Name: "type"}, {Name: "parent"}, {Name: "filter"}, {Name: "identity", Required: true}, {Name: "every", Required: true}, {Name: "command"}, {Name: "driver"},
 	}}
 	channelSchema = &hcl.BodySchema{Attributes: []hcl.AttributeSchema{
-		{Name: "identity", Required: true}, {Name: "driver"}, {Name: "send"}, {Name: "receive"}, {Name: "every"},
+		{Name: "identity", Required: true}, {Name: "driver"}, {Name: "send"}, {Name: "receive"}, {Name: "every"}, {Name: "remind_after"},
 	}}
 	ruleSchema = &hcl.BodySchema{Attributes: []hcl.AttributeSchema{
 		{Name: "trigger"}, {Name: "identity"}, {Name: "workdir"}, {Name: "run"}, {Name: "question"},
 		{Name: "when"}, {Name: "key"}, {Name: "settle"}, {Name: "timeout"}, {Name: "retries"}, {Name: "max_runs"}, {Name: "max_parallel"},
-		{Name: "done_when"}, {Name: "stop"}, {Name: "interactive"}, {Name: "for_each"}, {Name: "ask"},
+		{Name: "done_when"}, {Name: "stop"}, {Name: "interactive"}, {Name: "for_each"}, {Name: "ask"}, {Name: "on_uncertain"}, {Name: "max_usage_per_day"},
+		{Name: "once"}, {Name: "max_runs_key"}, {Name: "result"},
 	}}
 )
 
@@ -206,7 +209,8 @@ func (p *project) decode(ctx context.Context, body hcl.Body, texts map[string][]
 	cfg := model.Config{
 		Dir:         p.dir,
 		MaxParallel: p.number(content.Attributes["max_parallel"], defaultMaxParallel, 1),
-		RetryPauses: p.pauses(content.Attributes["retry_pauses"]),
+		RetryPauses: p.durations(content.Attributes["retry_pauses"], defaultRetryPauses, 0),
+		MaxUsage:    p.usage(content.Attributes["max_usage_per_day"]),
 		CloseAfter:  p.duration(content.Attributes["close_after"], defaultCloseAfter, 0),
 		Secrets:     p.secrets(),
 	}
@@ -343,6 +347,8 @@ func (p *project) decodeChannel(block *hcl.Block) model.Channel {
 		Dir:      p.dir,
 		Identity: p.identity(attrs["identity"]),
 		Every:    p.duration(attrs["every"], defaultChannelEvery, time.Nanosecond),
+
+		RemindAfter: p.durations(attrs["remind_after"], nil, time.Nanosecond),
 	}
 	if attrs["driver"] != nil {
 		for _, name := range []string{"send", "receive"} {
@@ -398,15 +404,23 @@ func (p *project) decodeRule(block *hcl.Block, names map[string]bool) model.Rule
 		Settle:       p.duration(attrs["settle"], 0, 0),
 		Retries:      p.number(attrs["retries"], defaultRetries, 0),
 		MaxRuns:      p.number(attrs["max_runs"], 0, 1),
+		MaxRunsKey:   p.template(attrs["max_runs_key"], usage{item: true, each: true}),
+		Once:         p.flag(attrs["once"]),
 		MaxParallel:  p.number(attrs["max_parallel"], defaultRuleMaxParallel, 1),
+		MaxUsage:     p.usage(attrs["max_usage_per_day"]),
 		Interactive:  p.flag(attrs["interactive"]),
 		Ask:          p.reference(attrs["ask"], "channel"),
+		Fields:       p.rules[block.Labels[0]].fields,
+		Uncertain:    p.uncertain(attrs["on_uncertain"]),
 		Text: model.RuleText{
-			When: p.partTexts(attrs["when"]), DoneWhen: p.partTexts(attrs["done_when"]), Key: p.writtenText(attrs["key"]), Workdir: p.writtenText(attrs["workdir"]),
+			When: p.partTexts(attrs["when"]), DoneWhen: p.partTexts(attrs["done_when"]), Key: p.writtenText(attrs["key"]), MaxRunsKey: p.writtenText(attrs["max_runs_key"]), Workdir: p.writtenText(attrs["workdir"]),
 			Run: p.longText(attrs["run"]), Stop: p.longText(attrs["stop"]), Question: p.longText(attrs["question"]),
 		},
 	}
 	rule.Timeout = p.duration(attrs["timeout"], lo.Ternary(rule.Interactive, 0, defaultTimeout), time.Nanosecond)
+	if attrs["max_runs_key"] != nil && attrs["max_runs"] == nil {
+		p.fail(attrs["max_runs_key"].NameRange, "max_runs_key needs max_runs")
+	}
 	if rule.Trigger != "" && !names["trigger."+rule.Trigger] {
 		p.fail(attrs["trigger"].Expr.Range(), "trigger.%s is not defined", rule.Trigger)
 	}
@@ -414,6 +428,21 @@ func (p *project) decodeRule(block *hcl.Block, names map[string]bool) model.Rule
 		p.fail(attrs["ask"].Expr.Range(), "channel.%s is not defined", rule.Ask)
 	}
 	return rule
+}
+
+func (p *project) uncertain(attr *hcl.Attribute) model.OnUncertain {
+	if attr == nil {
+		return model.UncertainRetry
+	}
+	value, ok := p.constant(attr)
+	if !ok {
+		return model.UncertainRetry
+	}
+	chosen := model.OnUncertain(p.text(attr, value))
+	if chosen != model.UncertainRetry && chosen != model.UncertainStuck {
+		p.fail(attr.Range, "on_uncertain must be %q or %q", model.UncertainRetry, model.UncertainStuck)
+	}
+	return chosen
 }
 
 // reference reads kind.name without evaluating it.
@@ -491,9 +520,9 @@ func (p *project) parseDuration(attr *hcl.Attribute, text string, least time.Dur
 	return duration
 }
 
-func (p *project) pauses(attr *hcl.Attribute) []time.Duration {
+func (p *project) durations(attr *hcl.Attribute, fallback []time.Duration, least time.Duration) []time.Duration {
 	if attr == nil {
-		return []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute}
+		return fallback
 	}
 	value, ok := p.constant(attr)
 	if !ok {
@@ -501,15 +530,15 @@ func (p *project) pauses(attr *hcl.Attribute) []time.Duration {
 	}
 	texts, err := convert.Convert(value, cty.List(cty.String))
 	if err != nil || texts.LengthInt() == 0 {
-		p.fail(attr.Range, "retry_pauses must be a list with at least one time")
+		p.fail(attr.Range, "%s must be a list with at least one time", attr.Name)
 		return nil
 	}
 	return lo.Map(texts.AsValueSlice(), func(text cty.Value, _ int) time.Duration {
 		if text.IsNull() {
-			p.fail(attr.Range, "retry_pauses has an empty value")
+			p.fail(attr.Range, "%s has an empty value", attr.Name)
 			return 0
 		}
-		return p.parseDuration(attr, text.AsString(), 0)
+		return p.parseDuration(attr, text.AsString(), least)
 	})
 }
 
@@ -526,6 +555,22 @@ func (p *project) number(attr *hcl.Attribute, fallback, least int) int {
 		p.fail(attr.Range, "%s must be a whole number, at least %d", attr.Name, least)
 	}
 	return number
+}
+
+// usage is a limit in a unit that only the commands know.
+func (p *project) usage(attr *hcl.Attribute) float64 {
+	if attr == nil {
+		return 0
+	}
+	value, ok := p.constant(attr)
+	if !ok {
+		return 0
+	}
+	limit := 0.0
+	if err := gocty.FromCtyValue(value, &limit); err != nil || limit <= 0 {
+		p.fail(attr.Range, "%s must be a number above 0", attr.Name)
+	}
+	return limit
 }
 
 func (p *project) flag(attr *hcl.Attribute) bool {

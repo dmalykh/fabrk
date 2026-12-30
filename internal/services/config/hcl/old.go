@@ -41,7 +41,7 @@ func (p *project) explainOld(attrs hcl.Attributes) {
 }
 
 // noCommand are the attributes of a rule that make no sense without a command.
-var noCommand = []string{"identity", "workdir", "timeout", "retries", "max_runs", "max_parallel", "done_when", "stop", "interactive"}
+var noCommand = []string{"identity", "workdir", "timeout", "retries", "max_runs", "max_parallel", "done_when", "stop", "interactive", "on_uncertain", "max_usage_per_day", "once", "max_runs_key", "result"}
 
 // ruleAttributes reads a rule, and checks what it must have: a command, or a question.
 func (p *project) ruleAttributes(block *hcl.Block) hcl.Attributes {

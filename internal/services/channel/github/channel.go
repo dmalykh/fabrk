@@ -237,6 +237,30 @@ func (c *Channel) Send(ctx context.Context, channel model.Channel, question mode
 	return comment.CreatedAt.Format(time.RFC3339), nil
 }
 
+// Remind writes a new comment, because GitHub notifies nobody about a changed one.
+func (c *Channel) Remind(ctx context.Context, channel model.Channel, question model.Question, number int) error {
+	ctx, cancel := context.WithTimeout(ctx, c.cfg.Timeout)
+	defer cancel()
+	use, err := c.open(channel)
+	if err != nil {
+		return err
+	}
+	talk, err := use.talk(ctx, question.Link)
+	if err != nil {
+		return err
+	}
+	if talk == nil {
+		return fmt.Errorf("GitHub does not show %s any more", question.Link)
+	}
+	mark := fmt.Sprintf("<!-- fabrk:reminder %s %d -->", question.ID, number)
+	if lo.ContainsBy(talk.Comments.Nodes, func(comment said) bool { return strings.HasPrefix(comment.Body, mark) }) {
+		return nil
+	}
+	first, _, _ := strings.Cut(question.Text, "\n")
+	body := mark + "\n@" + use.Owner + ", this question still waits for an answer:\n\n> " + first
+	return use.ask(ctx, commentMutation, map[string]any{"id": talk.ID, "body": body}, &struct{}{})
+}
+
 // Receive looks at the page of each question.
 func (c *Channel) Receive(ctx context.Context, channel model.Channel, open []model.Question) ([]model.Answer, error) {
 	ctx, cancel := context.WithTimeout(ctx, c.cfg.Timeout)

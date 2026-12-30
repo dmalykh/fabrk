@@ -19,7 +19,7 @@ import (
 const runsVariable = "FABRK_RUNS"
 
 var (
-	outlineSchema = &hcl.BodySchema{Attributes: []hcl.AttributeSchema{{Name: "trigger"}, {Name: "for_each"}, {Name: "when"}, {Name: "done_when"}, {Name: "run"}, {Name: "stop"}, {Name: "workdir"}, {Name: "question"}}}
+	outlineSchema = &hcl.BodySchema{Attributes: []hcl.AttributeSchema{{Name: "trigger"}, {Name: "for_each"}, {Name: "when"}, {Name: "done_when"}, {Name: "run"}, {Name: "stop"}, {Name: "workdir"}, {Name: "question"}, {Name: "result"}}}
 
 	allTrue = every("Returns true when all are true, also when there are none.", true)
 	anyTrue = every("Returns true when at least one is true.", false)
@@ -51,8 +51,9 @@ func every(description string, usual bool) function.Function {
 // ruleOutline is what other rules must know about a rule.
 type ruleOutline struct {
 	trigger string
-	entries []entry // one without a key when there is no for_each
-	results bool    // it uses what other rules printed
+	entries []entry  // one without a key when there is no for_each
+	results bool     // it uses what other rules printed
+	fields  []string // of its own result, empty when it says nothing about them
 }
 
 // entry is one of for_each.
@@ -68,6 +69,7 @@ func (p *project) outlines(blocks hcl.Blocks) map[string]ruleOutline {
 		content, _, _ := block.Body.PartialContent(outlineSchema) // decodeRule reports the mistakes
 		attrs := content.Attributes
 		outline := ruleOutline{trigger: p.reference(attrs["trigger"], "trigger"), entries: p.entries(attrs["for_each"])}
+		outline.fields = p.fields(attrs["result"])
 		for _, attr := range attrs {
 			outline.results = outline.results || strings.Contains(p.longText(attr), runsVariable) ||
 				slices.ContainsFunc(attr.Expr.Variables(), func(traversal hcl.Traversal) bool { return traversal.RootName() == "runs" })
@@ -174,6 +176,30 @@ func (p *project) checkRuns(traversal hcl.Traversal) bool {
 	return false
 }
 
+// fields reads the names that the result of a rule must have.
+func (p *project) fields(attr *hcl.Attribute) []string {
+	if attr == nil {
+		return nil
+	}
+	value, ok := p.constant(attr)
+	if !ok {
+		return nil
+	}
+	var fields []string
+	if list, err := convert.Convert(value, cty.List(cty.String)); err == nil && !list.IsNull() {
+		fields = lo.Map(list.AsValueSlice(), func(name cty.Value, _ int) string {
+			if name.IsNull() {
+				return ""
+			}
+			return name.AsString()
+		})
+	}
+	if len(fields) == 0 || slices.Contains(fields, "") {
+		p.fail(attr.Range, "result must be a list with at least one name of a field, for example [\"verdict\"]")
+	}
+	return fields
+}
+
 func stepName(step hcl.Traverser) string {
 	switch step := step.(type) {
 	case hcl.TraverseAttr:
@@ -188,12 +214,16 @@ func stepName(step hcl.Traverser) string {
 
 // possibleRuns has the shape of runs in the current rule. Nothing in it is known yet, but a wrong name is found.
 func (p *project) possibleRuns() cty.Value {
-	unknown := outcomeValue(cty.UnknownVal(cty.Bool), cty.UnknownVal(cty.Bool), cty.DynamicVal)
 	runs := map[string]cty.Value{}
 	for name, rule := range p.rules {
 		if name == p.current || rule.trigger != p.rules[p.current].trigger {
 			continue
 		}
+		result := cty.DynamicVal
+		if len(rule.fields) > 0 {
+			result = cty.ObjectVal(lo.SliceToMap(rule.fields, func(field string) (string, cty.Value) { return field, cty.DynamicVal }))
+		}
+		unknown := outcomeValue(cty.UnknownVal(cty.Bool), cty.UnknownVal(cty.Bool), result)
 		runs[name] = unknown
 		if rule.entries[0].key != "" {
 			runs[name] = cty.ObjectVal(lo.SliceToMap(rule.entries, func(entry entry) (string, cty.Value) { return entry.key, unknown }))

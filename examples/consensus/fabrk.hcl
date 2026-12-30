@@ -32,6 +32,7 @@ rule "triage" {
   trigger  = trigger.issues
   identity = identity.me
   workdir  = var.workdir
+  result   = ["structured_output"] # there is none when Claude gives no valid answer
   run      = <<-EOT
     claude -p 'Read the issue ${item.url}. Write its question so that it can be answered without the issue. The route is "consensus" for a decision that is hard to change, or else "simple".' \
       --allowedTools 'Bash(gh issue view:*)' --output-format json \

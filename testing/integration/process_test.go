@@ -51,6 +51,8 @@ type world struct {
 	t    *testing.T
 	root string
 	fake string
+	// bin has fakes that stand before the usual ones.
+	bin string
 }
 
 func newWorld(t *testing.T) *world {
@@ -70,7 +72,7 @@ func (w *world) command(name string, args ...string) *exec.Cmd {
 	cmd := exec.Command(name, args...)
 	cmd.Dir = w.root
 	cmd.Env = []string{
-		"PATH=" + fakes + ":/usr/bin:/bin", "HOME=" + w.root, "FAKE_DIR=" + w.fake, "GORACE=atexit_sleep_ms=0",
+		"PATH=" + w.bin + fakes + ":/usr/bin:/bin", "HOME=" + w.root, "FAKE_DIR=" + w.fake, "GORACE=atexit_sleep_ms=0",
 		"FABRK_VAR_writer=w-token", "FABRK_VAR_reviewer=r-token",
 	}
 	return cmd
@@ -186,6 +188,11 @@ func (w *world) waitLog(kind string, count int) {
 func (w *world) eventually(condition func() bool, args ...any) {
 	w.t.Helper()
 	require.Eventually(w.t, condition, soon, 20*time.Millisecond, args...)
+}
+
+func (w *world) waitReport(dir, want string) {
+	w.t.Helper()
+	w.eventually(func() bool { return strings.Contains(w.status(dir), want) }, "%q in the report", want)
 }
 
 // status is what the last report says, one line per item and rule.

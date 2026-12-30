@@ -31,6 +31,10 @@ func (c channels) Send(ctx context.Context, channel model.Channel, question mode
 	return c.of(channel).Send(ctx, channel, question)
 }
 
+func (c channels) Remind(ctx context.Context, channel model.Channel, question model.Question, number int) error {
+	return c.of(channel).Remind(ctx, channel, question, number)
+}
+
 func (c channels) Receive(ctx context.Context, channel model.Channel, open []model.Question) ([]model.Answer, error) {
 	return c.of(channel).Receive(ctx, channel, open)
 }

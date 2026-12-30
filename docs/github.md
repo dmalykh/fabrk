@@ -65,6 +65,7 @@ A PR where the reviewer wants a change and one comment waits for an answer:
   "unanswered": 1,
   "last_comment_id": 123456789,
   "last_reply_at": "2026-01-15T14:57:00Z",
+  "last_person_review_at": "",
   "truncated": false
 }
 ```
@@ -102,6 +103,7 @@ The screen shows a sub-issue under its parent issue, and a PR under the first op
 | `unanswered` | How many comments wait for the author (below) |
 | `last_comment_id` | The newest of them, or 0. Useful in `key` |
 | `last_reply_at` | When the author last answered, or empty. Useful in `key` |
+| `last_person_review_at` | When a person who can push last reviewed it or answered in a thread, or empty. The author, the `reviewer` and bots do not count. Useful in `max_runs_key` |
 | `truncated` | The PR has more than 100 commits, reviews, threads or comments, so the other fields may miss something |
 
 ## What counts as an answer

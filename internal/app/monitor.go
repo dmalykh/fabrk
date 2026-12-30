@@ -210,6 +210,9 @@ func (w *watched) cleanReport(report *model.Report) {
 	for id, title := range report.Titles {
 		report.Titles[id] = w.line(title)
 	}
+	for id, text := range report.Progress {
+		report.Progress[id] = w.line(text)
+	}
 	for id, link := range report.Links {
 		report.Links[id] = w.line(link)
 	}
@@ -225,6 +228,7 @@ func (w *watched) cleanReport(report *model.Report) {
 		}
 		text.Each = w.line(text.Each)
 		text.Key, text.Workdir, text.Run, text.Stop = w.line(text.Key), w.line(text.Workdir), w.lines(text.Run), w.lines(text.Stop)
+		text.MaxRunsKey = w.line(text.MaxRunsKey)
 		text.Question = w.lines(text.Question)
 	}
 	for index := range report.Verdicts {
@@ -238,6 +242,10 @@ func (w *watched) cleanReport(report *model.Report) {
 		question := &report.Questions[index]
 		question.Name = w.line((model.Item{ID: question.ItemID, Name: question.Name}).Label())
 		question.Text, question.Problem = w.lines(question.Text), w.line(question.Problem)
+	}
+	for index := range report.Skipped {
+		skipped := &report.Skipped[index]
+		skipped.Name = w.line((model.Item{ID: skipped.ItemID, Name: skipped.Name}).Label())
 	}
 	for index := range report.Triggers {
 		trigger := &report.Triggers[index]
@@ -300,6 +308,17 @@ func (m *Monitor) Retry(ctx context.Context, dir, rule, itemID string) error {
 		return err
 	}
 	return project.app.Retry(ctx, rule, itemID)
+}
+
+// Do leaves a wish for the loop of a project.
+func (m *Monitor) Do(ctx context.Context, dir string, request model.Request) error {
+	m.mu.Lock()
+	project, err := m.project(dir)
+	m.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return project.app.Do(ctx, request)
 }
 
 // Restart asks for an item to start now, whatever its conditions say.

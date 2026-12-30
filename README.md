@@ -15,7 +15,8 @@ trigger (a driver, or a command that prints JSON) -> when (condition) -> run (a 
 | [The `linear` driver](docs/linear.md) | Its settings, and the fields of issues and projects |
 | [The `manual` driver](docs/manual.md) | Tasks that you add by hand |
 | [Questions to a person](docs/channels.md) | How a rule asks, and how the answer comes back: on the screen, on GitHub, or with your own commands |
-| [Examples](examples) | [simple](examples/simple), and [github-flow](examples/github-flow): from an issue over reviews and red CI to a closed issue, and [consensus](examples/consensus): three models answer the same question and a fourth run compares them |
+| [Running it as a service](docs/service.md) | Start after a reboot with launchd or systemd |
+| [Examples](examples) | [simple](examples/simple), and [github-flow](examples/github-flow): from an issue over reviews and red CI to a closed issue, [consensus](examples/consensus): three models answer the same question and a fourth run compares them, [sandbox](examples/sandbox): commands in a Docker container, [slack-review](examples/slack-review): reviews of the PRs that people link in a Slack channel, and [stacked-prs](examples/stacked-prs): an issue is built on top of the PR that blocks it |
 | [Spec](docs/spec.md) | How it works inside, and why |
 
 ## Install
@@ -76,13 +77,27 @@ fabrk validate   # is the configuration correct?
 fabrk plan       # what would start now? Starts nothing
 fabrk task "..." # add a task by hand, for a trigger with the driver manual
 fabrk start      # work in the background, until fabrk stop
+fabrk report     # what waits for you, what runs, what ended; --json for scripts
 fabrk answer     # the open questions, and with an id and a text: answer one
 fabrk            # the screen: every item, what happens with it, and why
 ```
 
+These change what fabrk does with an item or a project, and each has a key on the screen:
+
+```bash
+fabrk retry ui#48 --note "use the new API"  # again, and the command reads the note
+fabrk done ui#48             # this version is finished, without a run
+fabrk done --all ~/my-flow   # the same for everything that would start now
+fabrk skip ui#48             # stop its command and leave it alone, until fabrk unskip ui#48
+fabrk pause ~/my-flow        # start nothing new, until fabrk resume
+fabrk poll                   # ask all triggers now
+```
+
+`fabrk done --all` is for the first day: it also works before `fabrk add`, so the old issues and PRs start nothing and only new ones do.
+
 The service notices `fabrk add` and `fabrk remove` while it works. A project with a mistake does not stop the others. To use a directory without adding it, name it: `fabrk validate .`
 
-`fabrk start` keeps the environment of the terminal it was started in. Under launchd, systemd or Docker use `fabrk start --foreground`, so that they can start it again. Two of them end the running commands together with the service:
+`fabrk start` keeps the environment of the terminal it was started in. Under launchd, systemd or Docker use `fabrk start --foreground`, so that they can start it again: [ready-made files](docs/service.md). Two of them end the running commands together with the service:
 
 - **systemd:** set `KillMode=process` in the unit, then the commands go on.
 - **Docker:** when the container stops, everything in it stops. The commands that ran count as failed and are tried again.
@@ -149,6 +164,8 @@ The keys are those of [k9s](https://k9scli.io) wherever both have the same thing
 - **`a`** answers the question of an item.
 - **`n`** writes a new task, when a trigger has [`driver = "manual"`](docs/manual.md).
 - **`r`** starts the selected item now, with the rule in its line. A stuck, settling or retrying item starts at once. One that waits, needs you, is done or has a mistake starts after a `y`, although its conditions say no. Only the limits still count, and a command that runs is not stopped. In the list of rules, `r` runs a rule now: it asks the trigger at once and starts what is ready, without `settle` or the pause before a retry. **`s`** starts or stops the service; in an output it switches autoscroll. `?` shows all keys.
+- **`c`** starts an item again like `r`, with a note. The next run finds it at the end of the file `$FABRK_ANSWERS`.
+- **`x`** skips an item: its command stops, and no rule touches it until `x` is pressed again, also when it leaves its trigger and comes back. **`m`** marks the work of the rule in the line as done, without a run. **`P`** pauses the project or goes on, and **`u`** asks its triggers now.
 - **`g`** goes to the top, **`G`** to the bottom, `ctrl-f` and `ctrl-b` move by a page, and the mouse wheel scrolls. To select text with the mouse, hold `option` (iTerm2) or `shift` (most others).
 - Closing the screen stops nothing, and stopping the service does not touch commands that run.
 - Secrets are shown as `***`. While the configuration has a mistake and fabrk cannot find out what is secret, the output of runs stays hidden.
@@ -180,7 +197,7 @@ Put them into `secret.vars` next to your HCL files (`name = "value"`, mode 0600)
 
 ## Safety
 
-- **Commands run as you.** They can read and change everything that you can. fabrk is not a sandbox. An `identity` separates environment variables, not access to files.
+- **Commands run as you.** They can read and change everything that you can. fabrk is not a sandbox, but [you can put one around a command](examples/sandbox). An `identity` separates environment variables, not access to files.
 - **Who can edit the configuration can run commands with your tokens.** Keep it outside every `workdir`, so that no agent can change it.
 - **Text reaches the agent.** In public repositories anybody can write a comment. Filter by author in the trigger or in `when`.
 - Item values in commands may contain only letters, digits and `. _ : / # @ -`, and may not start with `#` or `-`. Everything else is in `FABRK_ITEM` as JSON.

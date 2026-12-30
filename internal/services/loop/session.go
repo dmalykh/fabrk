@@ -3,10 +3,12 @@ package loop
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -24,9 +26,11 @@ type session struct {
 	active     []model.Run
 	identities map[string]model.Identity // rule name; a removed rule keeps its last one
 	stops      map[string]time.Time      // run id, last stop
+	notes      map[string]model.Note     // run id, the last one that could be read
 	locks      map[string]string         // item id, who has it in another configuration
 	history    *history
 	pruned     time.Time
+	later      []model.Request      // that need a poll first
 	requests   []model.Request      // taken, but not in the saved state yet
 	hurried    map[string]time.Time // rule name, when a person wanted it to run now
 
@@ -71,7 +75,7 @@ func (l *Loop) newSession(ctx context.Context, cfg model.Config) (*session, erro
 	}
 	s := &session{
 		Loop: l, state: state, active: active, cancelPolls: func() {},
-		identities: map[string]model.Identity{}, stops: map[string]time.Time{}, locks: map[string]string{}, hurried: map[string]time.Time{},
+		identities: map[string]model.Identity{}, stops: map[string]time.Time{}, locks: map[string]string{}, notes: map[string]model.Note{}, hurried: map[string]time.Time{},
 		channels: map[string]*channelState{}, errands: make(chan errandResult),
 		results: make(chan pollResult), history: newHistory(l, last),
 	}
@@ -136,13 +140,17 @@ func (s *session) tick(ctx context.Context) {
 	var actions []model.Action
 	var events, asks []model.Event
 	for _, end := range ended {
-		event := endEvent(in.State.Entries[end.run.Rule][end.run.ItemID], end)
+		event := endEvent(in.State, end)
 		in.Active = lo.Reject(in.Active, func(run model.Run, _ int) bool { return run.ID == end.run.ID })
 		decision := s.engine.Finish(in, end.run, end.status)
 		in.State = decision.State
 		if ask, asked := askEvent(in.State, end.run); asked {
 			event.Reason = reasonAsked
 			asks = append(asks, ask)
+		} else if reason := in.State.Entries[end.run.Rule][end.run.ItemID].NotReady.Reason; reason != "" {
+			event.Reason = reasonNotReady + reason
+		} else if end.status.Problem != "" && end.status.Code == 0 && event.Reason != reasonDone {
+			event.Reason += ", " + end.status.Problem
 		}
 		events = append(events, event)
 		actions = append(actions, decision.Actions...)
@@ -157,7 +165,7 @@ func (s *session) tick(ctx context.Context) {
 	in.Hurry = s.hurry()
 	if len(ended)+len(s.requests)+len(in.Hurry) == 0 && !s.isDue(in.Now) {
 		s.prune(ctx)
-		s.history.report(ctx, s.cfg, s.triggers, s.active, s.explainLocks(s.verdicts), s.questionReports())
+		s.history.report(ctx, s.cfg, s.triggers, s.active, s.explainLocks(s.verdicts), s.extra())
 		return
 	}
 	decision := s.engine.Decide(in)
@@ -173,11 +181,12 @@ func (s *session) tick(ctx context.Context) {
 		return
 	}
 	s.changed, s.decided, s.next, s.verdicts = changed, in.Now, decision.Next, decision.Verdicts
-	s.active, s.requests = in.Active, nil
+	s.active, s.requests, s.later = in.Active, s.later, nil
 	for index, event := range events {
 		s.history.add(ctx, event)
 		if index < len(ended) {
 			s.history.tellEnd(ctx, event, ended[index])
+			s.forgetNote(ctx, ended[index])
 			continue
 		}
 		s.history.tell(ctx, wishes[event.Type], cmp.Or(event.Name, event.Item), event.Rule, firstWords(event.Reason))
@@ -194,7 +203,7 @@ func (s *session) tick(ctx context.Context) {
 	}
 	s.tellHurried(ctx, in.Hurry, before, decision.Verdicts)
 	s.prune(ctx)
-	s.history.report(ctx, s.cfg, s.triggers, s.active, s.explainLocks(decision.Verdicts), s.questionReports())
+	s.history.report(ctx, s.cfg, s.triggers, s.active, s.explainLocks(decision.Verdicts), s.extra())
 }
 
 // isDue says if a new decision can differ from the last one. Without it, every item would be read again for every rule at each tick.
@@ -211,7 +220,13 @@ func (s *session) takeRequests(ctx context.Context, in model.Snapshot) (model.Sn
 	}
 	s.requests = append(s.requests, requests...)
 	var events []model.Event
+	s.later = nil
 	for _, request := range s.requests {
+		if request.Act != "" {
+			state, happened := s.act(in, request)
+			in.State, events = state, append(events, happened...)
+			continue
+		}
 		if request.Question != "" {
 			state, answered := s.answer(in, model.Answer{ID: request.Question, Text: request.Answer})
 			in.State, events = state, append(events, answered...)
@@ -238,7 +253,7 @@ func (s *session) takeRequests(ctx context.Context, in model.Snapshot) (model.Sn
 		events = append(events, model.Event{
 			Type: model.EventRetry, Rule: request.Rule, Identity: s.identities[request.Rule].Name,
 			Item: request.ItemID, Name: s.history.names[request.ItemID], Key: before.Key,
-			Reason: lo.Ternary(forced, "a person starts it in any state", ""),
+			Reason: strings.TrimSpace(lo.Ternary(forced, "a person starts it in any state", "") + lo.Ternary(request.Note == "", "", " with the note: "+request.Note)),
 		})
 		s.pollSoon(request.Rule)
 	}
@@ -342,6 +357,11 @@ func (s *session) endedRuns(ctx context.Context) []ending {
 			s.logger.ErrorContext(ctx, "the status of a run cannot be read", "run", run.ID, "error", err)
 			continue
 		}
+		if status.Note != nil {
+			s.notes[run.ID] = *status.Note
+		} else if last, known := s.notes[run.ID]; known {
+			status.Note = &last
+		}
 		if status.State != model.RunRunning {
 			ended = append(ended, ending{run: run, status: s.withResult(ctx, run, status)})
 		}
@@ -349,34 +369,107 @@ func (s *session) endedRuns(ctx context.Context) []ending {
 	return ended
 }
 
-// withResult reads what a run printed when a rule uses it.
+// extra is the part of the report that comes from the state.
+func (s *session) extra() model.Report {
+	rules := lo.Map(s.cfg.Rules, func(rule model.Rule, _ int) model.RuleReport {
+		return model.RuleReport{Name: rule.Name, Usage: s.usage(rule.MaxUsage, rule.Name)}
+	})
+	return model.Report{Rules: rules, Questions: s.questionReports(), Progress: s.progress(), Skipped: s.skipReports(), Paused: s.state.Paused, Usage: s.usage(s.cfg.MaxUsage, "")}
+}
+
+// usage sums up the last 24 hours of a rule, or of all.
+func (s *session) usage(limit float64, rule string) model.UsageReport {
+	report := model.UsageReport{Max: limit}
+	oldest := now().Add(-24 * time.Hour)
+	for _, spent := range s.state.Usage {
+		if (rule == "" || spent.Rule == rule) && spent.At.After(oldest) {
+			report.Used += spent.Amount
+			report.Runs++
+			report.Guessed += lo.Ternary(spent.Guess, 1, 0)
+		}
+	}
+	return report
+}
+
+// progress is what the running commands say, by the id of the run.
+func (s *session) progress() map[string]string {
+	texts := map[string]string{}
+	for _, run := range s.active {
+		if text := s.notes[run.ID].Progress; text != "" {
+			texts[run.ID] = firstWords(text)
+		}
+	}
+	return texts
+}
+
+// forgetNote is for a run whose end is counted.
+func (s *session) forgetNote(ctx context.Context, end ending) {
+	if end.status.NoteProblem != "" {
+		s.logger.WarnContext(ctx, "the file FABRK_STATUS of a run cannot be read", "run", end.run.ID, "error", end.status.NoteProblem)
+	}
+	delete(s.notes, end.run.ID)
+}
+
+// withResult reads what a run printed when a rule uses it, or when its own rule says what must be in it.
 func (s *session) withResult(ctx context.Context, run model.Run, status model.RunStatus) model.RunStatus {
 	rule, _ := lo.Find(s.cfg.Rules, func(rule model.Rule) bool { return rule.Name == run.Rule })
-	if !rule.Results || status.State != model.RunExited {
+	if !rule.Results && len(rule.Fields) == 0 || status.State != model.RunExited {
 		return status
 	}
 	var err error
 	if status.Result, err = s.runner.Result(ctx, run.ID); err != nil {
 		status.Problem = "its result cannot be used: " + err.Error()
 	}
+	if err == nil {
+		status.Problem = missingFields(rule.Fields, status.Result)
+	}
+	if status.Problem != "" || !rule.Results {
+		status.Result = nil
+	}
 	return status
+}
+
+// missingFields says what is wrong with a result, or nothing.
+func missingFields(fields []string, result json.RawMessage) string {
+	if len(fields) == 0 {
+		return ""
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(result, &object); err != nil || object == nil {
+		return "its result is not a JSON object with " + strings.Join(fields, ", ")
+	}
+	missing := lo.Reject(fields, func(field string, _ int) bool { _, there := object[field]; return there })
+	if len(missing) == 0 {
+		return ""
+	}
+	return "its result has no " + strings.Join(missing, ", ")
 }
 
 const (
 	reasonDone  = "done_when is true"
 	reasonAsked = "asked a question"
+
+	reasonNotReady = "not ready: "
+	reasonSkipped  = "skipped"
 )
 
 // wishes are the words of the log for what is not the end of a run.
-var wishes = map[model.EventType]string{model.EventAsk: "asks", model.EventAnswer: "answered", model.EventRetry: "retry"}
+var wishes = map[model.EventType]string{
+	model.EventAsk: "asks", model.EventAnswer: "answered", model.EventRetry: "retry",
+	model.EventDone: "done", model.EventSkip: "skip", model.EventUnskip: "unskip", model.EventPause: "pause", model.EventResume: "resume",
+}
 
-func endEvent(entry model.Entry, end ending) model.Event {
+func endEvent(state model.State, end ending) model.Event {
+	entry := state.Entries[end.run.Rule][end.run.ItemID]
+	_, skipped := state.Skipped[end.run.ItemID]
 	reason := fmt.Sprintf("exit %d", end.status.Code)
 	switch {
 	case !entry.DoneAt.IsZero():
 		reason = reasonDone
 	case entry.TimedOut:
 		reason = "timeout"
+	case skipped && (end.status.State != model.RunExited || end.status.Code != 0):
+		reason = reasonSkipped
 	case end.status.State == model.RunLost:
 		reason = "killed"
 	}
@@ -444,7 +537,7 @@ func newRun(action model.Action) (model.Run, error) {
 	rule := action.Rule
 	run := model.Run{
 		ID: model.NewRunID(), Rule: rule.Name, Identity: rule.Identity.Name, ItemID: action.Item.ID, ItemName: action.Item.Name, ItemType: action.Item.Type, Key: action.Key,
-		Interactive: rule.Interactive, Timeout: rule.Timeout, Started: now(), Item: action.Item.Raw, Runs: action.Item.Runs, Said: action.Said, Forced: action.Forced,
+		Interactive: rule.Interactive, Timeout: rule.Timeout, Started: now(), Item: action.Item.Raw, Runs: action.Item.Runs, Said: action.Said, Session: action.Session, Forced: action.Forced,
 	}
 	for _, text := range []struct {
 		name     string

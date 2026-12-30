@@ -42,6 +42,10 @@ func (h *history) tellEnd(ctx context.Context, event model.Event, end ending) {
 		return // the question has its own line
 	}
 	took := ended.Sub(end.run.Started).Round(time.Second).String()
+	if event.Reason == reasonSkipped || strings.HasPrefix(event.Reason, reasonNotReady) {
+		h.tell(ctx, "end", end.run.Label(), end.run.Rule, firstWords(event.Reason))
+		return
+	}
 	if event.Reason == reasonDone || end.status.State == model.RunExited && end.status.Code == 0 {
 		h.tell(ctx, "end", end.run.Label(), end.run.Rule, took)
 		return
@@ -61,6 +65,9 @@ var left = []struct {
 	{model.VerdictAsks, "waits for an answer", "wait for an answer"},
 	{model.VerdictError, "has a mistake", "have a mistake"},
 	{model.VerdictDone, "is done", "are done"},
+	{model.VerdictUsage, "waits for max_usage_per_day", "wait for max_usage_per_day"},
+	{model.VerdictPaused, "is paused", "are paused"},
+	{model.VerdictSkipped, "is skipped", "are skipped"},
 }
 
 // hurriedText says what a rule did when a person wanted it to run now.

@@ -1,0 +1,9 @@
+#!/bin/bash
+# A GitHub where every PR is open, except number 3.
+set -euo pipefail
+[ "$GH_TOKEN" = r-token ]
+case "$1 $2" in
+  "pr view") echo "{\"title\": \"PR ${3##*/}\", \"body\": \"\", \"state\": \"$([[ "$3" == */3 ]] && echo MERGED || echo OPEN)\", \"headRefOid\": \"abc${3##*/}\"}" ;;
+  "pr diff") echo "+ a line" ;;
+  "api "*) echo "$2 $(jq -c .)" >>"$FAKE_DIR/reviews" ;;
+esac

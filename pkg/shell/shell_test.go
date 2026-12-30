@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -10,7 +11,8 @@ import (
 )
 
 func TestRun(t *testing.T) {
-	dir := t.TempDir()
+	dir, err := filepath.EvalSymlinks(t.TempDir()) // on macOS it is behind a link
+	require.NoError(t, err)
 	command := Command{Dir: dir, Environ: []string{"PATH=/usr/bin:/bin", "WHO=me"}, Timeout: time.Minute, Private: map[string]string{"A": "long-secret", "B": "on"}}
 	command.Text, command.Input = `echo "$WHO $PWD $(cat)"`, strings.NewReader("in")
 	output, err := command.Run(t.Context())

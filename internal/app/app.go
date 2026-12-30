@@ -253,6 +253,26 @@ func (a *App) Restart(ctx context.Context, rule, itemID string) error {
 	return a.state.AddRequest(ctx, model.Request{Rule: rule, ItemID: itemID, Force: true})
 }
 
+// Do leaves a wish for the loop. Without a running loop it counts at the next start.
+func (a *App) Do(ctx context.Context, request model.Request) error {
+	return a.state.AddRequest(ctx, request)
+}
+
+// MarkDone marks items as done, see model.ActDone. When a loop works on the project it does it, and asked is true. The configuration must be loaded.
+func (a *App) MarkDone(ctx context.Context, request model.Request) (marked []model.Verdict, asked bool, err error) {
+	request.Act = model.ActDone
+	release, err := a.Lock()
+	if errors.Is(err, core.ErrAlreadyRunning) {
+		return nil, true, a.Do(ctx, request)
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	defer release()
+	marked, err = a.loop.MarkDone(ctx, a.project, request)
+	return marked, false, err
+}
+
 // RunNow asks the loop to run a rule now.
 func (a *App) RunNow(ctx context.Context, rule string) error {
 	return a.state.AddRequest(ctx, model.Request{Rule: rule})

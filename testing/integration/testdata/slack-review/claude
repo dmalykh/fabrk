@@ -1,0 +1,11 @@
+#!/bin/bash
+# Approves PR 1. Asks about PR 2 until there is an answer, and then comments on it.
+set -euo pipefail
+[ -z "${GH_TOKEN:-}" ] && [ -z "$(ls)" ]
+input="$(cat)"
+answer() { jq -n --arg verdict "$1" --arg text "$2" '{total_cost_usd: 0.5, structured_output: {$verdict, $text}}'; }
+case "$input" in
+  *"PR 1"*) answer approve "Good" ;;
+  *"<Use v2> & go"*) answer comment "The owner wants v2" ;;
+  *"PR 2"*) answer ask "v1 or <v2>?" ;;
+esac

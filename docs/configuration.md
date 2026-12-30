@@ -97,6 +97,7 @@ Times are texts like `"90s"`, `"5m"` or `"1h30m"`.
 | `max_parallel` | `3` | How many commands run at once, for all rules together. Interactive rules do not count |
 | `retry_pauses` | `["1m", "5m", "15m"]` | How long to wait before a failed run starts again. The last one repeats |
 | `close_after` | `"3m"` | How long a command may go on after `done_when` turned true |
+| `max_usage_per_day` | no limit | How much all rules together may use in 24 hours, see [usage](#max_usage_per_day) |
 
 ```hcl
 max_parallel = 6
@@ -233,11 +234,16 @@ What to do with an item. When several rules want the same item, the first one in
 | `timeout` | `"1h"` | A longer run is stopped and counts as failed. Interactive rules have no timeout unless you set one |
 | `retries` | `3` | How often a failed run starts again before the item is stuck |
 | `max_runs` | no limit | How many finished runs an item gets from this rule. Then it is stuck |
+| `max_runs_key` | none | The count of `max_runs` starts again when this text [changes](#retries-and-max_runs) |
+| `once` | `false` | What is done stays done, also when the item comes back [later](#once) |
 | `max_parallel` | `1` | How many commands of this rule run at once |
 | `interactive` | `false` | A session with a person: no timeout by default, and not counted in the top-level `max_parallel` |
 | `stop` | none | A command that ends the session, when stopping the process is not enough |
 | `for_each` | none | A map, or a list of texts: the rule runs once for each entry, all at the same time |
 | `ask` | none | Who gets the questions of this rule, as `channel.<name>`, and hears when it gives up. Without it they are only on the screen and in `fabrk answer` ([channels.md](channels.md)) |
+| `result` | none | The [fields](#result) that the result of the command must have |
+| `on_uncertain` | `"retry"` | What happens after a run that was [stopped or killed](#on_uncertain) in the middle of its work: `"retry"` or `"stuck"` |
+| `max_usage_per_day` | no limit | How much the runs of this rule may [use](#max_usage_per_day) in 24 hours |
 
 ### `when`
 
@@ -248,6 +254,8 @@ when = contains(item.labels, "ready") && length(item.blocked_by) == 0
 The screen (`fabrk`, then `enter` on the item) shows which parts between `&&` are false, with the current values. So join separate conditions with `&&`.
 
 When `when` turns false, fabrk forgets what it did for the item. Taking a label away and adding it again after the next poll starts the work again.
+
+A command that already runs goes on when `when` turns false, and it gets no new data: `FABRK_ITEM` stays as it was at the start. Only `done_when`, `timeout` or its own end finish it.
 
 ### `key`
 
@@ -266,6 +274,16 @@ key = "${item.head_sha} ${item.last_comment_id}"
 ```
 
 A change that comes during a run starts nothing at that moment. When the run has ended, the new `key` starts one more run.
+
+### `once`
+
+fabrk forgets what it did for an item when `when` turns false, or when the item leaves its trigger for two polls. When it comes back, the work starts again. That is wrong for work that must happen only one time, such as a welcome message:
+
+```hcl
+once = true
+```
+
+Then fabrk remembers it for good: once for each item, or with `key` once for each version of it. `r` on the screen and `fabrk retry` still start it again. A new name for the rule makes fabrk forget everything.
 
 ### `done_when`
 
@@ -292,14 +310,40 @@ settle = "2m"
 
 `retries` is for runs that **fail**. They start again after the `retry_pauses`, and the count starts again with a new `key`.
 
-`max_runs` is for runs that **succeed**, and stops loops where a reviewer and a writer never agree. Its count starts again only when the item leaves the trigger for at least two polls and comes back.
+`max_runs` is for runs that **succeed**, and stops loops where a reviewer and a writer never agree. Its count starts again only when the item leaves the trigger for at least two polls and comes back, or with a new `max_runs_key`.
 
 ```hcl
 retries  = 1
 max_runs = 6
 ```
 
-In both cases the item is then stuck: the screen shows it, and nothing starts until `r` in the screen or a new `key`. With [`ask`](channels.md#when-a-rule-gives-up) the rule also tells a person, and then waits for the answer or `r`.
+In both cases the item is then stuck: the screen shows it, and nothing starts until `r` in the screen or `fabrk retry <item>`. With [`ask`](channels.md#when-a-rule-gives-up) the rule also tells a person, and then waits for the answer or `r`.
+
+Without `ask` there is one more way out:
+
+- After `retries`, a new `key` frees the item too.
+- After `max_runs`, a new `key` does not, or the loop would never stop. Raise `max_runs`, set `max_runs_key`, or let the item leave the trigger for at least two polls.
+
+`max_runs_key` is for a loop where a person can step in. Here the writer and the reviewer get six more rounds after every review by a person:
+
+```hcl
+max_runs     = 6
+max_runs_key = item.last_person_review_at
+```
+
+It must not change by the work of the loop itself, or `max_runs` has no effect.
+
+### `on_uncertain`
+
+A run can end in the middle: by its `timeout`, by a signal (an exit code above 128), or because the computer went down. Nobody knows then how far the command came. By default this is a failure like any other, and the run starts again.
+
+For work that must not happen twice, let a person look first:
+
+```hcl
+on_uncertain = "stuck"
+```
+
+The item is then stuck at once, without `retries`. A command that fails by itself, with an exit code up to 128, is still started again.
 
 ### `question`
 
@@ -323,6 +367,32 @@ A rule runs one item at a time, unless it says more. The top-level `max_parallel
 max_parallel = 3
 ```
 
+### `max_usage_per_day`
+
+A limit for money, tokens or anything else that a command can count. The commands say what they used, and fabrk adds it up:
+
+```hcl
+max_usage_per_day = 50 # dollars, for all rules
+
+rule "review" {
+  # …
+  max_usage_per_day = 10
+  run               = "~/fabrk/review.sh"
+}
+```
+
+In `review.sh`, as `usage` in the [status file](#the-status-file):
+
+```bash
+claude -p --output-format json "Review the PR …" > "$FABRK_OUTPUT"
+jq '{usage: .total_cost_usd}' "$FABRK_OUTPUT" > "$FABRK_STATUS"
+```
+
+- When the runs of the last 24 hours reached the limit, nothing more starts, also not with `r`. The item says when it goes on. Commands that run are not stopped, so the sum can go a little over the limit.
+- A run that does not say its usage, for example because it was killed, counts like an average run of its rule. So does a run that still works. The first runs of a rule have no average and count as 0.
+- fabrk does not know the unit. All rules under one limit must use the same.
+- In a rule with `for_each`, each entry has the limit for itself.
+
 ### `interactive` and `stop`
 
 For a session where you talk to the agent. It stays open until `done_when` is true:
@@ -342,7 +412,9 @@ rule "build" {
 }
 ```
 
-The command in `run` must live as long as the session. One that opens a window and returns at once does not work.
+- The command in `run` must live as long as the session. One that opens a window and returns at once does not work.
+- An interactive rule has no `timeout` unless you set one, so a long session is never taken for a finished one.
+- For a long session without a person, keep `interactive = false` and set a long `timeout`, for example `"24h"`. It then counts for the top-level `max_parallel`.
 
 ### `for_each`
 
@@ -397,6 +469,22 @@ For a rule with `for_each` there is one more name, `runs.test.linux.ok`, or all 
 - **In a command, read results from the file `$FABRK_RUNS`.** It has the same names as JSON, without the own rule. A result in `${...}` has the same limits as a value of an item.
 - A result larger than 1 MB makes the run fail. fabrk keeps results only when a rule of the trigger uses `runs` or `FABRK_RUNS`; it does not look into scripts.
 
+### `result`
+
+A rule that others build on can say which fields its result has:
+
+```hcl
+rule "triage" {
+  # …
+  result = ["route", "question"]
+}
+```
+
+- The result must be a JSON object with all of them. A value may be `null`. Otherwise the run failed, although its exit code is 0, and starts again. So one more line in the output, such as a warning, is found at once and not two rules later.
+- `fabrk validate` finds a wrong name in the other rules, such as `runs.triage.result.rout`. A field that is only there sometimes needs `try(runs.triage.result.note, "")`.
+- With `done_when`, the end of the command does not finish the work, so a wrong result is no failure there. The other rules then find no result.
+- To keep the output clean, write the result to the file `$FABRK_OUTPUT`.
+
 ## `channel`
 
 How a question of a rule reaches a person, and how the answer comes back. Without a channel, the question is only on the screen and in `fabrk answer`. [channels.md](channels.md) explains questions, the driver and the commands.
@@ -422,6 +510,7 @@ rule "build" {
 | `send` | this or `driver` | A command that delivers one question. It runs in the project directory |
 | `receive` | none | With `send`: a command that prints the answers. Without it, answers come only from the screen and `fabrk answer` |
 | `every` | `"1m"` | Time between two looks for an answer, and between two tries after a failure |
+| `remind_after` | none | When to [remind](channels.md#reminders) the person of a question without an answer: a list of times since it was sent, for example `["2h", "24h"]` |
 
 ## Expressions
 
@@ -468,12 +557,53 @@ A field that an item does not have is an error, and the screen shows it. Use `tr
 | `FABRK_QUESTION` | A file for a [question to a person](channels.md). When the command writes one, the rule waits for the answer and then runs again |
 | `FABRK_ANSWERS` | A file with the answers that the item got so far, as JSON. `[]` when there are none |
 | `FABRK_OUTPUT` | A file for the result. The screen shows it after the run, or stdout and stderr when the command did not write it |
+| `FABRK_STATUS` | A file for what the command [says about its run](#the-status-file) |
+| `FABRK_SESSION` | The `session` that an earlier run about this item named there. Empty when there is none |
 
 ```hcl
 run = "jq -r .title <<<\"$FABRK_ITEM\" > \"$FABRK_OUTPUT\""
 ```
 
 A dollar sign before a name, as here, is for the shell. `${...}` is for fabrk. To give `${...}` to the shell, write `$${...}`.
+
+### The status file
+
+A command can write one JSON object to `$FABRK_STATUS`, and change it as often as it wants. Everything in it is optional:
+
+```json
+{ "progress": "step 3 of 5", "session": "0b1c…", "usage": 1.25 }
+```
+
+| Field | Meaning |
+|---|---|
+| `progress` | What the command does now. The screen shows it while the run goes on |
+| `session` | A name for the next run. The rule gets it in `FABRK_SESSION` when it runs again for this item, until the work is finished |
+| `usage` | What the whole run used until now, for [`max_usage_per_day`](#max_usage_per_day). A number, 0 or more |
+| `not_ready` | Why the work cannot begin yet. The end of the run is then no failure and no finished work, whatever its exit code is |
+
+The last version that is correct JSON counts, so nothing is lost while the command writes. fabrk ignores other fields. The file may have 16 KB.
+
+**Not ready.** Use it when the item itself is not good enough, for example an issue without a design:
+
+```bash
+jq -n '{not_ready: "the issue has no acceptance criteria"}' > "$FABRK_STATUS"
+```
+
+The screen shows the reason. The item starts again when its trigger shows a change in it, or else after 1 hour, then 2, 4, 8 and at most 24 hours. It needs no `retries` and does not count for `max_runs`. A change that the run itself made, such as a comment, starts nothing. For something that a person must decide, use [`FABRK_QUESTION`](channels.md) instead: that waits for an answer.
+
+**Session.** An agent that was stopped by a timeout can go on where it was:
+
+```bash
+session="${FABRK_SESSION:-$(uuidgen)}"
+jq -n --arg session "$session" '{$session}' > "$FABRK_STATUS"
+if [ -n "$FABRK_SESSION" ]; then
+  claude -p --resume "$session" "Go on with the work"
+else
+  claude -p --session-id "$session" "Implement the issue …"
+fi
+```
+
+fabrk does not look at what it means. When the agent does not know the session any more, the command must begin a new one.
 
 ## Old names
 
@@ -553,6 +683,32 @@ rule "do-task" {
   run      = <<-EOT
     claude -p "Do this task and open a PR: $(jq -r .title <<<"$FABRK_ITEM")"
   EOT
+}
+```
+
+**Keep off an item that somebody else works on.** The lock of fabrk covers only its own commands on this computer. So let the other tool or person leave a sign on the item, and check it in `when`:
+
+```hcl
+when = item.needs_review && !contains(item.labels, "in-review-by-hand")
+```
+
+**Send a report every morning.** `fabrk report` says what waits for a person, what is stuck, what runs and what ended in the last 24 hours. It reads only the files of fabrk, so cron can call it:
+
+```bash
+fabrk report --json --since 24h | jq -r '
+  .projects[] | "\(.name): \(.questions | length) questions, \(.stuck | length) stuck, \(.ended | length) ended",
+  (.questions[] | "- \(.name) \(.url) \(.text)")'
+```
+
+A project has `questions`, `stuck`, `running`, `skipped` and `ended`, always as lists. Every entry has `item` (the id), `name`, `url`, `rule`, `time` and `text`; a question also has the `id` for `fabrk answer`, and `ended` has the number of `runs`. To see what is ready for you, such as a merge, write a rule with a [`question`](#question): it is then in the report too.
+
+**Run commands in a sandbox.** Put it into a variable in front of the command. [The sandbox example](../examples/sandbox) does it with Docker:
+
+```hcl
+rule "review" {
+  # …
+  run  = "${var.sandbox} claude -p 'Review ${item.url}'"
+  stop = "docker kill fabrk-${run.id}"
 }
 ```
 

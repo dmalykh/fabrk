@@ -198,12 +198,16 @@ A project is a directory. All `*.hcl` files directly in it are read together as 
 | `settle` | | `"0s"` | Start only when the `key` has not changed for this long |
 | `timeout` | | `"1h"`, none if interactive | A longer run is stopped and counts as failed |
 | `retries` | | 3 | New starts after a run that did not end normally (4.4) |
+| `on_uncertain` | | `"retry"` | `"stuck"`: a run that was killed or timed out is not started again by itself (4.4) |
 | `max_runs` | | no limit | Finished runs per item for this rule, against endless review loops (4.4) |
+| `max_runs_key` | | none | The count of `max_runs` starts again when this text changes (4.4) |
+| `once` | | `false` | What is done is never forgotten (4.3) |
 | `max_parallel` | | 1 | Runs of this rule at once |
 | `done_when` | | none | Condition on the item that says the work is finished (4.3) |
 | `stop` | | none | Command that ends the session, when stopping the `run` process is not enough |
 | `interactive` | | `false` | Not counted in the total `max_parallel`, and no default timeout |
 | `for_each` | | none | A map or a list of texts: one run per entry, at the same time (4.6) |
+| `result` | | none | Names of the fields that its result must have; without them a run with exit code 0 failed (4.6) |
 | `ask` | | none | Which `channel` brings its questions to a person (4.7), also when it gave up (4.4) |
 
 `when`, `key`, `done_when`, `run`, `stop`, `workdir` and `question` can use `item`, `run.id` (where a run exists), `each`, `runs` (not in `key`), `var` and the common HCL functions such as `contains`, `lookup` and `length`. `run.id` is 12 characters, lowercase letters and digits, so it fits in terminal names **[detail]**.
@@ -253,7 +257,7 @@ The lock cannot protect two people on two computers. Their queries should differ
 
 - After a run ends normally, its `key` is done for this rule and item.
 - fabrk decides about an item again only from a poll that started after its last run ended.
-- fabrk forgets what is done when `when` is false, or when two good polls in a row do not have the item. One is not enough, because an answer in pages can miss an item that moves while it is read. So removing a label that `when` checks and adding it back after the next poll runs the work again; a label in the query must be away for two polls.
+- fabrk forgets what is done when `when` is false, or when two good polls in a row do not have the item. One is not enough, because an answer in pages can miss an item that moves while it is read. So removing a label that `when` checks and adding it back after the next poll runs the work again; a label in the query must be away for two polls. A rule with `once` keeps what is done for good, for work that must not happen twice.
 
 | What happens | Result |
 |---|---|
@@ -282,7 +286,20 @@ A run that did not end normally (non-zero exit, killed, timeout, or `done_when` 
 
 A rule with `ask` also asks a person through its channel: what failed, and that an answer starts the item again. Then only an answer, `r`, `done_when` or a week without the item ends it, not `key` or `when`. The channel can change both with its comment or label, and the rule would fail and ask again for ever. The other rules go on. The next run gets the answer in `FABRK_ANSWERS`.
 
-Reaching `max_runs` also makes the item stuck. That count starts again only when the item leaves the trigger for at least two polls and comes back, for example a PR that is made a draft and then ready again **[detail]**. A normal `when` change must not reset it, or a review loop would never be stopped.
+Reaching `max_runs` also makes the item stuck. That count starts again only when the item leaves the trigger for at least two polls and comes back, for example a PR that is made a draft and then ready again **[detail]**. A normal `when` change must not reset it, or a review loop would never be stopped. A new `max_runs_key` resets it too, for example after a review by a person. The question of the stuck item is then withdrawn.
+
+**Killed in the middle.** After a timeout, a signal or a lost wrapper nobody knows how far the command came. With `on_uncertain = "stuck"` such an item waits for a person, without any retry. With `done_when` the next poll decides first.
+
+**Not ready.** A command that finds its item not ready says so in the status file. That is no failure. The item starts again after 1, 2, 4 … 24 hours, or when it changes. The first poll after the run is what "changes" is measured against, because the run itself often changes the item. Between two such starts there is at least the first of the `retry_pauses`.
+
+**Usage.** A run can say what it used, in a unit that only the configuration knows. `max_usage_per_day` limits the sum of the last 24 hours, for a rule and for all. It is a sliding window, so there is no moment when everything starts at once. A run that says nothing counts like an average one of its rule, or a killed run would be free.
+
+**What a person can change.** These are saved in the state, so a restart keeps them.
+
+- **Retry** starts an item again, with an optional note that the command reads like an answer.
+- **Done** marks the current version of an item as finished for the rules that want it now. It does not count for `max_runs`. For all items, fabrk repeats it until no rule would start anything, because the end of one rule can start the next one. Items that are stuck or have a question stay as they are, since nothing starts for them by itself.
+- **Skip** takes an item away from all rules, stops its command and closes its questions. It is about the `id`, so the item stays skipped when it leaves the trigger and comes back. A run that was stopped by it is no failure.
+- **Pause** lets a project start nothing, also not with `r`. Polls, questions and running commands go on.
 
 ### 4.5 Restart, sleep, lost connection
 
@@ -310,6 +327,7 @@ A trigger only says what work exists. How to reach a person is a matter of its o
 - **fabrk holds the item**, not a label. The rule that asked and all others wait, whatever `when` and `key` say. Otherwise the comment or the label of the channel could change them and start a paid run that asks the same again.
 - **It ends** with the first answer, with `r`, when `done_when` turns true, or when the item was away for a week. Two polls are not enough here, because a label can take an item out of a query.
 - **The next run** gets all questions and answers in the file in `FABRK_ANSWERS`. They are kept until the work is finished, also while `when` is false.
+- **Reminders** (`remind_after` of the channel) are counted from the delivery, and saved once sent. Several that became due together are one.
 - **A channel** is a driver or two commands, and only delivers. The question is in `state.json`, so it survives a restart, and it can always be answered on the screen or with `fabrk answer`.
 - **After a crash** at the wrong moment a question is sent again with the same id. The `github` driver finds its own comment by this id and writes no second one.
 
@@ -341,6 +359,8 @@ Another rule of the same trigger can use the result (4.6).
 | `FABRK_RULE` | Name of the rule |
 | `FABRK_OUTPUT` | File for the result (section 5) |
 | `FABRK_QUESTION` | File for a question to a person (4.7) |
+| `FABRK_STATUS` | File for what the command says about its run, as JSON: `progress`, `session`, `usage`, `not_ready` |
+| `FABRK_SESSION` | The last `session` that a run of the rule about the item named, until the work is finished |
 | `FABRK_ANSWERS` | File with the questions and answers so far (4.7) |
 | `FABRK_RUNS` | File with the outcomes of the other rules (4.6), only when a rule of the trigger uses them |
 
@@ -355,8 +375,14 @@ Another rule of the same trigger can use the result (4.6).
 | `fabrk plan [dir...]` | Polls once and prints what would start and why. Starts nothing |
 | `fabrk task "<text>"` | Adds a task to a trigger with the driver `manual`, and asks a running service to look at once. `--dir` and `--trigger` are needed when several triggers take tasks |
 | `fabrk task remove <id>` | Takes a task out. Its command goes on when it runs |
+| `fabrk report [dir...]` | Prints what waits for a person, what is stuck, runs, is skipped, and what ended since `--since` (24 hours). `--json` for scripts. It only reads files, so it needs no running service |
 | `fabrk answer` | Prints the open questions of the added directories (4.7) |
 | `fabrk answer <id> "<text>"` | Answers one. Without a running service the answer counts when it starts |
+| `fabrk retry <item>` | Starts an item again (4.4). `--note` for its command, `--rule` for another rule than the one on the screen |
+| `fabrk done <item>`, `fabrk done --all <dir>...` | Marks work as done without a run (4.4). Without a running service it polls once itself |
+| `fabrk skip <item>`, `fabrk unskip <item>` | Takes an item away from all rules, and back (4.4) |
+| `fabrk pause [dir...]`, `fabrk resume [dir...]` | Starts nothing new in a project, and goes on (4.4) |
+| `fabrk poll [dir...]` | Asks a running service to poll all triggers now |
 | `fabrk start` | Starts the service in the background, for all added directories. Only one works at a time. Its log is `~/.fabrk/service.log`, started anew above 10 MB. When the service does not start, the error is printed |
 | `fabrk start --foreground` | The service in this terminal until Ctrl+C, with its log there. For launchd, systemd and Docker |
 | `fabrk stop` | Stops the service, also one in another terminal. Running commands go on. Only a process that holds the lock is ever stopped |
@@ -494,7 +520,7 @@ The design leaves room for these. None is built in version 1.
 - **A dashboard** in the browser that reads the same files.
 - **Push triggers** such as webhooks.
 
-Out of scope: epics, stacked PRs and merging. Rules and skills do that.
+Out of scope: epics, stacked PRs and merging. Rules, scripts and skills do that; `examples/stacked-prs` shows it for stacked PRs.
 
 ## 10. Conventions for skills
 

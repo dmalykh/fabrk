@@ -53,6 +53,8 @@ A question counts when the command ended by itself, with any exit code. It does 
 
 A rule with `ask` also asks when its item is [stuck](configuration.md#retries-and-max_runs): "build gave up: failed 4 times, last: exit 1. An answer here starts it again." The answer is in `$FABRK_ANSWERS` of the next run, so it can say what to do differently. The other rules go on meanwhile. Without `ask` the item is only shown as stuck, and `r` starts it again.
 
+A person can also give a note without being asked: `fabrk retry ui#48 --note "use the new API"`, or `c` on the screen. The next run finds it in the same file, with an empty `question`.
+
 ## A rule that only asks
 
 For work that only a person can do, a rule has a `question` instead of a command:
@@ -82,6 +84,17 @@ The first answer counts. The fields that every channel has are in [configuration
 
 When a question cannot be delivered, the page of the item says why. fabrk tries again after `every`, and the question can be answered on the screen meanwhile. The values of sensitive variables are replaced by `***` before a question leaves the computer.
 
+### Reminders
+
+```hcl
+channel "owner" {
+  # …
+  remind_after = ["2h", "24h"]
+}
+```
+
+The person hears of the question again 2 hours and 24 hours after it was sent, and then not any more. If fabrk was off or the computer slept at both times, only one reminder follows. A question that nobody answers stays open.
+
 ## The `github` driver
 
 It writes the question as a comment on the issue or the PR, mentions the owner, and reads the answer there.
@@ -94,13 +107,14 @@ It writes the question as a comment on the issue or the PR, mentions the owner, 
 - The item needs a field `url` with a GitHub issue or PR, or such an `id`. The trigger can be any.
 - The token is `GH_TOKEN` or `GITHUB_TOKEN` of the channel's `identity`. It must be allowed to comment, and to set labels when there is a `label`. Use another account than that of `owner`: GitHub notifies nobody about their own comment.
 - **An answer** is every comment or review of `owner` after the question, except those that begin with `<!--`. Several are joined. An approval without a text is `Approved`, a refusal without one `Changes requested`, and a 👍 on the question counts when there is nothing else.
+- **A reminder** is a new comment that mentions `owner`, because GitHub does not notify about a changed one.
 - fabrk writes one question about an issue or PR at a time. The next one follows after the answer.
 - When no question is open any more, fabrk takes the label away, also when a person had set it.
 - **Do not leave the label out in the query of a trigger** (`-label:needs-owner`), and there is no need for it in `when`: fabrk holds the item itself.
 
 ## With commands
 
-For any other way: a chat, a mail, a ticket.
+For any other way: a chat, a mail, a ticket. [The Slack example](../examples/slack-review) has both commands ready.
 
 ```hcl
 channel "chat" {
@@ -127,6 +141,8 @@ channel "chat" {
 ```
 
 `item` is the whole item. What `send` prints, for example the number of the message, is `sent` from then on. When it fails, or when fabrk stopped at the wrong moment, it gets the same `id` again.
+
+With `remind_after`, `send` also gets the reminders: the same JSON with `sent` filled and `"reminder": 1`, then `2`. What it prints then is ignored.
 
 **`receive`** gets an array of all questions that wait for an answer, and prints the answers that came. Nothing is fine too:
 

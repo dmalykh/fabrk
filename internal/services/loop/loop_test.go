@@ -797,6 +797,25 @@ func TestRuleSeesAtOnceThatALaterOneGaveUp(t *testing.T) {
 	assert.Equal(t, "vote", f.waitRuns(t, 2)[1].Rule)
 }
 
+func TestResultWithoutAFieldIsAFailure(t *testing.T) {
+	f := newFixture(t, item("a", "key", "1"))
+	f.cfg.Rules[0].Fields = []string{"route", "note"}
+	f.cfg.RetryPauses = []time.Duration{time.Millisecond}
+	f.run(t)
+	for index, printed := range []string{`"a text"`, `null`, `{"route": 1}`, `{"route": null, "note": 2}`} {
+		run := f.waitRuns(t, index+1)[index]
+		f.runner.Print(run.ID, printed)
+		f.runner.End(run.ID, 0)
+	}
+	eventually(t, func() bool { return len(f.events(model.EventEnd)) == 4 })
+	assert.Equal(t, []string{
+		"end a exit 0, its result is not a JSON object with route, note", "end a exit 0, its result is not a JSON object with route, note", "end a exit 0, its result has no note", "end a exit 0",
+	}, f.events(model.EventEnd))
+	time.Sleep(quiet)
+	assert.Len(t, f.runner.Runs(), 4)
+	assert.Empty(t, f.store.State().Entries["review"]["a"].Result, "no rule uses it")
+}
+
 func TestForceStartsAnItemThatWaits(t *testing.T) {
 	log := &lines{}
 	f := newFixture(t, item("a", "key", "k1"))
@@ -821,4 +840,78 @@ func TestForceStartsAnItemThatWaits(t *testing.T) {
 	time.Sleep(quiet)
 	assert.Len(t, f.runner.Runs(), 1, "only once")
 	assert.Contains(t, log.all(), "retry | a | review | a person starts it in any state")
+}
+
+func TestNotes(t *testing.T) {
+	f := newFixture(t, item("a", "key", "k1"))
+	f.run(t)
+	run := f.waitRuns(t, 1)[0]
+	assert.Empty(t, f.report(t).Progress)
+	f.runner.Note(run.ID, &model.Note{Progress: "step 2 of 5", Session: "s1"})
+	eventually(t, func() bool { return f.report(t).Progress[run.ID] == "step 2 of 5" })
+	f.runner.Note(run.ID, nil) // it writes the file now
+	time.Sleep(quiet)
+	assert.Equal(t, "step 2 of 5", f.report(t).Progress[run.ID])
+	f.runner.End(run.ID, 1)
+	next := f.waitRuns(t, 2)[1]
+	assert.Equal(t, "s1", next.Session)
+	eventually(t, func() bool { return len(f.report(t).Progress) == 0 })
+
+	f.runner.End(next.ID, 0)
+	f.runner.Note(next.ID, &model.Note{NotReady: "no design"})
+	eventually(t, func() bool {
+		events := f.events(model.EventEnd)
+		return len(events) > 1 && events[1] == "end a not ready: no design"
+	}, "%v", f.events())
+}
+
+func TestActs(t *testing.T) {
+	f := newFixture(t, item("a", "key", "k1"))
+	ctx := t.Context()
+	require.NoError(t, f.store.AddRequest(ctx, model.Request{Act: model.ActDone, All: true})) // before the first poll
+	f.run(t)
+	eventually(t, func() bool { return slices.Equal(f.events(model.EventDone), []string{"done a " + reasonMarked}) })
+	time.Sleep(quiet)
+	assert.Empty(t, f.runner.Runs())
+
+	f.answers.set(nil, item("a", "key", "k2"))
+	run := f.waitRuns(t, 1)[0]
+	require.NoError(t, f.store.AddRequest(ctx, model.Request{Act: model.ActSkip, ItemID: "a"}))
+	eventually(t, func() bool { return slices.Equal(f.runner.Stopped(), []string{run.ID}) })
+	eventually(t, func() bool { return slices.Contains(f.events(model.EventEnd), "end a skipped") })
+	eventually(t, func() bool { return len(f.report(t).Skipped) == 1 })
+	require.NoError(t, f.store.AddRequest(ctx, model.Request{Act: model.ActPause}))
+	require.NoError(t, f.store.AddRequest(ctx, model.Request{Act: model.ActUnskip, ItemID: "a"}))
+	eventually(t, func() bool { return !f.report(t).Paused.IsZero() && len(f.report(t).Skipped) == 0 })
+	time.Sleep(quiet)
+	assert.Len(t, f.runner.Runs(), 1)
+	require.NoError(t, f.store.AddRequest(ctx, model.Request{Act: model.ActResume}))
+	f.waitRuns(t, 2)
+	assert.Equal(t, []string{"skip a ", "pause  ", "unskip a ", "resume  "}, f.events(model.EventSkip, model.EventUnskip, model.EventPause, model.EventResume))
+}
+
+func TestPollRequest(t *testing.T) {
+	f := newFixture(t)
+	f.cfg.Triggers[0].Every = time.Hour
+	f.run(t)
+	eventually(t, func() bool { return f.answers.count() == 1 })
+	require.NoError(t, f.store.AddRequest(t.Context(), model.Request{Act: model.ActPoll}))
+	eventually(t, func() bool { return f.answers.count() == 2 })
+}
+
+func TestUsageInTheReport(t *testing.T) {
+	f := newFixture(t, item("a", "key", "k1"))
+	f.cfg.MaxUsage, f.cfg.Rules[0].MaxUsage = 5, 3
+	f.run(t)
+	run := f.waitRuns(t, 1)[0]
+	amount := 3.5
+	f.runner.Note(run.ID, &model.Note{Usage: &amount})
+	eventually(t, func() bool { return f.report(t).Active != nil })
+	time.Sleep(quiet)
+	f.runner.End(run.ID, 0)
+	eventually(t, func() bool { return f.report(t).Usage == model.UsageReport{Used: 3.5, Max: 5, Runs: 1} })
+	assert.Equal(t, model.UsageReport{Used: 3.5, Max: 3, Runs: 1}, f.report(t).Rules[0].Usage)
+	f.answers.set(nil, item("a", "key", "k2"))
+	eventually(t, func() bool { return f.report(t).Verdicts[0].State == model.VerdictUsage })
+	assert.Len(t, f.runner.Runs(), 1)
 }

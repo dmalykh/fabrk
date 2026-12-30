@@ -20,6 +20,11 @@ const (
 	EventNow    EventType = "now"   // a person asked for a rule, and this is what happened
 	EventAsk    EventType = "ask"   // a run ended with a question, or a rule has one
 	EventAnswer EventType = "answer"
+	EventDone   EventType = "done" // a person said it, no command ran
+	EventSkip   EventType = "skip"
+	EventUnskip EventType = "unskip"
+	EventPause  EventType = "pause"
+	EventResume EventType = "resume"
 )
 
 // Event is one line of the history.
@@ -53,7 +58,26 @@ type Report struct {
 	Links        map[string]string `json:",omitempty"` // too
 	Parents      map[string]string `json:",omitempty"` // item id, id of its parent; only items that have one
 	Questions    []QuestionReport  `json:",omitempty"` // the open ones, the oldest first
+	Progress     map[string]string `json:",omitempty"` // run id, what its command says; only runs that say something
+	Skipped      []SkipReport      `json:",omitempty"`
+	Paused       time.Time         `json:",omitzero"` // since when nothing starts
+	Usage        UsageReport       `json:",omitzero"`
 	Rules        []RuleReport      `json:",omitempty"`
+}
+
+// UsageReport is what the runs of the last 24 hours used, as far as they said it.
+type UsageReport struct {
+	Used    float64
+	Max     float64 `json:",omitempty"` // 0 = no limit
+	Runs    int
+	Guessed int `json:",omitempty"` // of these, runs that did not say it; they count like an average one
+}
+
+// SkipReport is an item that a person took out.
+type SkipReport struct {
+	ItemID string
+	Name   string `json:",omitempty"` // for people
+	Since  time.Time
 }
 
 // QuestionReport is a question that waits for an answer.
@@ -80,11 +104,14 @@ type RuleReport struct {
 	Settle      time.Duration `json:",omitempty"`
 	Timeout     time.Duration `json:",omitempty"` // 0 = none
 	Retries     int
-	MaxRuns     int    `json:",omitempty"` // 0 = no limit
-	MaxParallel int    // 0 in a report of an older version
-	Interactive bool   `json:",omitempty"`
-	Ask         string `json:",omitempty"` // name of its channel
-	OnlyAsks    bool   `json:",omitempty"` // it has a question instead of a command
+	MaxRuns     int         `json:",omitempty"` // 0 = no limit
+	Once        bool        `json:",omitempty"`
+	MaxParallel int         // 0 in a report of an older version
+	Usage       UsageReport `json:",omitzero"`
+	Interactive bool        `json:",omitempty"`
+	Ask         string      `json:",omitempty"` // name of its channel
+	Uncertain   string      `json:",omitempty"` // what happens after a run that was killed, empty in a report of an older version
+	OnlyAsks    bool        `json:",omitempty"` // it has a question instead of a command
 }
 
 // TriggerReport is the current picture of a trigger.

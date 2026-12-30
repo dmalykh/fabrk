@@ -85,7 +85,10 @@ func (d *decision) checkActive(run model.Run) {
 		}
 	}
 	reason := ""
+	_, skipped := d.state.Skipped[run.ItemID]
 	switch {
+	case skipped:
+		reason = "skipped"
 	case !entry.DoneAt.IsZero():
 		if !d.in.Now.Before(entry.DoneAt.Add(d.in.Config.CloseAfter)) {
 			reason = "done"
@@ -114,6 +117,9 @@ func (d *decision) decideItem(rule model.Rule, poll model.Poll, item model.Item,
 		return model.Verdict{Rule: rule.Name, ItemID: item.ID, Name: item.Name, Key: d.entry(rule.Name, item.ID).Key, State: state, Why: fmt.Sprintf(format, args...)}
 	}
 
+	if skip, skipped := d.state.Skipped[item.ID]; skipped && !slices.Contains(busy.owners[item.ID], rule.Name) {
+		return verdict(model.VerdictSkipped, "since %s, until: fabrk unskip", day(skip.Since))
+	}
 	item = d.withRuns(rule, item)
 	if rule.Question != nil {
 		return d.decideQuestion(rule, poll, item, verdict)
@@ -126,6 +132,9 @@ func (d *decision) decideItem(rule model.Rule, poll model.Poll, item model.Item,
 		result := verdict(model.VerdictRunning, "%s is running", other)
 		result.Key = ""
 		return result
+	}
+	if err := d.restartCount(rule, item); err != nil {
+		return verdict(model.VerdictError, "max_runs_key: %s", err)
 	}
 	if waits, held := d.awaitAnswer(rule, poll, item, verdict); held {
 		return waits
@@ -181,7 +190,7 @@ func unwanted(rule model.Rule, item model.Item, verdict newVerdict) model.Verdic
 // skipPauses stays in the state, so an item that finds no free slot now does not settle again later.
 func (d *decision) skipPauses(rule model.Rule, itemID string) {
 	entry := d.entry(rule.Name, itemID)
-	entry.KeySince, entry.RetryAt = d.in.Now.Add(-rule.Settle), time.Time{}
+	entry.KeySince, entry.RetryAt, entry.NotReady.Reason = d.in.Now.Add(-rule.Settle), time.Time{}, ""
 	d.setEntry(rule.Name, itemID, entry)
 }
 
@@ -201,7 +210,7 @@ func (d *decision) updateKey(rule model.Rule, item model.Item) error {
 	}
 	entry := d.entry(rule.Name, item.ID)
 	if entry.KeySince.IsZero() || entry.Key != key {
-		entry.Key, entry.KeySince = key, d.in.Now
+		entry.Key, entry.KeySince, entry.NotReady = key, d.in.Now, model.NotReady{}
 		entry.Failures, entry.LastFailure, entry.RetryAt = 0, "", time.Time{}
 		if !entry.StuckOnMax {
 			entry.Stuck = ""
@@ -219,6 +228,23 @@ func keyOf(rule model.Rule, item model.Item) (string, error) {
 		return item.ID, nil
 	}
 	return rule.Key.Render(item, "")
+}
+
+// restartCount begins a new count for max_runs when the item has a new max_runs_key. It comes before awaitAnswer, which then
+// takes the question of a rule back that gave up.
+func (d *decision) restartCount(rule model.Rule, item model.Item) error {
+	if rule.MaxRunsKey == nil {
+		return nil
+	}
+	key, err := rule.MaxRunsKey.Render(item, "")
+	if err != nil {
+		return err
+	}
+	if entry := d.entry(rule.Name, item.ID); entry.CountKey != key {
+		entry.CountKey, entry.Finished = key, 0
+		d.setEntry(rule.Name, item.ID, entry)
+	}
+	return nil
 }
 
 func reachedMax(rule model.Rule, entry model.Entry) bool {
@@ -244,6 +270,12 @@ func (d *decision) holdBack(rule model.Rule, item model.Item, verdict newVerdict
 	case d.in.Now.Before(settled):
 		d.wakeAt(settled)
 		return verdict(model.VerdictSettling, "until %s", clock(settled)), true
+	case entry.NotReady.Reason != "":
+		if d.becameReady(rule, item) {
+			return model.Verdict{}, false
+		}
+		d.wakeAt(entry.RetryAt)
+		return verdict(model.VerdictRetry, "at %s, or when the item changes, not ready: %s", clock(entry.RetryAt), entry.NotReady.Reason), true
 	case d.in.Now.Before(entry.RetryAt):
 		d.wakeAt(entry.RetryAt)
 		return verdict(model.VerdictRetry, "at %s, after: %s", clock(entry.RetryAt), entry.LastFailure), true
@@ -253,7 +285,17 @@ func (d *decision) holdBack(rule model.Rule, item model.Item, verdict newVerdict
 
 // decideStart starts an item, or says which limit it waits for.
 func (d *decision) decideStart(rule model.Rule, item model.Item, busy *load, alreadyDone bool, verdict newVerdict) model.Verdict {
+	used, limit, until, reached := d.usedUp(rule)
 	switch {
+	case !d.state.Paused.IsZero():
+		return verdict(model.VerdictPaused, "since %s, until: fabrk resume", day(d.state.Paused))
+	case reached:
+		again := ""
+		if !until.IsZero() {
+			d.wakeAt(until)
+			again = ", again at " + day(until)
+		}
+		return verdict(model.VerdictUsage, "limit: %s of %s in 24 hours%s", rounded(used), rounded(limit), again)
 	case busy.rules[rule.Name] >= rule.MaxParallel:
 		return verdict(model.VerdictLimit, "limit: %d of this rule", rule.MaxParallel)
 	case !rule.Interactive && busy.total >= d.in.Config.MaxParallel:
@@ -266,30 +308,39 @@ func (d *decision) decideStart(rule model.Rule, item model.Item, busy *load, alr
 	}
 	entry = d.withdraw(entry) // a person starts it without an answer
 	entry.DoneAt, entry.TimedOut, entry.Unclear, entry.Forced, entry.DoneBefore = time.Time{}, false, false, false, alreadyDone
+	entry.NotReady.Reason, entry.Lost = "", false
 	d.setEntry(rule.Name, item.ID, entry)
 	busy.add(rule.Name, item.ID, rule.Interactive)
-	d.actions = append(d.actions, model.Action{Kind: model.ActionStart, Rule: rule, Item: item, Key: entry.Key, Forced: forced, Said: said(entry)})
+	d.actions = append(d.actions, model.Action{Kind: model.ActionStart, Rule: rule, Item: item, Key: entry.Key, Forced: forced, Said: said(entry), Session: entry.Session})
 	return verdict(model.VerdictStart, "")
 }
 
 func clock(at time.Time) string { return at.Local().Format(time.TimeOnly) }
 
+func day(at time.Time) string { return at.Local().Format("2 Jan 15:04") }
+
 // forgetUnwanted removes what is known about an item whose when is false. The count for max_runs stays, or a review loop would never be stopped.
 // Answers stay too: a channel can change the item, for example with a label, and then they would be lost before their run starts.
 func (d *decision) forgetUnwanted(rule model.Rule, itemID string) {
 	entry := d.entry(rule.Name, itemID)
-	kept := model.Entry{Finished: entry.Finished, Questions: entry.Questions}
+	kept := model.Entry{Finished: entry.Finished, CountKey: entry.CountKey, Questions: entry.Questions}
+	if rule.Once {
+		kept.Done, kept.ResultKey, kept.Result = entry.Done, entry.ResultKey, entry.Result
+	}
+	if len(entry.Questions) > 0 {
+		kept.Session = entry.Session
+	}
 	if entry.StuckOnMax {
 		kept.Stuck, kept.StuckOnMax = entry.Stuck, true
 	}
-	if entry.Finished == 0 && len(entry.Questions) == 0 {
+	if entry.Finished == 0 && len(entry.Questions) == 0 && len(kept.Done) == 0 {
 		delete(d.state.Entries[rule.Name], itemID)
 		return
 	}
 	d.setEntry(rule.Name, itemID, kept)
 }
 
-// forgetGone removes what is known about items that left the trigger. One poll without an item is not enough:
+// forgetGone removes what is known about items that left the trigger. With once, it keeps what is done. One poll without an item is not enough:
 // an answer in pages can miss one that moves while it is read, and finished work would run again.
 func (d *decision) forgetGone(rule model.Rule, poll model.Poll, busy *load) {
 	if !poll.OK {
@@ -307,8 +358,11 @@ func (d *decision) forgetGone(rule model.Rule, poll model.Poll, busy *load) {
 			entry.GoneSince = poll.Started
 		case poll.Started.After(entry.GoneSince) && (!outlives(entry) || poll.Started.After(entry.GoneSince.Add(keepQuestions))):
 			d.withdraw(entry)
-			delete(d.state.Entries[rule.Name], itemID)
-			continue
+			if !rule.Once || len(entry.Done) == 0 {
+				delete(d.state.Entries[rule.Name], itemID)
+				continue
+			}
+			entry = model.Entry{Done: entry.Done, GoneSince: entry.GoneSince}
 		}
 		d.setEntry(rule.Name, itemID, entry)
 	}

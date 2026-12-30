@@ -196,3 +196,20 @@ func TestDocsNameEverySetting(t *testing.T) {
 		assert.Contains(t, string(text), "\n| `"+field.Tag.Get("json")+"` |")
 	}
 }
+
+func TestRemind(t *testing.T) {
+	c, p := serve(t, issue(comment("bot", 4, "<!-- fabrk:question q1 -->\nA or B?")))
+	require.NoError(t, c.Remind(t.Context(), to(labelled), question, 1))
+	did := p.mutations()
+	require.Len(t, did, 1)
+	assert.Equal(t, "<!-- fabrk:reminder q1 1 -->\n@boss, this question still waits for an answer:\n\n> A or B?", did[0].Variables["body"])
+
+	c, p = serve(t, issue(comment("bot", 4, "<!-- fabrk:reminder q1 1 -->\n@boss")))
+	require.NoError(t, c.Remind(t.Context(), to(labelled), question, 1))
+	assert.Empty(t, p.mutations(), "it is there already")
+	require.NoError(t, c.Remind(t.Context(), to(labelled), question, 2))
+	assert.Len(t, p.mutations(), 1)
+
+	c, _ = serve(t, nil)
+	assert.ErrorContains(t, c.Remind(t.Context(), to(plain), question, 1), "does not show")
+}

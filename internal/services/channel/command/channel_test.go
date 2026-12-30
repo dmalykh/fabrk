@@ -64,3 +64,16 @@ func TestReceive(t *testing.T) {
 	assert.Empty(t, answers)
 	assert.NoError(t, c.Close(t.Context(), to, open))
 }
+
+func TestRemind(t *testing.T) {
+	c, to := channel(t)
+	to.Send = `cat > got`
+	open := question
+	open.Sent = "7"
+	require.NoError(t, c.Remind(t.Context(), to, open, 2))
+	got, err := os.ReadFile(filepath.Join(to.Dir, "got"))
+	require.NoError(t, err)
+	assert.Contains(t, string(got), `"sent":"7","reminder":2`)
+	to.Send = "exit 1"
+	assert.ErrorContains(t, c.Remind(t.Context(), to, open, 1), "send a reminder: exit status 1")
+}

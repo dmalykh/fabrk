@@ -73,6 +73,9 @@ rule "review" {
   key      = "${item.head_sha} ${item.last_reply_at}"
   settle   = "2m"
   max_runs = 6
+
+  # A review by a person gives the two six more rounds.
+  max_runs_key = item.last_person_review_at
 }
 
 # The writer answers and fixes comments, from anyone.
@@ -86,6 +89,8 @@ rule "answer-review" {
   key      = item.last_comment_id
   settle   = "2m"
   max_runs = 6
+
+  max_runs_key = item.last_person_review_at
 }
 
 # The writer fixes red CI. Comments come first, because this rule is below answer-review.

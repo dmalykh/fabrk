@@ -95,6 +95,9 @@ func TestMistakesInForEachAndRuns(t *testing.T) {
 		`when = runs.decide.ok`:                        "a rule cannot use its own runs",
 		`when = runs.elsewhere.ok`:                     "has another trigger",
 		`when = runs.triage.okay`:                      "okay",
+		`result = []`:                                  "at least one name",
+		`result = "a"`:                                 "at least one name",
+		`result = item.fields`:                         "item cannot be used in result",
 		`when = runs.ask.gemini.ok`:                    "gemini",
 		`when = runs.ask.ok`:                           "ok",
 		`key = runs.triage.result.version`:             "runs cannot be used in key",
@@ -102,6 +105,33 @@ func TestMistakesInForEachAndRuns(t *testing.T) {
 	} {
 		_, err := load(t, writeProject(t, vote("run = \"true\"\n"+lines)))
 		assert.ErrorContains(t, err, want, lines)
+	}
+}
+
+func TestFieldsOfAResult(t *testing.T) {
+	about := func(lines string) map[string]string {
+		files := vote("run = \"true\"\n" + lines)
+		files["typed.hcl"] = `
+rule "typed" {
+  trigger  = trigger.tasks
+  identity = identity.me
+  workdir  = "."
+  for_each = ["a", "b"]
+  run      = "true"
+  result   = ["route", "note"]
+}`
+		return files
+	}
+	for _, lines := range []string{
+		`when = runs.typed.a.result.route == "x"`, `when = alltrue([for r in runs.typed : r.result.note == null])`, `when = try(runs.typed.a.result.more, "") == ""`,
+	} {
+		cfg, err := load(t, writeProject(t, about(lines)))
+		require.NoError(t, err, lines)
+		assert.Equal(t, []string{"route", "note"}, cfg.Rules[len(cfg.Rules)-1].Fields)
+	}
+	for _, lines := range []string{`when = runs.typed.a.result.rout == "x"`, `when = alltrue([for r in runs.typed : r.result.rout == "x"])`} {
+		_, err := load(t, writeProject(t, about(lines)))
+		assert.ErrorContains(t, err, "rout", lines)
 	}
 }
 

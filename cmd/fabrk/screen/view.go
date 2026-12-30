@@ -38,6 +38,7 @@ const (
   queued     it starts by itself, as soon as it can
   settling   it starts by itself when settle is over
   waiting    a condition is false
+  skipped    you took it out, x takes it back
   done       nothing to do`
 )
 
@@ -288,6 +289,9 @@ func (s *Screen) problemText() string {
 	if counts[Mistake] > 0 {
 		parts = append(parts, paint(alarm, counts[Mistake], "with a mistake"))
 	}
+	if paused := lo.CountBy(s.view.Projects, func(project app.ProjectView) bool { return !project.Report.Paused.IsZero() }); paused > 0 {
+		parts = append(parts, soon.Render(fmt.Sprintf("%d paused, P goes on", paused)))
+	}
 	return lo.CoalesceOrEmpty(strings.Join(parts, "  "), faint.Render("no problems"))
 }
 
@@ -444,7 +448,7 @@ func (s *Screen) itemsRows() *rows {
 }
 
 func colorOf(state State) lipgloss.Style {
-	return [...]lipgloss.Style{good, alarm, alarm, yours, soon, soon, faint, faint}[state]
+	return [...]lipgloss.Style{good, alarm, alarm, yours, soon, soon, faint, faint, faint}[state]
 }
 
 func (s *Screen) dirRows() *rows {

@@ -33,8 +33,10 @@ type Action struct {
 	Key    string
 	RunID  string
 	Reason string
-	Forced bool   // only for a start: a person wanted it, whatever the conditions say
-	Said   []Said // only for a start: earlier questions of the rule about the item, with their answers
+	Forced bool // only for a start: a person wanted it, whatever the conditions say
+	// Session is only for a start: what an earlier run named.
+	Session string
+	Said    []Said // only for a start: earlier questions of the rule about the item, with their answers
 }
 
 // VerdictState says what happens with an item in a rule.
@@ -51,6 +53,9 @@ const (
 	VerdictSettling VerdictState = "settling"
 	VerdictRetry    VerdictState = "retry"
 	VerdictLimit    VerdictState = "limit"
+	VerdictUsage    VerdictState = "usage" // max_usage_per_day is reached
+	VerdictPaused   VerdictState = "paused"
+	VerdictSkipped  VerdictState = "skipped"
 	VerdictPoll     VerdictState = "poll" // waits for the next poll
 	VerdictError    VerdictState = "error"
 )
@@ -79,6 +84,10 @@ func (v Verdict) Queued() (reason string, queued bool) {
 		return "retries " + v.Why, true
 	case VerdictLimit:
 		return "no free slot, " + v.Why, true
+	case VerdictUsage:
+		return "used up, " + v.Why, true
+	case VerdictPaused:
+		return "paused " + v.Why, true
 	default:
 		return "", false
 	}
