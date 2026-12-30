@@ -38,5 +38,5 @@ func TestConsensus(t *testing.T) {
 	  "triage": {"ok": true, "ended": true, "result": {"route": "consensus", "question": "A or B?"}},
 	  "ask": {"one": {"ok": true, "ended": true, "result": "answer of one"}, "two": {"ok": true, "ended": true, "result": "answer of two"}, "bad": {"ok": false, "ended": true, "result": null}}
 	}`, string(seen))
-	assert.Regexp(t, `a ask\[bad\] stuck`, w.status("p"))
+	w.waitReport("p", "a ask[bad] stuck") // the last end needs one more poll
 }

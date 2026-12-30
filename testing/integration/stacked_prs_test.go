@@ -60,7 +60,7 @@ func TestStackedPRsExample(t *testing.T) {
 	w.git(".", "clone", "--quiet", "fake/origin", "person")
 	w.start("stacked-prs")
 	w.waitStack("main <- issue-11: Issue 11", "issue-11 <- issue-12: Issue 12", "issue-12 <- issue-13: Issue 13")
-	require.Contains(t, w.status("stacked-prs"), "an issue in my-org/web")
+	w.waitReport("stacked-prs", "an issue in my-org/web")
 
 	// The PR at the bottom gets one more commit, which is in conflict with the PRs above.
 	w.git("person", "fetch", "--quiet")
