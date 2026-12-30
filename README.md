@@ -15,7 +15,8 @@ trigger (a driver, or a command that prints JSON) -> when (condition) -> run (a 
 | [The `linear` driver](docs/linear.md) | Its settings, and the fields of issues and projects |
 | [The `manual` driver](docs/manual.md) | Tasks that you add by hand |
 | [Questions to a person](docs/channels.md) | How a rule asks, and how the answer comes back: on the screen, on GitHub, or with your own commands |
-| [Examples](examples) | [simple](examples/simple), and [github-flow](examples/github-flow): from an issue over reviews and red CI to a closed issue, and [consensus](examples/consensus): three models answer the same question and a fourth run compares them |
+| [Running it as a service](docs/service.md) | Start after a reboot with launchd or systemd |
+| [Examples](examples) | [simple](examples/simple), and [github-flow](examples/github-flow): from an issue over reviews and red CI to a closed issue, [consensus](examples/consensus): three models answer the same question and a fourth run compares them, and [sandbox](examples/sandbox): commands in a Docker container |
 | [Spec](docs/spec.md) | How it works inside, and why |
 
 ## Install
@@ -82,7 +83,7 @@ fabrk            # the screen: every item, what happens with it, and why
 
 The service notices `fabrk add` and `fabrk remove` while it works. A project with a mistake does not stop the others. To use a directory without adding it, name it: `fabrk validate .`
 
-`fabrk start` keeps the environment of the terminal it was started in. Under launchd, systemd or Docker use `fabrk start --foreground`, so that they can start it again. Two of them end the running commands together with the service:
+`fabrk start` keeps the environment of the terminal it was started in. Under launchd, systemd or Docker use `fabrk start --foreground`, so that they can start it again: [ready-made files](docs/service.md). Two of them end the running commands together with the service:
 
 - **systemd:** set `KillMode=process` in the unit, then the commands go on.
 - **Docker:** when the container stops, everything in it stops. The commands that ran count as failed and are tried again.
@@ -180,7 +181,7 @@ Put them into `secret.vars` next to your HCL files (`name = "value"`, mode 0600)
 
 ## Safety
 
-- **Commands run as you.** They can read and change everything that you can. fabrk is not a sandbox. An `identity` separates environment variables, not access to files.
+- **Commands run as you.** They can read and change everything that you can. fabrk is not a sandbox, but [you can put one around a command](examples/sandbox). An `identity` separates environment variables, not access to files.
 - **Who can edit the configuration can run commands with your tokens.** Keep it outside every `workdir`, so that no agent can change it.
 - **Text reaches the agent.** In public repositories anybody can write a comment. Filter by author in the trigger or in `when`.
 - Item values in commands may contain only letters, digits and `. _ : / # @ -`, and may not start with `#` or `-`. Everything else is in `FABRK_ITEM` as JSON.

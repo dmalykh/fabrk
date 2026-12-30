@@ -249,6 +249,8 @@ The screen (`fabrk`, then `enter` on the item) shows which parts between `&&` ar
 
 When `when` turns false, fabrk forgets what it did for the item. Taking a label away and adding it again after the next poll starts the work again.
 
+A command that already runs goes on when `when` turns false, and it gets no new data: `FABRK_ITEM` stays as it was at the start. Only `done_when`, `timeout` or its own end finish it.
+
 ### `key`
 
 Without `key` a rule handles an item once. With it, once for each new value.
@@ -299,7 +301,12 @@ retries  = 1
 max_runs = 6
 ```
 
-In both cases the item is then stuck: the screen shows it, and nothing starts until `r` in the screen or a new `key`. With [`ask`](channels.md#when-a-rule-gives-up) the rule also tells a person, and then waits for the answer or `r`.
+In both cases the item is then stuck: the screen shows it, and nothing starts until `r` in the screen. With [`ask`](channels.md#when-a-rule-gives-up) the rule also tells a person, and then waits for the answer or `r`.
+
+Without `ask` there is one more way out:
+
+- After `retries`, a new `key` frees the item too.
+- After `max_runs`, a new `key` does not, or the loop would never stop. Raise `max_runs`, or let the item leave the trigger for at least two polls.
 
 ### `question`
 
@@ -342,7 +349,9 @@ rule "build" {
 }
 ```
 
-The command in `run` must live as long as the session. One that opens a window and returns at once does not work.
+- The command in `run` must live as long as the session. One that opens a window and returns at once does not work.
+- An interactive rule has no `timeout` unless you set one, so a long session is never taken for a finished one.
+- For a long session without a person, keep `interactive = false` and set a long `timeout`, for example `"24h"`. It then counts for the top-level `max_parallel`.
 
 ### `for_each`
 
@@ -553,6 +562,22 @@ rule "do-task" {
   run      = <<-EOT
     claude -p "Do this task and open a PR: $(jq -r .title <<<"$FABRK_ITEM")"
   EOT
+}
+```
+
+**Keep off an item that somebody else works on.** The lock of fabrk covers only its own commands on this computer. So let the other tool or person leave a sign on the item, and check it in `when`:
+
+```hcl
+when = item.needs_review && !contains(item.labels, "in-review-by-hand")
+```
+
+**Run commands in a sandbox.** Put it into a variable in front of the command. [The sandbox example](../examples/sandbox) does it with Docker:
+
+```hcl
+rule "review" {
+  # …
+  run  = "${var.sandbox} claude -p 'Review ${item.url}'"
+  stop = "docker kill fabrk-${run.id}"
 }
 ```
 
