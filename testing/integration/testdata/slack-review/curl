@@ -1,0 +1,17 @@
+#!/bin/bash
+# A Slack with one channel. FAKE_DIR/history.json and replies.json are what people wrote, and log is what fabrk did.
+set -euo pipefail
+url="${*: -1}"
+grep -q "Bearer s-token" <(for arg in "$@"; do case "$arg" in @/*) cat "${arg#@}" ;; esac; done) || { echo '{"ok": false, "error": "not_authed"}'; exit; }
+case "$url" in
+  *conversations.history) cat "$FAKE_DIR/history-$([[ "$*" == *cursor=next* ]] && echo 2 || echo 1).json" ;;
+  *conversations.replies) cat "$FAKE_DIR/replies.json" ;;
+  *chat.postMessage)
+    jq -c . >>"$FAKE_DIR/posts"
+    echo '{"ok": true, "ts": "9.1"}'
+    ;;
+  *reactions.add)
+    echo "$*" | grep -o 'timestamp=.*name=[a-z_]*' >>"$FAKE_DIR/reactions"
+    echo '{"ok": true}'
+    ;;
+esac

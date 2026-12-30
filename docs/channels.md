@@ -114,7 +114,7 @@ It writes the question as a comment on the issue or the PR, mentions the owner, 
 
 ## With commands
 
-For any other way: a chat, a mail, a ticket.
+For any other way: a chat, a mail, a ticket. [The Slack example](../examples/slack-review) has both commands ready.
 
 ```hcl
 channel "chat" {

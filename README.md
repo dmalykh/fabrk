@@ -16,7 +16,7 @@ trigger (a driver, or a command that prints JSON) -> when (condition) -> run (a 
 | [The `manual` driver](docs/manual.md) | Tasks that you add by hand |
 | [Questions to a person](docs/channels.md) | How a rule asks, and how the answer comes back: on the screen, on GitHub, or with your own commands |
 | [Running it as a service](docs/service.md) | Start after a reboot with launchd or systemd |
-| [Examples](examples) | [simple](examples/simple), and [github-flow](examples/github-flow): from an issue over reviews and red CI to a closed issue, [consensus](examples/consensus): three models answer the same question and a fourth run compares them, and [sandbox](examples/sandbox): commands in a Docker container |
+| [Examples](examples) | [simple](examples/simple), and [github-flow](examples/github-flow): from an issue over reviews and red CI to a closed issue, [consensus](examples/consensus): three models answer the same question and a fourth run compares them, [sandbox](examples/sandbox): commands in a Docker container, and [slack-review](examples/slack-review): reviews of the PRs that people link in a Slack channel |
 | [Spec](docs/spec.md) | How it works inside, and why |
 
 ## Install
