@@ -20,7 +20,7 @@ func TestCommandsWhileItRuns(t *testing.T) {
 	w.start("p")
 	w.write("p/items.json", `[{"id":"old"},{"id":"a"}]`)
 	w.waitLog("start", 1)
-	w.eventually(func() bool { return w.status("p") != "" })
+	w.waitReport("p", "a build running") // the first report can be older than the item
 	w.fabrk("skip", "a")
 	w.waitReport("p", "a build skipped")
 	w.fabrk("pause")

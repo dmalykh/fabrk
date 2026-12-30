@@ -85,5 +85,9 @@ func TestStackedPRsExample(t *testing.T) {
 	w.write("fake/prs.json", string(rest))
 	w.write("fake/issues.json", "["+strings.Join([]string{three, strings.Replace(two, "%s", "CLOSED", 1)}, ",")+"]")
 	w.waitStack("main <- issue-12: Issue 12", "issue-12 <- issue-13: Issue 13")
-	w.eventually(func() bool { return strings.Count(w.git("checkout", "worktree", "list"), "\n") == 0 }, "no worktree stays")
+	// Not "git worktree list": it fails when a worktree goes away at the same time.
+	w.eventually(func() bool {
+		left, err := os.ReadDir(filepath.Join(w.root, "checkout", ".git", "worktrees"))
+		return len(left) == 0 && (err == nil || os.IsNotExist(err))
+	}, "no worktree stays")
 }
