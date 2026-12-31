@@ -38,9 +38,11 @@ An issue:
   "status": "In Progress",
   "parent": "",
   "parent_status": "",
+  "parent_assignees": [],
   "sub_issues": 0,
   "open_sub_issues": 0,
   "blocked_by": ["https://github.com/my-org/api/issues/7"],
+  "open_before": [],
   "pr": "none"
 }
 ```
@@ -83,8 +85,10 @@ The screen shows a sub-issue under its parent issue, and a PR under the first op
 | `labels`, `assignees` | Names |
 | `status` | The field "Status" on the board `project`. Empty without `project`, or when the issue is not on the board |
 | `parent`, `parent_status` | URL and status of the parent issue, or empty |
+| `parent_assignees` | Names. With it, [one assignment starts a whole epic](../examples/epics) |
 | `sub_issues`, `open_sub_issues` | How many |
 | `blocked_by` | URLs of the open issues that block this one |
+| `open_before` | URLs of the open issues that come before this one in the list of sub-issues of its parent |
 | `pr` | State of the PR that closes it: `open`, `draft`, `merged`, `closed` or `none`. With several PRs, the first one in this order. GitHub links a PR only when it says `Closes #<issue>` and targets the default branch |
 
 ## Fields of a PR

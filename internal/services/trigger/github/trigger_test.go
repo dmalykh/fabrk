@@ -290,8 +290,8 @@ func onBoard(number int, status string) object {
 func TestIssue(t *testing.T) {
 	assert.Equal(t, object{
 		"url": "https://github.com/o/r/issues/1", "number": 1.0, "title": "t", "repo": "r", "author": "dev", "labels": []any{"ready"},
-		"assignees": []any{"dev"}, "status": "", "parent": "", "parent_status": "", "sub_issues": 3.0, "open_sub_issues": 1.0,
-		"blocked_by": []any{}, "pr": "none",
+		"assignees": []any{"dev"}, "status": "", "parent": "", "parent_status": "", "parent_assignees": []any{}, "sub_issues": 3.0, "open_sub_issues": 1.0,
+		"blocked_by": []any{}, "open_before": []any{}, "pr": "none",
 	}, pollOne(t, issueSettings, anIssue(nil)))
 }
 
@@ -320,6 +320,20 @@ func TestBoardIsAskedOnlyWithAProject(t *testing.T) {
 func TestIssueBlockedBy(t *testing.T) {
 	got := pollOne(t, issueSettings, anIssue(object{"blockedBy": nodes(object{"url": "u2", "state": "OPEN"}, object{"url": "u3", "state": "CLOSED"})}))
 	assert.Equal(t, []any{"u2"}, got["blocked_by"])
+}
+
+func TestIssueOfAnEpic(t *testing.T) {
+	sibling := func(number, state string) object {
+		return object{"url": "https://github.com/o/r/issues/" + number, "state": state}
+	}
+	epic := object{
+		"url": "https://github.com/o/plan/issues/9", "assignees": nodes(object{"login": "bot"}),
+		// The null is an issue in a repo that the token cannot read.
+		"subIssues": nodes(sibling("7", "CLOSED"), sibling("5", "OPEN"), nil, sibling("1", "OPEN"), sibling("2", "OPEN")),
+	}
+	got := pollOne(t, issueSettings, anIssue(object{"parent": epic}))
+	assert.Equal(t, []any{"bot"}, got["parent_assignees"])
+	assert.Equal(t, []any{"https://github.com/o/r/issues/5"}, got["open_before"], "neither closed ones nor those that come later")
 }
 
 func TestIssuePR(t *testing.T) {

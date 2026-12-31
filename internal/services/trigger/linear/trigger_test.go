@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/samber/lo"
@@ -92,6 +93,7 @@ func TestIssue(t *testing.T) {
 		"url": baseURL + "ABC-1", "identifier": "ABC-1", "title": "Export as CSV", "team": "ABC", "project": "", "project_id": "",
 		"author": "", "assignee": "", "labels": []any{}, "priority": 2.0, "branch": "ann/abc-1", "status": "Todo", "status_type": "unstarted",
 		"parent": "", "parent_status": "", "parent_status_type": "", "sub_issues": 0.0, "open_sub_issues": 0.0, "blocked_by": []any{},
+		"open_before": []any{},
 	}, got)
 	assert.Equal(t, baseURL+"ABC-1", item.ID, "the title is not a part of the id, because it can change")
 	assert.Equal(t, "ABC-1", item.Name)
@@ -131,6 +133,44 @@ func TestBlockedBy(t *testing.T) {
 		relation("blocks", "XYZ-8", "triage", nil),
 	)}))
 	assert.Equal(t, []any{baseURL + "ABC-2", baseURL + "XYZ-8"}, got["blocked_by"])
+}
+
+func TestOpenBefore(t *testing.T) {
+	inProject := func(key string, order float64, changes object) object {
+		return anIssue(lo.Assign(object{"url": baseURL + key + "/title", "identifier": key, "project": object{"id": "p1", "name": "Export"}, "sortOrder": order}, changes))
+	}
+	milestone := func(order float64) object { return object{"projectMilestone": object{"sortOrder": order}} }
+	under := func(parent string, order float64) object {
+		return object{"parent": object{"url": baseURL + parent + "/title", "state": status("Todo", "unstarted")}, "subIssueSortOrder": order}
+	}
+	src, _ := serve(t, http.StatusOK,
+		page("next",
+			inProject("NO-MILESTONE", -50, nil),
+			inProject("SECOND", 1, milestone(2)),
+			inProject("CHILD-2", -99, under("SECOND", 8)),
+			inProject("CHILD-1", 99, under("SECOND", 7)),
+			anIssue(object{"url": baseURL + "ALONE/title", "sortOrder": 99}),
+		),
+		page("",
+			inProject("DONE", -9, lo.Assign(milestone(1), object{"state": status("Done", "completed")})),
+			inProject("FIRST", 5, milestone(1)),
+			inProject("OTHER", 99, object{"project": object{"id": "p2", "name": "Import"}}),
+		))
+	items, err := src.Poll(t.Context(), trigger(issueSettings))
+	require.NoError(t, err)
+	got := map[string][]string{}
+	for _, item := range items {
+		var fields struct {
+			OpenBefore []string `json:"open_before"`
+		}
+		require.NoError(t, json.Unmarshal(item.Raw, &fields))
+		got[strings.TrimPrefix(item.ID, baseURL)] = lo.Map(fields.OpenBefore, func(url string, _ int) string { return strings.TrimPrefix(url, baseURL) })
+	}
+	assert.Equal(t, map[string][]string{
+		"DONE": {}, "FIRST": {}, "SECOND": {"FIRST"}, "NO-MILESTONE": {"FIRST", "SECOND"},
+		"CHILD-1": {"FIRST"}, "CHILD-2": {"FIRST", "CHILD-1"},
+		"ALONE": {}, "OTHER": {},
+	}, got)
 }
 
 func TestProject(t *testing.T) {

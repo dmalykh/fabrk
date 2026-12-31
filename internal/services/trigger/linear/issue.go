@@ -17,9 +17,10 @@ const issueQuery = `query($filter: IssueFilter, $after: String) {
   found: issues(filter: $filter, first: 25, after: $after) {
     pageInfo { hasNextPage endCursor }
     nodes {
-      url identifier title priority branchName
+      url identifier title priority branchName sortOrder subIssueSortOrder
       team { key }
       project { id name }
+      projectMilestone { sortOrder }
       creator { displayName }
       assignee { displayName }
       labels(first: 20) { nodes { name } }
@@ -58,18 +59,21 @@ func (s state) open() bool {
 type child struct{ Trashed bool }
 
 type issueNode struct {
-	URL        string
-	Identifier string
-	Title      string
-	Priority   float64
-	BranchName string
-	Team       struct{ Key string }
-	Project    struct{ ID, Name string }
-	Creator    person
-	Assignee   person
-	Labels     list[named]
-	State      state
-	Parent     struct {
+	URL               string
+	Identifier        string
+	Title             string
+	Priority          float64
+	BranchName        string
+	Team              struct{ Key string }
+	SortOrder         float64
+	SubIssueSortOrder *float64
+	Project           struct{ ID, Name string }
+	ProjectMilestone  *struct{ SortOrder float64 }
+	Creator           person
+	Assignee          person
+	Labels            list[named]
+	State             state
+	Parent            struct {
 		URL   string
 		State state
 	}
@@ -106,13 +110,28 @@ type issue struct {
 	SubIssues        int      `json:"sub_issues"`
 	OpenSubIssues    int      `json:"open_sub_issues"`
 	BlockedBy        []string `json:"blocked_by"`
+	OpenBefore       []string `json:"open_before"`
 }
 
-func readIssue(raw json.RawMessage) (model.Item, error) {
-	var from issueNode
-	if err := json.Unmarshal(raw, &from); err != nil {
-		return model.Item{}, fmt.Errorf("read the answer of Linear: %w", err)
+func readIssues(found []json.RawMessage) ([]model.Item, error) {
+	nodes := make([]issueNode, len(found))
+	for i, raw := range found {
+		if err := json.Unmarshal(raw, &nodes[i]); err != nil {
+			return nil, fmt.Errorf("read the answer of Linear: %w", err)
+		}
 	}
+	before := openBefore(nodes)
+	items := make([]model.Item, len(nodes))
+	for i, node := range nodes {
+		var err error
+		if items[i], err = readIssue(node, before[node.URL]); err != nil {
+			return nil, err
+		}
+	}
+	return items, nil
+}
+
+func readIssue(from issueNode, before []string) (model.Item, error) {
 	if from.URL == "" {
 		return model.Item{}, errors.New("an issue of Linear came without a URL")
 	}
@@ -145,6 +164,7 @@ func readIssue(raw json.RawMessage) (model.Item, error) {
 		SubIssues:        lo.CountBy(from.Children.Nodes, func(child child) bool { return !child.Trashed }),
 		OpenSubIssues:    len(from.OpenChildren.Nodes),
 		BlockedBy:        blockers,
+		OpenBefore:       append([]string{}, before...),
 	})
 	if err != nil {
 		return model.Item{}, fmt.Errorf("write %s: %w", from.Identifier, err)

@@ -45,6 +45,17 @@ type project struct {
 	OpenIssues int      `json:"open_issues"`
 }
 
+func readProjects(found []json.RawMessage) ([]model.Item, error) {
+	items := make([]model.Item, len(found))
+	for i, raw := range found {
+		var err error
+		if items[i], err = readProject(raw); err != nil {
+			return nil, err
+		}
+	}
+	return items, nil
+}
+
 func readProject(raw json.RawMessage) (model.Item, error) {
 	var from projectNode
 	if err := json.Unmarshal(raw, &from); err != nil {

@@ -102,29 +102,33 @@ func (s *Trigger) poll(ctx context.Context, src model.Trigger) ([]model.Item, er
 	if key == "" {
 		return nil, fmt.Errorf("the identity %s has no %s", src.Identity.Name, keyName)
 	}
-	query, filter, read := issueQuery, set.Issues, readIssue
+	query, filter, read := issueQuery, set.Issues, readIssues
 	if set.Projects != nil {
-		query, filter, read = projectQuery, set.Projects, readProject
+		query, filter, read = projectQuery, set.Projects, readProjects
 	}
 	variables := map[string]any{"filter": filter}
-	items := []model.Item{}
+	nodes := []json.RawMessage{}
 	for {
 		var got struct{ Found list[json.RawMessage] }
 		if err := s.api.Ask(ctx, key, query, variables, &got); err != nil {
 			return nil, err
 		}
-		for _, node := range got.Found.Nodes {
-			item, err := newItem(node, read, src.ID)
-			if err != nil {
-				return nil, err
-			}
-			items = append(items, item)
-		}
+		nodes = append(nodes, got.Found.Nodes...)
 		if !got.Found.PageInfo.HasNextPage {
-			return items, nil
+			break
 		}
 		variables["after"] = got.Found.PageInfo.EndCursor
 	}
+	items, err := read(nodes)
+	if err != nil {
+		return nil, err
+	}
+	for i := range items {
+		if err := setID(&items[i], src.ID); err != nil {
+			return nil, err
+		}
+	}
+	return items, nil
 }
 
 // keyOf: the last one counts, as for a command.
@@ -133,21 +137,17 @@ func keyOf(environ []string) string {
 	return strings.TrimPrefix(entry, keyName+"=")
 }
 
-func newItem(node json.RawMessage, read func(json.RawMessage) (model.Item, error), id model.Template) (model.Item, error) {
-	item, err := read(node)
-	if err != nil {
-		return model.Item{}, err
-	}
+func setID(item *model.Item, id model.Template) error {
 	if id == nil {
-		return item, nil
+		return nil
 	}
-	own, err := id.Render(item, "")
+	own, err := id.Render(*item, "")
 	if err != nil {
-		return model.Item{}, fmt.Errorf("id of %s: %w", item.ID, err)
+		return fmt.Errorf("id of %s: %w", item.ID, err)
 	}
 	if own == "" {
-		return model.Item{}, fmt.Errorf("the id of %s is empty", item.ID)
+		return fmt.Errorf("the id of %s is empty", item.ID)
 	}
 	item.ID = own
-	return item, nil
+	return nil
 }

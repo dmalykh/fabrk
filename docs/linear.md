@@ -67,6 +67,43 @@ rule "implement" {
 
 An issue that is added to the project later is found by the next poll.
 
+## Build a whole project
+
+Give the bot the project as its lead, and fabrk builds all issues in their order. The filter finds them, so nobody assigns the issues. `isMe` is the owner of the key.
+
+```hcl
+trigger "issues" {
+  driver = "linear"
+  issues = {
+    project = { lead = { isMe = { eq = true } }, status = { type = { eq = "started" } } }
+    state   = { type = { nin = ["completed", "canceled", "duplicate"] } }
+  }
+  identity = identity.writer
+  every    = "2m"
+}
+
+rule "implement" {
+  trigger  = trigger.issues
+  identity = identity.writer
+  workdir  = "~/projects"
+  run      = "my-agent ${item.url}"
+
+  # An issue that is assigned to a person stays with that person. BOT is the display name of the bot.
+  when = contains(["", "BOT"], item.assignee) && item.sub_issues == 0 && length(item.blocked_by) == 0 && length(item.open_before) == 0
+
+  # The agent moves the issue on, for example to "In Review".
+  done_when = item.status_type == "started"
+}
+```
+
+For a parent issue instead of a project, the filter is `parent = { assignee = { isMe = { eq = true } } }`.
+
+`open_before` is the order of the list when it is sorted by hand: the milestones first, then the issues in each of them, and issues without a milestone last. A sub-issue also waits for what comes before its parent. The next issue starts when the one before it is completed, canceled or a duplicate. Without `open_before` in `when`, everything that nothing blocks starts at the same time.
+
+It counts only the issues that the trigger's filter finds. So the filter must not leave out open issues of the project, for example by assignee: use `when` for that.
+
+## Ids and names
+
 The `id` of an issue is its URL without the title, for example `https://linear.app/acme/issue/ABC-12`, so a new title does not make it a new item. The `id` of a project is the one that Linear gives it. A trigger with its own `id` needs its own `parent` too.
 
 Issues are shown as `ABC-12`, projects with their name. Their type on the screen is `issue` or `project`. Set `name` or `type` in the trigger for something else.
@@ -88,6 +125,7 @@ Issues are shown as `ABC-12`, projects with their name. Their type on the screen
 | `parent`, `parent_status`, `parent_status_type` | URL and status of the parent issue, or empty |
 | `sub_issues`, `open_sub_issues` | How many, counted up to 50. Open means not completed, canceled or duplicate |
 | `blocked_by` | URLs of the open issues that block this one |
+| `open_before` | URLs of the open issues that come before this one in its parent issue or project ([below](#build-a-whole-project)) |
 
 ## Fields of a project
 

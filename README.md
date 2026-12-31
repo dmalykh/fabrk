@@ -16,7 +16,7 @@ trigger (a driver, or a command that prints JSON) -> when (condition) -> run (a 
 | [The `manual` driver](docs/manual.md) | Tasks that you add by hand |
 | [Questions to a person](docs/channels.md) | How a rule asks, and how the answer comes back: on the screen, on GitHub, or with your own commands |
 | [Running it as a service](docs/service.md) | Start after a reboot with launchd or systemd |
-| [Examples](examples) | [simple](examples/simple), and [github-flow](examples/github-flow): from an issue over reviews and red CI to a closed issue, [consensus](examples/consensus): three models answer the same question and a fourth run compares them, [sandbox](examples/sandbox): commands in a Docker container, [slack-review](examples/slack-review): reviews of the PRs that people link in a Slack channel, and [stacked-prs](examples/stacked-prs): an issue is built on top of the PR that blocks it |
+| [Examples](examples) | [simple](examples/simple), and [github-flow](examples/github-flow): from an issue over reviews and red CI to a closed issue, [epics](examples/epics): one assignment starts all sub-issues of an epic in their order, [consensus](examples/consensus): three models answer the same question and a fourth run compares them, [sandbox](examples/sandbox): commands in a Docker container, [slack-review](examples/slack-review): reviews of the PRs that people link in a Slack channel, and [stacked-prs](examples/stacked-prs): an issue is built on top of the PR that blocks it |
 | [Spec](docs/spec.md) | How it works inside, and why |
 
 ## Install
