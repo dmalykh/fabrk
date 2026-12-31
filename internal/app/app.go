@@ -210,6 +210,9 @@ func (a *App) reload(ctx context.Context, changes <-chan struct{}, reloads chan<
 	}
 }
 
+// Trouble says why the running loop cannot use its own files now, or nothing.
+func (a *App) Trouble() string { return a.loop.Trouble() }
+
 // Plan says what would start now.
 func (a *App) Plan(ctx context.Context) ([]model.Verdict, error) { return a.loop.Plan(ctx, a.project) }
 

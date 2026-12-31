@@ -30,12 +30,13 @@ type history struct {
 	parents      map[string]string // too
 	queued       map[pair]string   // the version that the log has as queued
 	mistakes     map[string]bool   // already in the log
+	files        *files
 }
 
 type pair struct{ rule, item string }
 
 func newHistory(loop *Loop, last model.Report) *history {
-	h := &history{Loop: loop, started: now(), known: map[string][]string{}, reasons: map[pair]string{}, verdicts: map[string][]model.Verdict{}}
+	h := &history{Loop: loop, files: &files{Loop: loop, broken: map[string]string{}}, started: now(), known: map[string][]string{}, reasons: map[pair]string{}, verdicts: map[string][]model.Verdict{}}
 	h.names, h.queued, h.mistakes = map[string]string{}, map[pair]string{}, map[string]bool{}
 	h.titles, h.types = lo.Assign(last.Titles), lo.Assign(last.Types)
 	h.links, h.parents = lo.Assign(last.Links), lo.Assign(last.Parents)
@@ -161,8 +162,9 @@ func (h *history) report(ctx context.Context, cfg model.Config, triggers map[str
 		return
 	}
 	current.Time = now()
-	if err := h.state.SaveReport(ctx, current); err != nil {
-		h.logger.ErrorContext(ctx, "the report cannot be saved", "error", err)
+	err := h.state.SaveReport(ctx, current)
+	h.files.note(ctx, "the report cannot be saved", err)
+	if err != nil {
 		return
 	}
 	h.last = current

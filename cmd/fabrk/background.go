@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 
@@ -19,7 +20,11 @@ func (p *program) start(ctx context.Context, args []string) error {
 		return fmt.Errorf("%w: start works on all added directories, add one with: fabrk add <dir>", errUsage)
 	}
 	if *foreground {
-		return p.serve(ctx)
+		err := p.serve(ctx)
+		if errors.Is(err, errReplaced) && ctx.Err() == nil {
+			return app.BecomeNew(p.exe, p.environ)
+		}
+		return err
 	}
 	if err := app.StartService(ctx, p.exe, p.home(), p.environ); err != nil {
 		return err

@@ -36,7 +36,7 @@ func (p *program) showVersion(ctx context.Context, args []string) error {
 	case err != nil: // the version itself is there, so this is no failure
 		fmt.Fprintln(p.errOut, "cannot find out if there is a newer version:", app.Clean(err.Error()))
 	case newer != "":
-		fmt.Fprintf(p.out, "%s is available: %s\nAfter that: fabrk stop, then fabrk start\n", newer, app.UpgradeCommand(p.exe))
+		fmt.Fprintf(p.out, "%s is available: %s\nThe service goes over to it by itself\n", newer, app.UpgradeCommand(p.exe))
 	}
 	return nil
 }

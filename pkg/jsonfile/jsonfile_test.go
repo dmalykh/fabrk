@@ -36,3 +36,23 @@ func TestWriteKeepsOldFileOnError(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "1\n", string(text))
 }
+
+func TestWriteLeavesOneTempFileAtMost(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "a.json")
+	require.NoError(t, os.MkdirAll(filepath.Join(path, "full"), 0o700)) // a folder in its place makes the rename fail
+	stay := filepath.Join(filepath.Dir(path), ".a.json.1")
+	require.NoError(t, os.WriteFile(stay, []byte("a longer old text"), 0o600))
+	leftovers.Store(path, stay) // it could not be removed
+
+	require.Error(t, Write(path, 1))
+	assert.NoFileExists(t, stay, "it was used again, and this time it could be removed")
+
+	require.NoError(t, os.RemoveAll(path))
+	require.NoError(t, os.WriteFile(stay, []byte("a longer old text"), 0o600))
+	leftovers.Store(path, stay)
+	require.NoError(t, Write(path, 1))
+	text, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, "1\n", string(text))
+	assert.NoFileExists(t, stay)
+}

@@ -19,20 +19,26 @@ const (
 	retryPause    = 5 * time.Second // before a project with a problem is tried again
 )
 
+// errReplaced ends a service whose program file is another one now.
+var errReplaced = errors.New("fabrk was upgraded")
+
 // service works on all added directories, and notices when one is added or removed.
 type service struct {
 	*program
 	projects map[string]*serviceProject
+	binary   *app.Binary
+	broken   string            // what is wrong with the program file
 	problem  string            // the last one with the list of directories
 	saved    map[string]string // the problems of the projects that the screen can read
 	unsaved  string            // why it cannot
+	told     string            // the last one with the program file
 }
 
 type serviceProject struct {
 	cancel  context.CancelFunc // nil while it does not run
 	ended   chan error
-	works   atomic.Bool
-	problem string // the last one, shown once
+	works   atomic.Pointer[app.App] // nil until it does
+	problem string                  // the last one, shown once
 	retry   time.Time
 }
 
@@ -43,10 +49,18 @@ func (p *program) serve(ctx context.Context) error {
 	}
 	defer release()
 
-	s := &service{program: p, projects: map[string]*serviceProject{}}
+	s := &service{program: p, projects: map[string]*serviceProject{}, binary: app.NewBinary(p.exe)}
 	ticker := time.NewTicker(registryPause)
 	defer ticker.Stop()
 	for {
+		replaced, problem := s.binary.Look(ctx)
+		if replaced {
+			s.say("fabrk was upgraded, the new version takes over")
+			return errors.Join(errReplaced, s.end(context.WithoutCancel(ctx)))
+		}
+		if s.broken = problem; problem != "" {
+			s.report(&s.told, problem)
+		}
 		s.update(ctx)
 		select {
 		case <-ctx.Done():
@@ -86,8 +100,8 @@ func (s *service) update(ctx context.Context) {
 func (s *service) saveProblems() {
 	problems := map[string]string{}
 	for dir, project := range s.projects {
-		if project.problem != "" {
-			problems[dir] = project.problem
+		if problem := lo.CoalesceOrEmpty(s.broken, project.problem); problem != "" {
+			problems[dir] = problem
 		}
 	}
 	if s.saved != nil && maps.Equal(s.saved, problems) {
@@ -115,8 +129,8 @@ func (s *service) keepRunning(ctx context.Context, dir string, project *serviceP
 				}
 			}
 		default:
-			if project.works.Load() {
-				project.problem = ""
+			if works := project.works.Load(); works != nil {
+				project.problem = works.Trouble() // it is in the log already
 			}
 		}
 		return
@@ -126,11 +140,11 @@ func (s *service) keepRunning(ctx context.Context, dir string, project *serviceP
 	}
 	projectCtx, cancel := context.WithCancel(ctx)
 	project.cancel, project.ended = cancel, make(chan error, 1)
-	project.works.Store(false)
+	project.works.Store(nil)
 	go func() { project.ended <- s.runProject(projectCtx, dir, &project.works) }()
 }
 
-func (s *service) runProject(ctx context.Context, dir string, works *atomic.Bool) error {
+func (s *service) runProject(ctx context.Context, dir string, works *atomic.Pointer[app.App]) error {
 	apps, err := s.open([]string{dir})
 	if err != nil {
 		return err
@@ -145,7 +159,7 @@ func (s *service) runProject(ctx context.Context, dir string, works *atomic.Bool
 	}
 	defer release()
 	s.printStart(project)
-	works.Store(true)
+	works.Store(project)
 	return project.Run(ctx)
 }
 
