@@ -365,6 +365,26 @@ func TestCommands(t *testing.T) {
 	assert.Contains(t, p.sees(), "Start an item now, in any state")
 }
 
+func TestDirsShowTheFullPath(t *testing.T) {
+	const path = "/Users/me/Documents/Projects/company/trustattic"
+	view := sample()
+	view.Projects[0].Dir = path
+	p := open(t, view).command("dirs")
+	assert.Regexp(t, path+" +running", p.sees())
+	assert.Regexp(t, "/"+view.Projects[1].Name+" +", p.sees())
+
+	p.send(tea.WindowSizeMsg{Width: 80, Height: 30})
+	assert.Regexp(t, path+" +running", p.sees(), "other columns leave first")
+
+	p.send(tea.WindowSizeMsg{Width: 50, Height: 30})
+	assert.Regexp(t, `…\S*/company/trustattic +running`, p.sees(), "the end of the path stays")
+
+	view.Projects[0].Report.ConfigError = "rules.hcl:3: no"
+	p = open(t, view).command("dirs")
+	p.send(tea.WindowSizeMsg{Width: 80, Height: 30})
+	assert.Regexp(t, `…\S*/trustattic +problem: configuration error: rules.hcl:3: no`, p.sees())
+}
+
 func TestLeavingLikeK9s(t *testing.T) {
 	for _, command := range []string{"q", "q!", "quit", "exit"} {
 		p := open(t, sample())
