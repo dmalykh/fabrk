@@ -80,3 +80,12 @@ func fit(text string, width int) string {
 	text = ansi.Truncate(text, width, ellipsis)
 	return text + strings.Repeat(" ", max(0, width-lipgloss.Width(text)))
 }
+
+// fitEnd cuts a text that is too wide at its start: the end of a path says the most.
+func fitEnd(text string, width int) string {
+	over := lipgloss.Width(text) - width
+	if over <= 0 {
+		return text
+	}
+	return ansi.TruncateLeft(text, over+lipgloss.Width(ellipsis), ellipsis)
+}

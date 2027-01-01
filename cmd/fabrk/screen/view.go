@@ -452,7 +452,7 @@ func colorOf(state State) lipgloss.Style {
 }
 
 func (s *Screen) dirRows() *rows {
-	const stateLeast, stateMost = 12, 80
+	const dirLeast, stateLeast, stateMost = 10, 12, 80
 	count := func(count int) string { return lo.Ternary(count == 0, "-", strconv.Itoa(count)) }
 	least := stateLeast
 	for _, row := range s.dirs {
@@ -460,11 +460,15 @@ func (s *Screen) dirRows() *rows {
 			least = max(least, min(stateMost, lipgloss.Width(row.State)))
 		}
 	}
+	// The numbers leave before a path gets shorter, too.
+	paths := lo.Map(s.dirs, func(row ProjectRow, _ int) string { return app.Clean(row.Dir) })
+	widest := lo.Max(lo.Map(paths, func(path string, _ int) int { return lipgloss.Width(path) }))
+	dirs := max(dirLeast, min(widest, s.layout().width-least-2*columnGap))
 	return &rows{
 		title:   fmt.Sprintf("Dirs(all)[%d]", len(s.dirs)),
-		columns: []column{{"DIRECTORY", 10, 30, 0, 0}, {"STATE", least, stateMost, 0, 0}, {"RUNS", 4, 8, 4, 4}, {"ITEMS", 5, 6, 3, 3}, {"QUEUED", 6, 6, 6, 6}, {"SETTLING", 8, 8, 5, 5}, {"STUCK", 5, 5, 7, 7}, {"NEXT POLL", 9, 9, 2, 2}, {"LAST EVENT", 10, 50, 1, 1}},
-		cells: lo.Map(s.dirs, func(row ProjectRow, _ int) []string {
-			return []string{row.Name, row.State, row.Runs, count(row.Items), count(row.Queued), count(row.Settling), count(row.Stuck), row.NextPoll, row.LastEvent}
+		columns: []column{{"DIRECTORY", dirs, dirs, 0, 0}, {"STATE", least, stateMost, 0, 0}, {"RUNS", 4, 8, 4, 4}, {"ITEMS", 5, 6, 3, 3}, {"QUEUED", 6, 6, 6, 6}, {"SETTLING", 8, 8, 5, 5}, {"STUCK", 5, 5, 7, 7}, {"NEXT POLL", 9, 9, 2, 2}, {"LAST EVENT", 10, 50, 1, 1}},
+		cells: lo.Map(s.dirs, func(row ProjectRow, index int) []string {
+			return []string{fitEnd(paths[index], dirs), row.State, row.Runs, count(row.Items), count(row.Queued), count(row.Settling), count(row.Stuck), row.NextPoll, row.LastEvent}
 		}),
 		keys:  lo.Map(s.dirs, func(row ProjectRow, _ int) string { return row.Dir }),
 		color: func(index int) lipgloss.Style { return lo.Ternary(s.dirs[index].Problem, alarm, lipgloss.NewStyle()) },
